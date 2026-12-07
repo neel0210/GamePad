@@ -10,6 +10,15 @@ public enum EmulatorId: String, CaseIterable, Codable, Identifiable, Sendable {
     case citra = "Citra / Azahar"
 
     public var id: String { rawValue }
+
+    public var hint: String {
+        switch self {
+        case .nxplay: return "WASD + J(A) K(B) U(X) I(Y) Q(L) E(R) Z(ZL) C(ZR) Enter(+) Tab(-)"
+        case .openemu: return "Arrows + K(A) J(B) S(X) A(Y) Q(L) W(R) 1(ZL) 2(ZR) Enter Shift"
+        case .mgba, .melonds, .ryujinx, .citra:
+            return "Arrows + X(A) Z(B) S(X) A(Y) Q(L) W(R) 1(ZL) 2(ZR) Enter Shift"
+        }
+    }
 }
 
 public enum GamepadButton: Int, CaseIterable, Codable, Sendable {

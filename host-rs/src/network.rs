@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rand::Rng;
 
@@ -34,6 +35,10 @@ pub struct SharedHostState {
     pub unpaired_warned: bool,
     pub session_key: Option<[u8; 32]>,
     pub connected_peer: Option<String>,
+    pub connected_device_name: Option<String>,
+    pub connected_port: Option<u16>,
+    pub peer_names: HashMap<String, String>,
+    pub ui_ctx: Option<eframe::egui::Context>,
     pub paired_at: Option<Instant>,
     pub last_seen: Option<Instant>,
     pub last_input_at: Option<Instant>,
@@ -76,6 +81,10 @@ impl SharedHostState {
             unpaired_warned: false,
             session_key: None,
             connected_peer: None,
+            connected_device_name: None,
+            connected_port: None,
+            peer_names: HashMap::new(),
+            ui_ctx: None,
             paired_at: None,
             last_seen: None,
             last_input_at: None,
@@ -93,6 +102,12 @@ impl SharedHostState {
             bytes_received: 0,
             decrypt_errors: 0,
             logs: vec![init_log],
+        }
+    }
+
+    pub fn notify_ui(&self) {
+        if let Some(ctx) = &self.ui_ctx {
+            ctx.request_repaint();
         }
     }
 
@@ -125,21 +140,31 @@ impl SharedHostState {
         }
     }
 
-    pub fn record_packet(&mut self, peer_ip: String, len: usize) {
+    pub fn record_packet(&mut self, peer_ip: String, peer_port: u16, len: usize) {
         let now = Instant::now();
         self.packet_count += 1;
         self.bytes_received += len as u64;
         self.last_seen = Some(now);
+        if peer_port > 0 {
+            self.connected_port = Some(peer_port);
+        }
         if self.paired_at.is_none() {
             self.paired_at = Some(now);
         }
+        if self.connected_device_name.is_none() {
+            if let Some(mapped) = self.peer_names.get(&peer_ip).cloned() {
+                self.connected_device_name = Some(mapped);
+            }
+        }
         if self.connected_peer.is_none() {
             self.connected_peer = Some(peer_ip.clone());
-            self.push_log(format!("Active stream from {peer_ip}"));
+            let label = self.connected_device_name.clone().unwrap_or_else(|| peer_ip.clone());
+            self.push_log(format!("Active stream from {label} ({peer_ip})"));
         } else if self.timed_out_logged {
             self.timed_out_logged = false;
             self.push_log(format!("Connection resumed from {peer_ip}"));
         }
+        self.notify_ui();
     }
 
     pub fn qr_uri(&self) -> String {
@@ -159,6 +184,35 @@ impl SharedHostState {
         if self.logs.len() > 80 {
             self.logs.remove(0);
         }
+        self.notify_ui();
+    }
+
+    pub fn wake_udp(&self) {
+        if let Ok(sock) = UdpSocket::bind("127.0.0.1:0") {
+            let _ = sock.send_to(&[], ("127.0.0.1", self.port));
+        }
+    }
+}
+
+fn parse_pair_device_name(req: &[u8]) -> Option<String> {
+    if req.len() < HEADER_SIZE + 34 {
+        return None;
+    }
+    let name_len = u16::from_be_bytes([req[HEADER_SIZE + 32], req[HEADER_SIZE + 33]]) as usize;
+    if name_len == 0 || req.len() < HEADER_SIZE + 34 + name_len {
+        return None;
+    }
+    let raw = std::str::from_utf8(&req[HEADER_SIZE + 34..HEADER_SIZE + 34 + name_len]).ok()?;
+    let clean: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_graphic() || *c == ' ')
+        .take(48)
+        .collect();
+    let trimmed = clean.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
     }
 }
 
@@ -193,6 +247,7 @@ fn handle_tcp_client(mut stream: TcpStream, shared: Arc<Mutex<SharedHostState>>)
         return;
     }
     let client_pub: [u8; 32] = req[HEADER_SIZE..HEADER_SIZE + 32].try_into().unwrap();
+    let device_name = parse_pair_device_name(&req);
     let (host_secret, host_pub) = generate_keypair();
     let salt: [u8; 16] = rand::random();
     let pin = shared.lock().unwrap().pin.clone();
@@ -236,8 +291,12 @@ fn handle_tcp_client(mut stream: TcpStream, shared: Arc<Mutex<SharedHostState>>)
     let mut st = shared.lock().unwrap();
     if ok {
         let now = Instant::now();
+        let resolved_name = device_name.unwrap_or_else(|| format!("Android ({peer})"));
         st.session_key = Some(derived);
         st.connected_peer = Some(peer.clone());
+        st.connected_device_name = Some(resolved_name.clone());
+        st.connected_port = None;
+        st.peer_names.insert(peer.clone(), resolved_name.clone());
         st.paired_at = Some(now);
         st.last_seen = Some(now);
         st.last_input_at = None;
@@ -247,9 +306,10 @@ fn handle_tcp_client(mut stream: TcpStream, shared: Arc<Mutex<SharedHostState>>)
         st.last_mouse_dx = 0;
         st.last_mouse_dy = 0;
         st.last_mouse_at = None;
+        st.decrypt_errors = 0;
         st.timed_out_logged = false;
         st.unpaired_warned = false;
-        st.push_log(format!("Paired with {peer}"));
+        st.push_log(format!("Paired with {resolved_name} ({peer})"));
     } else {
         st.push_log(format!("Pairing rejected (bad PIN) from {peer}"));
     }
@@ -284,14 +344,15 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
             return;
         }
     };
-    sock.set_read_timeout(Some(std::time::Duration::from_millis(200))).ok();
+    sock.set_read_timeout(Some(Duration::from_millis(1200))).ok();
     let mut injector = InputInjector::new();
     let start_instant = Instant::now();
     let mut buf = [0u8; 2048];
     let mut pong_seq = 0u64;
+    let mut active_timeout = false;
 
     loop {
-        let (session_key, inj_enabled, reinit, profile, test_key) = {
+        let (session_key, inj_enabled, reinit, profile, test_key, want_fast_timeout) = {
             let mut st = shared.lock().unwrap();
             let r = st.reinit_injector;
             if r {
@@ -301,8 +362,16 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
             if tk {
                 st.test_key_requested = false;
             }
-            (st.session_key, st.injection_enabled, r, st.keymap_profile, tk)
+            let recently_active = st
+                .last_seen
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(5));
+            (st.session_key, st.injection_enabled, r, st.keymap_profile, tk, recently_active)
         };
+        if want_fast_timeout != active_timeout {
+            active_timeout = want_fast_timeout;
+            let ms = if active_timeout { 250 } else { 1500 };
+            let _ = sock.set_read_timeout(Some(Duration::from_millis(ms)));
+        }
         if reinit {
             injector.reset_injector();
         }
@@ -316,12 +385,26 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
             });
         }
 
-        let Ok((len, addr)) = sock.recv_from(&mut buf) else { continue };
+        let Ok((len, addr)) = sock.recv_from(&mut buf) else {
+            let mut st = shared.lock().unwrap();
+            if st.last_buttons != 0
+                && st
+                    .last_input_at
+                    .is_some_and(|t| t.elapsed() > Duration::from_secs(2))
+            {
+                injector.apply_gamepad_state(GamepadState::default(), inj_enabled, profile);
+                st.last_buttons = 0;
+                st.last_gamepad = GamepadState::default();
+                st.notify_ui();
+            }
+            continue;
+        };
         if len < HEADER_SIZE {
             continue;
         }
         let Ok(hdr) = PacketHeader::decode(&buf[..len]) else { continue };
         let peer_ip = addr.ip().to_string();
+        let peer_port = addr.port();
 
         let payload = if (hdr.flags & FLAG_ENCRYPTED) != 0 {
             let Some(key) = session_key else {
@@ -330,6 +413,8 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
                 if !st.unpaired_warned {
                     st.unpaired_warned = true;
                     st.push_log(format!("Rejected encrypted packet from {peer_ip} — scan QR again"));
+                } else {
+                    st.notify_ui();
                 }
                 continue;
             };
@@ -337,7 +422,9 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
             match decrypt(&key, &nonce, &buf[HEADER_SIZE..len], &buf[..HEADER_SIZE]) {
                 Ok(pt) => pt,
                 Err(_) => {
-                    shared.lock().unwrap().decrypt_errors += 1;
+                    let mut st = shared.lock().unwrap();
+                    st.decrypt_errors += 1;
+                    st.notify_ui();
                     continue;
                 }
             }
@@ -361,7 +448,7 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
                         st.last_input_at = Some(Instant::now());
                     }
                     st.input_packets += 1;
-                    st.record_packet(peer_ip, len);
+                    st.record_packet(peer_ip, peer_port, len);
                 }
             } else if hdr.msg_type == INPUT_MOUSE_EVENT && payload.len() >= 10 {
                 let dx = i16::from_be_bytes([payload[2], payload[3]]);
@@ -375,13 +462,13 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
                 st.last_mouse_dx = dx;
                 st.last_mouse_dy = dy;
                 st.last_mouse_at = Some(Instant::now());
-                st.record_packet(peer_ip, len);
+                st.record_packet(peer_ip, peer_port, len);
             }
         } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_CLOCK_SYNC_PING && payload.len() >= 8 {
             {
                 let mut st = shared.lock().unwrap();
                 st.ping_packets += 1;
-                st.record_packet(peer_ip, len);
+                st.record_packet(peer_ip, peer_port, len);
             }
             let t1 = u64::from_be_bytes(payload[0..8].try_into().unwrap());
             let t2 = start_instant.elapsed().as_micros() as u64;

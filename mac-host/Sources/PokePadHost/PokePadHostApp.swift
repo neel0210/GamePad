@@ -43,7 +43,7 @@ struct PokePadHostApp: App {
                 .frame(minWidth: 480, minHeight: 400)
                 .preferredColorScheme(.dark)
         }
-        .defaultSize(width: 900, height: 640)
+        .defaultSize(width: 980, height: 680)
 
         MenuBarExtra(
             "PokePad Host",
@@ -168,26 +168,35 @@ struct DashboardTwoColumnView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let wide = geo.size.width >= 640
-            let qrSide: CGFloat = wide
-                ? min(240, max(170, (geo.size.width - 52) * 0.34))
-                : min(230, max(170, geo.size.width - 64))
+            let wide = geo.size.width >= 720
+            let leftRailWidth: CGFloat = wide ? min(336, max(296, geo.size.width * 0.34)) : geo.size.width
+            let qrSide: CGFloat = wide ? min(226, leftRailWidth - 48) : min(226, max(170, geo.size.width - 64))
             ScrollView {
                 Group {
                     if wide {
-                        HStack(alignment: .top, spacing: 14) {
-                            beaconCard(qrSide: qrSide)
+                        HStack(alignment: .top, spacing: 16) {
+                            leftRail(qrSide: qrSide)
+                                .frame(width: leftRailWidth)
                             rightColumnCards
+                                .frame(maxWidth: .infinity)
                         }
                     } else {
                         VStack(spacing: 14) {
-                            beaconCard(qrSide: qrSide)
+                            leftRail(qrSide: qrSide)
                             rightColumnCards
                         }
                     }
                 }
                 .frame(maxWidth: .infinity)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func leftRail(qrSide: CGFloat) -> some View {
+        VStack(spacing: 14) {
+            beaconCard(qrSide: qrSide)
+            deviceConnectionCard
         }
     }
 
@@ -200,29 +209,33 @@ struct DashboardTwoColumnView: View {
 
             OuterPokeballFrameView(
                 qrImage: advertiser.qrImage,
-                connected: controller.connectionHealth == .connected
+                connected: controller.connectionHealth == .connected,
+                qrInnerSide: floor(qrSide * 0.72)
             )
             .frame(width: qrSide, height: qrSide)
 
             PinTilesView(pin: advertiser.currentPin)
 
-            HStack(spacing: 6) {
-                let port = advertiser.listeningPort == 0 ? 47890 : advertiser.listeningPort
-                PillBadge(
-                    text: "WiFi \(advertiser.lanIp):\(port)",
-                    fg: PokeTheme.textPrimary,
-                    bg: PokeTheme.cardInset
-                )
+            let port = advertiser.listeningPort == 0 ? 47890 : advertiser.listeningPort
+            PillBadge(
+                text: "WiFi \(advertiser.lanIp):\(port)",
+                fg: PokeTheme.textPrimary,
+                bg: PokeTheme.cardInset
+            )
+
+            HStack(spacing: 8) {
                 Button(copied ? "Copied" : "Copy URI") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(advertiser.qrPayload, forType: .string)
                     copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
                 }
-                Button("New PIN") {
+                Button("New PIN & QR") {
                     advertiser.regeneratePairingCode()
                     HostLogger.shared.log("Regenerated pairing PIN & QR")
                 }
+                .buttonStyle(.borderedProminent)
+                .tint(PokeTheme.pokeRed)
             }
         }
         .frame(maxWidth: .infinity)
@@ -233,177 +246,267 @@ struct DashboardTwoColumnView: View {
     }
 
     @ViewBuilder
+    private var deviceConnectionCard: some View {
+        let devName = controller.connectedDeviceName
+        let (badgeLabel, badgeColor): (String, Color) = {
+            switch controller.connectionHealth {
+            case .connected: return ("Live", PokeTheme.statusGreen)
+            case .stale: return ("Idle", PokeTheme.pokeGold)
+            case .disconnected: return ("Lost", PokeTheme.pokeRed)
+            case .standby: return ("Standby", PokeTheme.pokeGold)
+            }
+        }()
+        let upMin = controller.uptimeSeconds / 60
+        let upSec = controller.uptimeSeconds % 60
+        let upStr = controller.connectedDeviceId != nil ? String(format: "%02d:%02d", upMin, upSec) : "--:--"
+        let ageStr: String = {
+            guard let lp = controller.lastPacketAt else { return "--" }
+            let s = Date().timeIntervalSince(lp)
+            return s < 1.0 ? "live" : String(format: "%.0fs", s)
+        }()
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("DEVICE CONNECTION")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(PokeTheme.pokeGold)
+                Spacer()
+                PillBadge(text: badgeLabel, fg: badgeColor, bg: PokeTheme.cardInset)
+            }
+
+            Text(devName ?? (controller.isRunning ? "Waiting for device..." : "Host stopped"))
+                .font(.system(size: 14.5, weight: .bold))
+                .foregroundColor(devName != nil ? badgeColor : PokeTheme.textMuted)
+                .lineLimit(1)
+
+            VStack(spacing: 6) {
+                ConnectionKeyValueRow(label: "Endpoint", value: controller.connectedPeerEndpoint ?? "—")
+                ConnectionKeyValueRow(label: "Transport", value: "WiFi UDP · ChaCha20")
+                ConnectionKeyValueRow(label: "Uptime", value: upStr)
+                ConnectionKeyValueRow(label: "Rate / Pkts", value: "\(Int(controller.packetsPerSecond))/s · \(controller.packetCount) pkts")
+                ConnectionKeyValueRow(label: "Last Packet", value: "\(ageStr) · Touch \(controller.mouseEventCount)")
+            }
+            .padding(10)
+            .background(PokeTheme.cardInset)
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(PokeTheme.cardBorder, lineWidth: 1))
+            .cornerRadius(10)
+
+            Button("Disconnect / Clear Session") {
+                controller.disconnectSession()
+            }
+            .frame(maxWidth: .infinity)
+            .disabled(controller.connectedDeviceName == nil)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(PokeTheme.cardSurface)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(PokeTheme.cardBorder, lineWidth: 1))
+        .cornerRadius(14)
+    }
+
+    @ViewBuilder
     private var rightColumnCards: some View {
-        // Right: Session, Live Input Telemetry & Activity Log
-        VStack(spacing: 10) {
-                // Session & Connection Card
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("SESSION & CONNECTION")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundColor(PokeTheme.pokeGold)
-                        Spacer()
-                        PillBadge(
-                            text: controller.connectionHealth == .connected ? "Encrypted" : "Standby",
-                            fg: controller.connectionHealth == .connected ? PokeTheme.statusGreen : PokeTheme.textMuted,
-                            bg: PokeTheme.cardInset
-                        )
-                    }
-
-                    let devName = controller.connectedDeviceName ?? "device"
-                    let (connText, connColor): (String, Color) = {
-                        switch controller.connectionHealth {
-                        case .connected: return ("Connected to \(devName) (live)", PokeTheme.statusGreen)
-                        case .stale: return ("Signal idle (\(devName))", PokeTheme.pokeGold)
-                        case .disconnected: return ("Disconnected (\(devName) timed out)", PokeTheme.pokeRed)
-                        case .standby:
-                            return (
-                                controller.isRunning ? "Waiting for QR scan on same WiFi..." : "Host idle — click Start Host",
-                                PokeTheme.pokeGold
-                            )
-                        }
-                    }()
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(connColor)
-                            .frame(width: 8, height: 8)
-                        Text(connText)
-                            .font(.subheadline.bold())
-                            .foregroundColor(connColor)
-                    }
-
-                    let upMin = controller.uptimeSeconds / 60
-                    let upSec = controller.uptimeSeconds % 60
-                    let upStr = controller.connectedDeviceId != nil ? String(format: "%02d:%02d", upMin, upSec) : "--:--"
-                    let ageStr: String = {
-                        guard let lp = controller.lastPacketAt else { return "--" }
-                        let s = Date().timeIntervalSince(lp)
-                        return s < 1.0 ? "live" : String(format: "%.0fs", s)
-                    }()
-
-                    HStack(spacing: 6) {
-                        MetricTileView(title: "RATE", value: "\(Int(controller.packetsPerSecond))/s", sub: "\(controller.packetCount) pkts")
-                        MetricTileView(title: "UPTIME", value: upStr, sub: controller.isRunning ? "Active" : "Idle")
-                        MetricTileView(title: "LAST PKT", value: ageStr, sub: "Touch \(controller.mouseEventCount)")
-                        MetricTileView(title: "STREAM", value: "\(controller.videoFramesEncoded)f", sub: "Aud \(controller.audioSamplesEncoded)")
-                    }
-
-                    Toggle("Enable Keyboard / Mouse Input", isOn: $controller.injectionEnabled)
-                        .font(.callout)
-
-                    HStack(spacing: 8) {
-                        Text("Keymap:")
-                            .font(.caption)
-                            .foregroundColor(PokeTheme.textMuted)
-                        Picker("", selection: $controller.selectedEmulator) {
-                            ForEach(EmulatorId.allCases) { emu in
-                                Text(emu.rawValue).tag(emu)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 140)
-                        Button("Test Key") {
-                            controller.testInjectKey()
-                        }
-                    }
-
-                    HStack(spacing: 8) {
-                        Button(controller.isRunning ? "Stop Host" : "Start Host") {
-                            controller.isRunning ? controller.stopHost() : controller.startHost()
-                        }
-                        Button("Disconnect") {
-                            controller.disconnectSession()
-                        }
-                        .disabled(controller.connectedDeviceName == nil)
-                    }
-
-                    HStack(spacing: 6) {
-                        PillBadge(
-                            text: controller.permissions.hasAccessibility ? "✓ Accessibility OK" : "⚠ Accessibility Off",
-                            fg: controller.permissions.hasAccessibility ? PokeTheme.statusGreen : PokeTheme.pokeRed,
-                            bg: PokeTheme.cardInset
-                        )
-                        Button("↻ Refresh") { controller.permissions.refresh(logResult: true) }
-                            .font(.caption)
-                        Button("Reset Old Entries") { controller.permissions.resetOldAccessibilityEntries() }
-                            .font(.caption)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .background(PokeTheme.cardSurface)
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(PokeTheme.cardBorder, lineWidth: 1))
-                .cornerRadius(12)
-
-                // Live Input Telemetry Card
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("LIVE INPUT TELEMETRY")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundColor(PokeTheme.pokeGold)
-                        let summary = activeButtonsSummary(controller.lastButtons)
-                        Text(summary.isEmpty ? "Idle" : summary)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(summary.isEmpty ? PokeTheme.textMuted : PokeTheme.statusGreen)
-                            .lineLimit(1)
-                        Spacer()
-                        Text(String(format: "0x%08X", controller.lastButtons))
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(PokeTheme.textMuted)
-                    }
-                    LiveControllerTelemetryView(
-                        gamepad: controller.lastGamepad,
-                        mouseDx: controller.lastMouseDx,
-                        mouseDy: controller.lastMouseDy,
-                        mouseActive: controller.lastMouseAt.map { Date().timeIntervalSince($0) < 0.8 } ?? false
+        VStack(spacing: 14) {
+            // 1. SESSION & INPUT CONTROLS
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("SESSION & INPUT")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(PokeTheme.pokeGold)
+                    Spacer()
+                    PillBadge(
+                        text: controller.injectionEnabled ? "INPUT ACTIVE" : "INPUT PAUSED",
+                        fg: controller.injectionEnabled ? PokeTheme.statusGreen : PokeTheme.pokeRed,
+                        bg: PokeTheme.cardInset
                     )
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .background(PokeTheme.cardSurface)
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(PokeTheme.cardBorder, lineWidth: 1))
-                .cornerRadius(12)
 
-                // Activity Log Card
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("ACTIVITY LOG")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(PokeTheme.pokeGold)
-                        Spacer()
-                        Button("Clear") { logger.clear() }
-                            .font(.caption)
+                HStack(spacing: 10) {
+                    Toggle("Enable Keyboard / Mouse Injection", isOn: $controller.injectionEnabled)
+                        .font(.callout)
+                    Spacer()
+                    Button(controller.isRunning ? "Stop Host" : "Start Host") {
+                        controller.isRunning ? controller.stopHost() : controller.startHost()
                     }
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 2) {
+                }
+
+                HStack(spacing: 8) {
+                    Text("Keymap:")
+                        .font(.caption)
+                        .foregroundColor(PokeTheme.textMuted)
+                    Picker("", selection: $controller.selectedEmulator) {
+                        ForEach(EmulatorId.allCases) { emu in
+                            Text(emu.rawValue).tag(emu)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 155)
+                    Button("Test Key (2s)") {
+                        controller.testInjectKey()
+                    }
+                    Spacer()
+                }
+
+                HStack(spacing: 8) {
+                    PillBadge(
+                        text: controller.permissions.hasAccessibility ? "✓ Accessibility OK" : "⚠ Accessibility Off",
+                        fg: controller.permissions.hasAccessibility ? PokeTheme.statusGreen : PokeTheme.pokeRed,
+                        bg: PokeTheme.cardInset
+                    )
+                    Button("↻ Refresh") { controller.permissions.refresh(logResult: true) }
+                        .font(.caption)
+                    Button("Reset Old Entries") { controller.permissions.resetOldAccessibilityEntries() }
+                        .font(.caption)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(PokeTheme.cardSurface)
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(PokeTheme.cardBorder, lineWidth: 1))
+            .cornerRadius(14)
+
+            // 2. DEDICATED SECTION: KEYMAP BINDINGS & PACKET HEALTH
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("KEYMAP & PACKET HEALTH")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(PokeTheme.pokeGold)
+                    Spacer()
+                    PillBadge(
+                        text: controller.selectedEmulator.rawValue,
+                        fg: PokeTheme.textPrimary,
+                        bg: PokeTheme.cardInset
+                    )
+                }
+
+                let tokens = controller.selectedEmulator.hint
+                    .split(separator: " ")
+                    .map(String.init)
+                    .filter { $0 != "+" }
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 68), spacing: 6)],
+                    alignment: .leading,
+                    spacing: 6
+                ) {
+                    ForEach(Array(tokens.enumerated()), id: \.offset) { _, token in
+                        PillBadge(text: token, fg: PokeTheme.textPrimary, bg: PokeTheme.cardSurface)
+                    }
+                }
+                .padding(10)
+                .background(PokeTheme.cardInset)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(PokeTheme.cardBorder, lineWidth: 1))
+                .cornerRadius(10)
+
+                if controller.decryptErrors > 0 {
+                    HStack {
+                        Text("⚠ \(controller.decryptErrors) rejected packet(s) — re-scan QR if host restarted")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(PokeTheme.pokeRed)
+                        Spacer()
+                        Button("Dismiss") {
+                            controller.resetDecryptErrors()
+                        }
+                        .font(.caption)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color(red: 38/255, green: 16/255, blue: 20/255))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(PokeTheme.pokeRed, lineWidth: 1))
+                    .cornerRadius(10)
+                } else {
+                    HStack(spacing: 8) {
+                        PillBadge(
+                            text: "✓ 0 rejected packets · Key integrity OK",
+                            fg: PokeTheme.statusGreen,
+                            bg: PokeTheme.cardInset
+                        )
+                        Spacer()
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(PokeTheme.cardSurface)
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(PokeTheme.cardBorder, lineWidth: 1))
+            .cornerRadius(14)
+
+            // 3. LIVE INPUT TELEMETRY
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("LIVE INPUT TELEMETRY")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(PokeTheme.pokeGold)
+                    let summary = activeButtonsSummary(controller.lastButtons)
+                    Text(summary.isEmpty ? "Idle" : summary)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(summary.isEmpty ? PokeTheme.textMuted : PokeTheme.statusGreen)
+                        .lineLimit(1)
+                    Spacer()
+                    Text(String(format: "0x%08X", controller.lastButtons))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(PokeTheme.textMuted)
+                }
+                LiveControllerTelemetryView(
+                    gamepad: controller.lastGamepad,
+                    mouseDx: controller.lastMouseDx,
+                    mouseDy: controller.lastMouseDy,
+                    mouseActive: controller.lastMouseAt.map { Date().timeIntervalSince($0) < 0.8 } ?? false
+                )
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(PokeTheme.cardSurface)
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(PokeTheme.cardBorder, lineWidth: 1))
+            .cornerRadius(14)
+
+            // 4. DEDICATED LOGS SECTION
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("LOGS")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(PokeTheme.pokeGold)
+                    PillBadge(text: "\(logger.entries.count)", fg: PokeTheme.textMuted, bg: PokeTheme.cardInset)
+                    Spacer()
+                    Button("Clear") { logger.clear() }
+                        .font(.caption)
+                }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 3) {
+                        if logger.entries.isEmpty {
+                            Text("No logs yet")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundColor(PokeTheme.textMuted)
+                        } else {
                             ForEach(logger.entries.reversed()) { entry in
                                 Text("[\(entry.level.rawValue)] \(entry.message)")
                                     .font(.system(size: 11, design: .monospaced))
                                     .foregroundColor(logColor(entry))
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(height: 110)
-                    .padding(8)
-                    .background(PokeTheme.cardInset)
-                    .cornerRadius(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-                .background(PokeTheme.cardSurface)
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(PokeTheme.cardBorder, lineWidth: 1))
-                .cornerRadius(14)
+                .frame(height: 125)
+                .padding(10)
+                .background(PokeTheme.cardInset)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(PokeTheme.cardBorder, lineWidth: 1))
+                .cornerRadius(10)
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(PokeTheme.cardSurface)
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(PokeTheme.cardBorder, lineWidth: 1))
+            .cornerRadius(14)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func logColor(_ entry: LogEntry) -> Color {
         let lower = entry.message.lowercased()
-        if lower.contains("started") || lower.contains("authenticated") {
+        if lower.contains("started") || lower.contains("authenticated") || lower.contains("paired") {
             return PokeTheme.statusGreen
         }
-        if entry.level == .error || lower.contains("disconnect") {
+        if entry.level == .error || lower.contains("disconnect") || lower.contains("rejected") {
             return PokeTheme.pokeRed
         }
         if entry.level == .warn || lower.contains("regenerated") {
@@ -413,9 +516,28 @@ struct DashboardTwoColumnView: View {
     }
 }
 
+struct ConnectionKeyValueRow: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundColor(PokeTheme.textMuted)
+            Spacer()
+            Text(value)
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .foregroundColor(PokeTheme.textPrimary)
+                .lineLimit(1)
+        }
+    }
+}
+
 struct OuterPokeballFrameView: View {
     let qrImage: NSImage?
     let connected: Bool
+    var qrInnerSide: CGFloat = 172
 
     var body: some View {
         ZStack {
@@ -474,7 +596,7 @@ struct OuterPokeballFrameView: View {
                 Image(nsImage: qr)
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: 192, height: 192)
+                    .frame(width: qrInnerSide, height: qrInnerSide)
                     .background(Color.white)
                     .cornerRadius(10)
                     .padding(3)

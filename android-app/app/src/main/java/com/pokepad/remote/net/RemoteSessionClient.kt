@@ -1,5 +1,6 @@
 package com.pokepad.remote.net
 
+import android.os.Build
 import android.util.Base64
 import android.util.Log
 import com.pokepad.remote.crypto.CryptoEngine
@@ -77,12 +78,20 @@ class RemoteSessionClient @Inject constructor(
                 val inp = DataInputStream(sock.getInputStream())
 
                 val clientKeys = CryptoEngine.generateX25519KeyPair()
+                val deviceNameBytes = localDeviceLabel().toByteArray(Charsets.UTF_8).let {
+                    if (it.size > 48) it.copyOf(48) else it
+                }
+                val pairReqPayload = ByteArray(32 + 2 + deviceNameBytes.size)
+                clientKeys.publicKey.copyInto(pairReqPayload, destinationOffset = 0)
+                pairReqPayload[32] = ((deviceNameBytes.size shr 8) and 0xFF).toByte()
+                pairReqPayload[33] = (deviceNameBytes.size and 0xFF).toByte()
+                deviceNameBytes.copyInto(pairReqPayload, destinationOffset = 34)
                 writeTcpFrame(
                     out,
                     Channel.CONTROL,
                     ControlMsg.PAIR_REQUEST,
                     ++controlSeq,
-                    clientKeys.publicKey
+                    pairReqPayload
                 )
 
                 val (chHdr, chPayload) = readTcpFrame(inp)
@@ -281,6 +290,17 @@ class RemoteSessionClient @Inject constructor(
             }
             else -> {}
         }
+    }
+
+    private fun localDeviceLabel(): String {
+        val mfg = Build.MANUFACTURER.orEmpty().trim()
+        val model = Build.MODEL.orEmpty().trim()
+        val combined = when {
+            model.isEmpty() -> mfg.ifEmpty { "Android Device" }
+            mfg.isEmpty() || model.startsWith(mfg, ignoreCase = true) -> model
+            else -> "$mfg $model"
+        }
+        return combined.replaceFirstChar { it.uppercase() }
     }
 
     private fun writeTcpFrame(out: DataOutputStream, channel: Channel, msgType: Byte, seq: Long, payload: ByteArray) {

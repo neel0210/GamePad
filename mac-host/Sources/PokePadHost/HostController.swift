@@ -16,7 +16,9 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     @Published public private(set) var isRemoteControlActive = false
     @Published public private(set) var connectedDeviceId: String?
     @Published public private(set) var connectedDeviceName: String?
+    @Published public private(set) var connectedPeerEndpoint: String?
     @Published public private(set) var connectionHealth: ConnectionHealth = .standby
+    @Published public private(set) var decryptErrors: UInt64 = 0
     @Published public private(set) var sessionStartedAt: Date?
     @Published public private(set) var lastPacketAt: Date?
     @Published public private(set) var packetsPerSecond: Double = 0
@@ -69,6 +71,8 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     private var lastInputSeq: UInt64 = 0
     private var lastInputAt: Date?
     private var timedOutLogged: Bool = false
+    private var unpairedWarned: Bool = false
+    private var peerDeviceNames: [String: String] = [:]
 
     public init() {
         captureService.delegate = self
@@ -80,13 +84,18 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     }
 
     private func wireNetworkCallbacks() {
-        advertiser.onPaired = { [weak self] _, peerIp in
+        advertiser.onPaired = { [weak self] _, peerIp, rawDeviceName in
             guard let self else { return }
             self.inputInjector.isAuthenticatedSessionActive = true
+            let resolvedName = rawDeviceName ?? "Android (\(peerIp))"
+            self.powerLogin.setConnected(true)
             DispatchQueue.main.async {
                 let now = Date()
+                let defPort = self.advertiser.listeningPort == 0 ? 47890 : self.advertiser.listeningPort
+                self.peerDeviceNames[peerIp] = resolvedName
                 self.connectedDeviceId = peerIp
-                self.connectedDeviceName = peerIp
+                self.connectedDeviceName = resolvedName
+                self.connectedPeerEndpoint = "\(peerIp):\(defPort)"
                 self.isRemoteControlActive = true
                 self.connectionHealth = .connected
                 self.sessionStartedAt = now
@@ -95,56 +104,90 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
                 self.lastInputSeq = 0
                 self.lastButtons = 0
                 self.lastGamepad = GamepadState()
+                self.decryptErrors = 0
                 self.timedOutLogged = false
-                HostLogger.shared.log("Paired with \(peerIp)")
+                self.unpairedWarned = false
+                HostLogger.shared.log("Paired with \(resolvedName) (\(peerIp))")
             }
         }
-        advertiser.onGamepadInput = { [weak self] state, seq, peerIp in
+        advertiser.onGamepadInput = { [weak self] state, seq, peerIp, peerPort in
             guard let self else { return }
             self.inputInjector.isAuthenticatedSessionActive = true
+            self.powerLogin.setConnected(true)
             DispatchQueue.main.async {
                 if self.connectedDeviceId == nil {
                     self.connectedDeviceId = peerIp
-                    self.connectedDeviceName = peerIp
+                    self.connectedDeviceName = self.peerDeviceNames[peerIp] ?? peerIp
                     self.isRemoteControlActive = true
+                }
+                let pt = peerPort > 0 ? peerPort : (self.advertiser.listeningPort == 0 ? 47890 : self.advertiser.listeningPort)
+                let ep = "\(peerIp):\(pt)"
+                if self.connectedPeerEndpoint != ep {
+                    self.connectedPeerEndpoint = ep
                 }
             }
             self.recordGamepadInput(state, sequence: seq)
         }
-        advertiser.onMouseInput = { [weak self] action, button, dx, dy, sx, sy, peerIp in
+        advertiser.onMouseInput = { [weak self] action, button, dx, dy, sx, sy, peerIp, peerPort in
             guard let self else { return }
             self.inputInjector.isAuthenticatedSessionActive = true
+            self.powerLogin.setConnected(true)
             self.inputInjector.postMouseEvent(action: action, button: button, dx: dx, dy: dy, scrollX: sx, scrollY: sy)
             self.recordMouseInput(dx: dx, dy: dy)
             DispatchQueue.main.async {
                 if self.connectedDeviceId == nil {
                     self.connectedDeviceId = peerIp
-                    self.connectedDeviceName = peerIp
+                    self.connectedDeviceName = self.peerDeviceNames[peerIp] ?? peerIp
                     self.isRemoteControlActive = true
+                }
+                let pt = peerPort > 0 ? peerPort : (self.advertiser.listeningPort == 0 ? 47890 : self.advertiser.listeningPort)
+                let ep = "\(peerIp):\(pt)"
+                if self.connectedPeerEndpoint != ep {
+                    self.connectedPeerEndpoint = ep
                 }
             }
         }
-        advertiser.onClockPing = { [weak self] peerIp in
+        advertiser.onClockPing = { [weak self] peerIp, peerPort in
             guard let self else { return }
+            self.powerLogin.setConnected(true)
             DispatchQueue.main.async {
                 let now = Date()
                 self.lastPacketAt = now
                 self.packetCount &+= 1
                 if self.connectedDeviceId == nil {
                     self.connectedDeviceId = peerIp
-                    self.connectedDeviceName = peerIp
+                    self.connectedDeviceName = self.peerDeviceNames[peerIp] ?? peerIp
                     self.isRemoteControlActive = true
+                }
+                let pt = peerPort > 0 ? peerPort : (self.advertiser.listeningPort == 0 ? 47890 : self.advertiser.listeningPort)
+                let ep = "\(peerIp):\(pt)"
+                if self.connectedPeerEndpoint != ep {
+                    self.connectedPeerEndpoint = ep
                 }
                 if self.timedOutLogged {
                     self.timedOutLogged = false
-                    HostLogger.shared.log("Connection resumed from \(peerIp)")
+                    HostLogger.shared.log("Connection resumed from \(self.connectedDeviceName ?? peerIp)")
                 }
-                self.connectionHealth = .connected
+                if self.connectionHealth != .connected {
+                    self.connectionHealth = .connected
+                }
             }
         }
-        advertiser.onDecryptError = { peerIp in
-            HostLogger.shared.log("Rejected encrypted packet from \(peerIp) — scan QR again", level: .warn)
+        advertiser.onDecryptError = { [weak self] peerIp in
+            guard let self else { return }
+            DispatchQueue.main.async {
+                self.decryptErrors &+= 1
+                if !self.unpairedWarned {
+                    self.unpairedWarned = true
+                    HostLogger.shared.log("Rejected encrypted packet from \(peerIp) — scan QR again", level: .warn)
+                }
+            }
         }
+    }
+
+    public func resetDecryptErrors() {
+        decryptErrors = 0
+        unpairedWarned = false
     }
 
     public func testInjectKey() {
@@ -203,10 +246,12 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
         advertiser.clearSessionKey()
         inputInjector.isAuthenticatedSessionActive = false
         inputInjector.releaseAllKeys()
+        powerLogin.setConnected(false)
         DispatchQueue.main.async {
             self.isRemoteControlActive = false
             self.connectedDeviceId = nil
             self.connectedDeviceName = nil
+            self.connectedPeerEndpoint = nil
             self.connectionHealth = .standby
             self.sessionStartedAt = nil
             self.lastPacketAt = nil
@@ -220,6 +265,7 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
             self.lastMouseDy = 0
             self.lastMouseAt = nil
             self.timedOutLogged = false
+            self.unpairedWarned = false
         }
         HostLogger.shared.log("Session disconnected")
     }
@@ -267,48 +313,54 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     public func emergencyDisconnect() {
         inputInjector.isAuthenticatedSessionActive = false
         inputInjector.releaseAllKeys()
+        powerLogin.setConnected(false)
         DispatchQueue.main.async {
             self.isRemoteControlActive = false
             self.connectedDeviceId = nil
             self.connectedDeviceName = nil
+            self.connectedPeerEndpoint = nil
             self.connectionHealth = .standby
             self.sessionStartedAt = nil
             self.lastPacketAt = nil
             self.packetsPerSecond = 0
             self.uptimeSeconds = 0
             self.timedOutLogged = false
+            self.unpairedWarned = false
         }
         stopHost()
         HostLogger.shared.log("EMERGENCY DISCONNECT triggered", level: .warn)
     }
 
     private func startHealthTimer() {
-        healthTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        let timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let self else { return }
-            let delta = self.packetCount &- self.prevPacketCount
+            let delta = Double(self.packetCount &- self.prevPacketCount)
             self.prevPacketCount = self.packetCount
-            self.packetsPerSecond = Double(delta)
-            if let started = self.sessionStartedAt, self.connectedDeviceId != nil {
-                self.uptimeSeconds = max(0, Int(Date().timeIntervalSince(started)))
-            } else {
-                self.uptimeSeconds = 0
+            if self.packetsPerSecond != delta {
+                self.packetsPerSecond = delta
             }
             guard self.connectedDeviceId != nil else {
-                self.connectionHealth = .standby
+                if self.uptimeSeconds != 0 { self.uptimeSeconds = 0 }
+                if self.connectionHealth != .standby { self.connectionHealth = .standby }
                 return
+            }
+            let newUptime = self.sessionStartedAt.map { max(0, Int(Date().timeIntervalSince($0))) } ?? 0
+            if self.uptimeSeconds != newUptime {
+                self.uptimeSeconds = newUptime
             }
             let age = self.lastPacketAt.map { Date().timeIntervalSince($0) } ?? 999
             if age <= 5.0 {
-                self.connectionHealth = .connected
+                if self.connectionHealth != .connected { self.connectionHealth = .connected }
             } else if age < 20.0 {
-                self.connectionHealth = .stale
+                if self.connectionHealth != .stale { self.connectionHealth = .stale }
             } else {
-                self.connectionHealth = .disconnected
+                if self.connectionHealth != .disconnected { self.connectionHealth = .disconnected }
                 if !self.timedOutLogged {
                     self.timedOutLogged = true
                     self.lastButtons = 0
                     self.lastGamepad = GamepadState()
                     self.inputInjector.releaseAllKeys()
+                    self.powerLogin.setConnected(false)
                     HostLogger.shared.log("Connection timed out (\(self.connectedDeviceName ?? "device") silent >20s)", level: .warn)
                 }
             }
@@ -318,6 +370,8 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
                 self.inputInjector.releaseAllKeys()
             }
         }
+        timer.tolerance = 0.25
+        healthTimer = timer
     }
 
     private func installEmergencyHotkey() {
@@ -339,11 +393,10 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     public func startHost() {
         Task {
             advertiser.start()
-            powerLogin.setConnected(true)
             await MainActor.run {
                 self.isRunning = true
             }
-            HostLogger.shared.log("PokePad Host started (input-only, least-privilege)")
+            HostLogger.shared.log("PokePad Host started (input-only, battery-optimized)")
         }
     }
 
@@ -359,6 +412,7 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
                 self.isRunning = false
                 self.connectedDeviceId = nil
                 self.connectedDeviceName = nil
+                self.connectedPeerEndpoint = nil
                 self.connectionHealth = .standby
                 self.sessionStartedAt = nil
                 self.lastPacketAt = nil

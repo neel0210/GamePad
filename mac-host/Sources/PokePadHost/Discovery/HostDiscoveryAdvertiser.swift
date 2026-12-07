@@ -16,10 +16,10 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     @Published public private(set) var lanIp: String = "127.0.0.1"
     @Published public private(set) var listeningPort: UInt16 = 47890
 
-    public var onPaired: ((SymmetricKey, String) -> Void)?
-    public var onGamepadInput: ((GamepadState, UInt64, String) -> Void)?
-    public var onMouseInput: ((UInt8, UInt8, Int16, Int16, Int16, Int16, String) -> Void)?
-    public var onClockPing: ((String) -> Void)?
+    public var onPaired: ((SymmetricKey, String, String?) -> Void)?
+    public var onGamepadInput: ((GamepadState, UInt64, String, UInt16) -> Void)?
+    public var onMouseInput: ((UInt8, UInt8, Int16, Int16, Int16, Int16, String, UInt16) -> Void)?
+    public var onClockPing: ((String, UInt16) -> Void)?
     public var onDecryptError: ((String) -> Void)?
 
     public override init() {
@@ -149,6 +149,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                 return
             }
             let clientPub = req.subdata(in: ProtocolConstants.headerSize..<(ProtocolConstants.headerSize + 32))
+            let deviceName = Self.parseDeviceName(from: req)
             let hostPriv = CryptoEngine.generateX25519KeyPair()
             let hostPub = hostPriv.publicKey.rawRepresentation
             var saltBytes = [UInt8](repeating: 0, count: 16)
@@ -207,7 +208,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                         self.stateLock.lock()
                         self.activeSessionKey = derived
                         self.stateLock.unlock()
-                        self.onPaired?(derived, peerIp)
+                        self.onPaired?(derived, peerIp, deviceName)
                     } else {
                         HostLogger.shared.log("Pairing rejected (bad PIN) from \(peerIp)", level: .warn)
                     }
@@ -256,7 +257,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         var yes: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
         setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &yes, socklen_t(MemoryLayout<Int32>.size))
-        var tv = timeval(tv_sec: 0, tv_usec: 250_000)
+        var tv = timeval(tv_sec: 2, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 
         var addr = sockaddr_in()
@@ -318,7 +319,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
 
             let pktData = Data(buf[0..<n])
             guard let hdr = try? PacketHeader.decode(from: pktData) else { continue }
-            let peerIp = Self.extractIp(from: &srcAddr, len: srcLen)
+            let (peerIp, peerPort) = Self.extractEndpoint(from: &srcAddr, len: srcLen)
 
             let isEnc = (hdr.flags & ProtocolConstants.flagEncrypted) != 0
             let payload: Data
@@ -343,7 +344,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
 
             if hdr.channel == .input {
                 if hdr.msgType == InputMsg.gamepadState, let gp = try? GamepadState.decode(from: payload) {
-                    onGamepadInput?(gp, hdr.sequence, peerIp)
+                    onGamepadInput?(gp, hdr.sequence, peerIp, peerPort)
                 } else if hdr.msgType == InputMsg.mouseEvent, payload.count >= 10 {
                     let action = payload[0]
                     let button = payload[1]
@@ -351,10 +352,10 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                     let dy = Int16(bitPattern: payload.readBigEndian(at: 4))
                     let sx = Int16(bitPattern: payload.readBigEndian(at: 6))
                     let sy = Int16(bitPattern: payload.readBigEndian(at: 8))
-                    onMouseInput?(action, button, dx, dy, sx, sy, peerIp)
+                    onMouseInput?(action, button, dx, dy, sx, sy, peerIp, peerPort)
                 }
             } else if hdr.channel == .control && hdr.msgType == ControlMsg.clockSyncPing && payload.count >= 8 {
-                onClockPing?(peerIp)
+                onClockPing?(peerIp, peerPort)
                 let t1: UInt64 = payload.readBigEndian(at: 0)
                 let t2 = (DispatchTime.now().uptimeNanoseconds - startTimeNs) / 1000
                 let t3 = (DispatchTime.now().uptimeNanoseconds - startTimeNs) / 1000
@@ -388,14 +389,28 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         }
     }
 
-    private static func extractIp(from storage: inout sockaddr_storage, len: socklen_t) -> String {
+    private static func parseDeviceName(from req: Data) -> String? {
+        let base = ProtocolConstants.headerSize + 32
+        guard req.count >= base + 2 else { return nil }
+        let nameLen = Int(req.readBigEndian(at: base) as UInt16)
+        guard nameLen > 0, req.count >= base + 2 + nameLen else { return nil }
+        let slice = req.subdata(in: (base + 2)..<(base + 2 + nameLen))
+        guard let str = String(data: slice, encoding: .utf8) else { return nil }
+        let clean = str.trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? nil : String(clean.prefix(48))
+    }
+
+    private static func extractEndpoint(from storage: inout sockaddr_storage, len: socklen_t) -> (String, UInt16) {
         var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        var serv = [CChar](repeating: 0, count: Int(NI_MAXSERV))
         let res = withUnsafePointer(to: &storage) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                getnameinfo(sa, len, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+                getnameinfo(sa, len, &host, socklen_t(host.count), &serv, socklen_t(serv.count), NI_NUMERICHOST | NI_NUMERICSERV)
             }
         }
-        return res == 0 ? String(cString: host) : "peer"
+        let ip = res == 0 ? String(cString: host) : "peer"
+        let port = res == 0 ? (UInt16(String(cString: serv)) ?? 0) : 0
+        return (ip, port)
     }
 
     public static func generateQRCode(from string: String) -> NSImage? {
