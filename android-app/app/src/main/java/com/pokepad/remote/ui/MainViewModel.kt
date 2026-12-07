@@ -317,8 +317,34 @@ class MainViewModel @Inject constructor(
     }
 
     private fun loadCheats(): List<CheatCode> {
-        val raw = cheatPrefs.getString("items", null) ?: return emptyList()
-        return runCatching {
+        val defaults = listOf(
+            CheatCode(
+                id = "sv-unlimited-money",
+                name = "SV: Unlimited Money (9,999,999)",
+                code = "[Max Money 9999999] TID: 0100A3D008C5C000 / 01008F6008C5A000",
+                active = false
+            ),
+            CheatCode(
+                id = "sv-rare-candy",
+                name = "SV: Rare Candy x999",
+                code = "[Rare Candy x999 | Item 0032] TID: 0100A3D008C5C000 / 01008F6008C5A000",
+                active = false
+            ),
+            CheatCode(
+                id = "sv-2x-speed",
+                name = "SV: 2x Game Speed",
+                code = "[2x Game Speed | FPS/Tick x2] TID: 0100A3D008C5C000 / 01008F6008C5A000",
+                active = false
+            )
+        )
+        val seedVer = cheatPrefs.getInt("seed_version", 0)
+        val raw = cheatPrefs.getString("items", null)
+        if (raw == null && seedVer == 0) {
+            cheatPrefs.edit().putInt("seed_version", 2).apply()
+            saveCheats(defaults)
+            return defaults
+        }
+        val existing = if (raw == null) emptyList() else runCatching {
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { i ->
                 val obj = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -329,6 +355,14 @@ class MainViewModel @Inject constructor(
                 else CheatCode(id = id, name = name, code = code, active = obj.optBoolean("active", true))
             }
         }.getOrDefault(emptyList())
+        if (seedVer < 2) {
+            val existingIds = existing.map { it.id }.toSet()
+            val merged = existing + defaults.filter { it.id !in existingIds }
+            cheatPrefs.edit().putInt("seed_version", 2).apply()
+            saveCheats(merged)
+            return merged
+        }
+        return existing
     }
 
     private fun saveCheats(list: List<CheatCode>) {
