@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en" data-element="fire">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PokePad Remote — Hardware-Grade Wireless Pokédex Gamepad</title>
+  <meta name="description" content="Turn your Android phone into an encrypted, sub-40ms Pokédex wireless gamepad and trackpad for Windows and macOS." />
+  <link rel="icon" type="image/png" href="assets/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- 3.0s Pokédex Elemental Boot Splash -->
+  <div id="intro-splash" class="intro-splash" aria-hidden="true">
+    <div class="boot-frame">
+      <div class="boot-hud-top">
+        <span class="boot-code">DEX-OS // v0.1.0</span>
+        <span class="boot-status">LINKING RADIO...</span>
+      </div>
+      <div class="intro-stage">
+        <div class="intro-ring"></div>
+        <div class="intro-orbit">
+          <span class="elem-orb elem-fire"></span>
+          <span class="elem-orb elem-water"></span>
+          <span class="elem-orb elem-electric"></span>
+          <span class="elem-orb elem-grass"></span>
+        </div>
+        <div class="intro-pokeball"></div>
+      </div>
+      <div class="intro-title">POKÉPAD REMOTE</div>
+      <div class="intro-sub">X25519 + CHACHA20-POLY1305 • WI-FI + BLE</div>
+      <div class="intro-bar"><div class="intro-bar-fill"></div></div>
+      <button id="intro-skip" class="intro-skip" type="button">Skip Boot [ESC]</button>
+    </div>
+  </div>
+
+  <!-- Ambient Elemental Particle Layer -->
+  <canvas id="elemental-canvas" class="elemental-canvas" aria-hidden="true"></canvas>
+
+  <!-- Top Hardware Navigation -->
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a href="#" class="brand">
+        <span class="pokeball-mark" aria-hidden="true"></span>
+        <span class="brand-name">PokePad</span>
+        <span class="brand-tag">REMOTE</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#architecture">Protocol</a>
+        <a href="#screens">Screens</a>
+        <a href="#platforms">Hosts</a>
+        <a href="#cheats">NX Violet</a>
+        <a href="#setup">Build</a>
+      </nav>
+
+      <div class="topbar-right">
+        <div class="element-switcher" role="group" aria-label="Elemental Theme">
+          <button class="elem-btn is-active" data-elem="fire" type="button" title="Fire Mode">Fire</button>
+          <button class="elem-btn" data-elem="water" type="button" title="Water Mode">Water</button>
+          <button class="elem-btn" data-elem="electric" type="button" title="Electric Mode">Volt</button>
+          <button class="elem-btn" data-elem="grass" type="button" title="Grass Mode">Leaf</button>
+        </div>
+        <a class="btn btn-primary" href="https://github.com/neel0210/PokePad/releases" target="_blank" rel="noopener">
+          Releases
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Asymmetric Hardware Hero -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="hardware-strip">
+            <span class="led-group" aria-hidden="true">
+              <i class="led led-cyan"></i>
+              <i class="led led-red"></i>
+              <i class="led led-gold"></i>
+              <i class="led led-green"></i>
+            </span>
+            <span class="mono-tag">POKÉDEX CONTROLLER // WI-FI UDP + BLE</span>
+          </div>
+
+          <h1>
+            Your Phone, Rebuilt as a
+            <span class="accent-text">Pokédex Gamepad.</span>
+          </h1>
+
+          <p class="lead">
+            Streamlined wireless controller, precision trackpad, and Pokéball QR pairing for Windows and macOS. End-to-end encrypted with X25519 + ChaCha20-Poly1305 — zero cloud, zero lag spikes.
+          </p>
+
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/neel0210/PokePad/releases" target="_blank" rel="noopener">
+              Download Latest Release
+            </a>
+            <a class="btn btn-ghost" href="https://github.com/neel0210/PokePad" target="_blank" rel="noopener">
+              GitHub Repository
+            </a>
+          </div>
+
+          <dl class="spec-rail">
+            <div class="spec-item">
+              <dt>TRANSPORT</dt>
+              <dd>&lt; 40 ms UDP</dd>
+            </div>
+            <div class="spec-item">
+              <dt>CIPHER</dt>
+              <dd>ChaCha20-Poly1305</dd>
+            </div>
+            <div class="spec-item">
+              <dt>TARGETS</dt>
+              <dd>Win • Mac • APK</dd>
+            </div>
+            <div class="spec-item">
+              <dt>GUARD</dt>
+              <dd>Auto-Exit on Drop</dd>
+            </div>
+          </dl>
+        </div>
+
+        <!-- Interactive Device Stage -->
+        <div class="hero-stage">
+          <div class="device-shell">
+            <div class="device-bezel-top">
+              <span class="speaker-slot"></span>
+              <span class="camera-dot"></span>
+            </div>
+            <div class="device-screen">
+              <img id="hero-screen-img" src="assets/mobile-qr-scanner.png" alt="PokePad Pokéball QR Scanner" />
+            </div>
+            <div class="device-caption-bar">
+              <span id="hero-screen-label" class="mono-tag">02 // POKÉBALL QR SCANNER</span>
+              <button id="hero-zoom-btn" class="zoom-trigger" type="button">Inspect</button>
+            </div>
+          </div>
+
+          <div class="device-tabs" role="tablist" aria-label="Preview Phone Screens">
+            <button class="device-tab" data-src="assets/mobile-home.png" data-label="01 // HOME &amp; DISCOVERY" type="button">Home</button>
+            <button class="device-tab is-active" data-src="assets/mobile-qr-scanner.png" data-label="02 // POKÉBALL QR SCANNER" type="button">QR Scan</button>
+            <button class="device-tab" data-src="assets/mobile-cheats.png" data-label="03 // CHEATS &amp; NX GUIDE" type="button">Cheats</button>
+            <button class="device-tab" data-src="assets/mobile-settings.png" data-label="04 // HAPTICS &amp; LAYOUTS" type="button">Settings</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Signal Pipeline & Architecture -->
+    <section id="architecture" class="section border-top">
+      <div class="container">
+        <div class="section-head-row">
+          <div>
+            <div class="eyebrow">01 // SIGNAL PIPELINE</div>
+            <h2>Zero-Trust Local Link</h2>
+          </div>
+          <p class="section-note">
+            Every input packet is sealed on-device before leaving your Wi-Fi radio. If the host drops, the Remote UI exits automatically back to the app hub.
+          </p>
+        </div>
+
+        <div class="pipeline">
+          <div class="pipe-node reveal">
+            <span class="pipe-index">STEP 01</span>
+            <h3>Pokéball QR Handshake</h3>
+            <p>Scan the host's high-ECC Pokéball QR or enter the 6-digit PIN. CameraX + ZXing supports pinch-to-zoom, tap-to-focus, and torch.</p>
+          </div>
+          <div class="pipe-node reveal">
+            <span class="pipe-index">STEP 02</span>
+            <h3>Ephemeral X25519 Key</h3>
+            <p>Phone and desktop derive a shared ChaCha20-Poly1305 session key locally. Trusted hosts persist cleanly with one-tap reconnect.</p>
+          </div>
+          <div class="pipe-node reveal">
+            <span class="pipe-index">STEP 03</span>
+            <h3>HID &amp; Trackpad Stream</h3>
+            <p>Dual analog sticks, right-stick mouse trackpad with tap-to-click, drag-and-drop button layouts, and hardware keymap presets.</p>
+          </div>
+          <div class="pipe-node reveal">
+            <span class="pipe-index">STEP 04</span>
+            <h3>Connection-Guarded UI</h3>
+            <p>Remote controls are locked behind an active session. Disconnecting immediately returns Android to the Home screen.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Screenshots Showcase -->
+    <section id="screens" class="section border-top">
+      <div class="container">
+        <div class="section-head-row">
+          <div>
+            <div class="eyebrow">02 // MOBILE INTERFACE</div>
+            <h2>Built for Handheld Ergonomics</h2>
+          </div>
+          <p class="section-note">Click any screen to open full-resolution inspection.</p>
+        </div>
+
+        <div class="gallery-grid">
+          <article class="shot-panel reveal" data-src="assets/mobile-home.png" data-caption="Home &amp; Auto-Discovery — LAN/BLE host scan, trusted host badges, and connection-guarded Remote entry">
+            <div class="shot-media">
+              <img src="assets/mobile-home.png" alt="PokePad Remote Home screen" loading="lazy" />
+            </div>
+            <div class="shot-meta">
+              <span class="mono-tag">01 // DISCOVERY</span>
+              <h3>Home &amp; Trusted Hosts</h3>
+              <p>Instant LAN + BLE discovery with connection-guarded Remote entry.</p>
+            </div>
+          </article>
+
+          <article class="shot-panel reveal" data-src="assets/mobile-qr-scanner.png" data-caption="Pokéball QR Scanner — Gold scanline reticle, pinch-to-zoom, tap-to-focus, and flash control">
+            <div class="shot-media">
+              <img src="assets/mobile-qr-scanner.png" alt="Pokéball QR Scanner screen" loading="lazy" />
+            </div>
+            <div class="shot-meta">
+              <span class="mono-tag">02 // PAIRING</span>
+              <h3>Pokéball QR Scanner</h3>
+              <p>Animated Pokéball reticle with pinch-to-zoom and torch toggle.</p>
+            </div>
+          </article>
+
+          <article class="shot-panel reveal" data-src="assets/mobile-cheats.png" data-caption="Cheat Codes &amp; NX Guide — Saved cheat toggles, clipboard copy, and Pokémon Violet NX TID/BID reference">
+            <div class="shot-media">
+              <img src="assets/mobile-cheats.png" alt="Cheat Codes Manager screen" loading="lazy" />
+            </div>
+            <div class="shot-meta">
+              <span class="mono-tag">03 // CHEAT MANAGER</span>
+              <h3>Saved Cheats &amp; NX Guide</h3>
+              <p>Readable full-width cards, toggles, and NX setup instructions.</p>
+            </div>
+          </article>
+
+          <article class="shot-panel reveal" data-src="assets/mobile-settings.png" data-caption="Settings &amp; Controls — Haptic slider, immersive fullscreen, auto-reconnect, and console layout presets">
+            <div class="shot-media">
+              <img src="assets/mobile-settings.png" alt="Settings and Controls screen" loading="lazy" />
+            </div>
+            <div class="shot-meta">
+              <span class="mono-tag">04 // TUNING</span>
+              <h3>Controls &amp; Haptics</h3>
+              <p>Haptic intensity, keep-screen-on, and Switch/NDS/GBA presets.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Cross-Platform Hosts -->
+    <section id="platforms" class="section border-top">
+      <div class="container">
+        <div class="section-head-row">
+          <div>
+            <div class="eyebrow">03 // NATIVE BINARIES</div>
+            <h2>One Protocol Across Every OS</h2>
+          </div>
+        </div>
+
+        <div class="platform-table">
+          <div class="platform-row reveal">
+            <div class="platform-badge">WINDOWS 10/11</div>
+            <div class="platform-body">
+              <h3>Rust Host (<code>pokepad-host.exe</code>)</h3>
+              <p>Native <code>eframe/egui</code> dark-mode host with Win11 dark titlebar, Pokéball QR pairing + zoom modal, live visual controller telemetry, and direct NX cheat writer.</p>
+            </div>
+            <div class="platform-spec">egui • ViGEm/Win32</div>
+          </div>
+
+          <div class="platform-row reveal">
+            <div class="platform-badge">MACOS SILICON &amp; INTEL</div>
+            <div class="platform-body">
+              <h3>SwiftUI Host (<code>PokePadHost.app</code>)</h3>
+              <p>Menu-bar + window app with CoreGraphics HID injection, Accessibility verification, persisted ROM/Mods folders, game search, and NX cheat/patch installer.</p>
+            </div>
+            <div class="platform-spec">SwiftUI • CoreGraphics</div>
+          </div>
+
+          <div class="platform-row reveal">
+            <div class="platform-badge">ANDROID 8.0+</div>
+            <div class="platform-body">
+              <h3>Jetpack Compose Client (<code>app-debug.apk</code>)</h3>
+              <p>Zero-alloc UDP input serialization, CameraX + ZXing QR scanner, customizable touch layout editor, Run(B)/Turbo A/macros, and connection-guarded Remote UI.</p>
+            </div>
+            <div class="platform-spec">Kotlin • SDK 26–36</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- NX Pokémon Violet Cheats Module -->
+    <section id="cheats" class="section border-top">
+      <div class="container">
+        <div class="nx-module reveal">
+          <div class="nx-header">
+            <div>
+              <div class="eyebrow">04 // NX MODS INTEGRATION</div>
+              <h2>Pokémon Violet (NX) Verified Cheat Ready</h2>
+            </div>
+            <div class="nx-ids">
+              <span class="id-pill">TID <code>01008F6008C5E000</code></span>
+              <span class="id-pill id-pill-gold">BID <code>709BFD6611529864</code></span>
+            </div>
+          </div>
+          <p class="nx-desc">
+            Both Windows and macOS hosts include a dedicated NX cheat &amp; patch installer that writes directly to <code>Ryujinx/mods/contents/01008F6008C5E000/cheats/709BFD6611529864.txt</code> (v3.0.1 / v4.0.0) with one-click block insertion, existing file loading, and CheatSlips lookup.
+          </p>
+          <div class="cheat-pills">
+            <span>Game Speed (L3+Up/Down)</span>
+            <span>990x Item Use / Max Money</span>
+            <span>Infinite HP</span>
+            <span>100% Capture Rate</span>
+            <span>Max BP / LP</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tabbed Build & Setup Terminal -->
+    <section id="setup" class="section border-top">
+      <div class="container">
+        <div class="section-head-row">
+          <div>
+            <div class="eyebrow">05 // BUILD STUDIO</div>
+            <h2>Compile From Source</h2>
+          </div>
+          <div class="cmd-tabs" role="tablist" aria-label="Build Platform Commands">
+            <button class="cmd-tab is-active" data-cmd="studio" type="button">Studio GUI</button>
+            <button class="cmd-tab" data-cmd="windows" type="button">Windows .exe</button>
+            <button class="cmd-tab" data-cmd="mac" type="button">macOS .dmg</button>
+            <button class="cmd-tab" data-cmd="android" type="button">Android APK</button>
+          </div>
+        </div>
+
+        <div class="terminal-box">
+          <div class="terminal-bar">
+            <span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span id="term-title" class="mono-tag">bash // build.py</span>
+            <button id="copy-cmd-btn" class="copy-btn" type="button">Copy</button>
+          </div>
+          <pre id="cmd-output" class="terminal-code">git clone https://github.com/neel0210/PokePad.git
+cd PokePad
+python build.py            # Launch PySide6 Dark Build &amp; Release Studio</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div>PokePad Remote • MIT License • Non-commercial remote controller tool</div>
+      <div>
+        <strong>Neel0210</strong> ·
+        <a href="https://github.com/neel0210/PokePad" target="_blank" rel="noopener">github.com/neel0210/PokePad</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Lightbox Modal -->
+  <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Screenshot preview">
+    <div class="lightbox-inner">
+      <img id="lightbox-img" src="" alt="" />
+      <div id="lightbox-caption" class="lightbox-caption"></div>
+      <button id="lightbox-close" class="btn btn-primary" type="button">Close [ESC]</button>
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
