@@ -2,10 +2,13 @@ package com.pokepad.remote.discovery
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
@@ -67,8 +70,10 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -98,6 +103,7 @@ fun QrScannerScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val haptic = LocalHapticFeedback.current
     var hasCameraPerm by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -157,6 +163,29 @@ fun QrScannerScreen(
                     val previewView = PreviewView(ctx).apply {
                         scaleType = PreviewView.ScaleType.FILL_CENTER
                     }
+                    val scaleDetector = ScaleGestureDetector(
+                        ctx,
+                        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                                val cam = boundCamera ?: return false
+                                val zoomState = cam.cameraInfo.zoomState.value ?: return false
+                                val nextZoom = (zoomState.zoomRatio * detector.scaleFactor)
+                                    .coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio)
+                                cam.cameraControl.setZoomRatio(nextZoom)
+                                return true
+                            }
+                        }
+                    )
+                    previewView.setOnTouchListener { v, event ->
+                        scaleDetector.onTouchEvent(event)
+                        if (event.action == MotionEvent.ACTION_UP && !scaleDetector.isInProgress) {
+                            val pt = previewView.meteringPointFactory.createPoint(event.x, event.y)
+                            val action = FocusMeteringAction.Builder(pt).build()
+                            boundCamera?.cameraControl?.startFocusAndMetering(action)
+                            v.performClick()
+                        }
+                        true
+                    }
                     val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                     cameraProviderFuture.addListener({
                         val provider = cameraProviderFuture.get()
@@ -175,6 +204,7 @@ fun QrScannerScreen(
                                                 handled = true
                                                 ContextCompat.getMainExecutor(ctx).execute {
                                                     captured = true
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     onQrScanned(parsed)
                                                 }
                                             } else {

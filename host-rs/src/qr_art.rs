@@ -168,9 +168,7 @@ fn paint_center_pokeball(
                 POKE_GOLD
             } else if d <= btn_mid {
                 egui::Color32::WHITE
-            } else if d <= btn_outer {
-                DARK_OBSIDIAN
-            } else if d > r_inner || dy.abs() <= belt_half {
+            } else if d <= btn_outer || d > r_inner || dy.abs() <= belt_half {
                 DARK_OBSIDIAN
             } else if dy < 0.0 {
                 // Upper crimson half with subtle specular shine on top-left

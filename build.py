@@ -14,7 +14,6 @@ import ctypes
 import json
 import os
 import platform
-import queue
 import re
 import shutil
 import signal
@@ -314,9 +313,20 @@ def has_msvc_linker() -> bool:
 
 def resolve_cargo_env() -> tuple[str, str, dict[str, str]]:
     cargo_bin = Path.home() / ".cargo" / "bin"
-    env: dict[str, str] = {}
+    path_parts: list[str] = []
     if cargo_bin.is_dir():
-        env["PATH"] = f"{cargo_bin}{os.pathsep}{os.environ.get('PATH', '')}"
+        path_parts.append(str(cargo_bin))
+    if SYSTEM == "Windows":
+        for mingw in [
+            Path("C:/msys64/mingw64/bin"),
+            Path("C:/mingw64/bin"),
+            Path("C:/Strawberry/c/bin"),
+        ]:
+            if mingw.is_dir():
+                path_parts.append(str(mingw))
+    env: dict[str, str] = {}
+    if path_parts:
+        env["PATH"] = f"{os.pathsep.join(path_parts)}{os.pathsep}{os.environ.get('PATH', '')}"
     cargo = shutil.which("cargo", path=env.get("PATH")) or str(cargo_bin / ("cargo.exe" if SYSTEM == "Windows" else "cargo"))
     rustup = shutil.which("rustup", path=env.get("PATH")) or str(cargo_bin / ("rustup.exe" if SYSTEM == "Windows" else "rustup"))
     if not Path(cargo).exists():
@@ -686,7 +696,7 @@ def _bootstrap_venv_and_reexec() -> bool:
 
 def launch_gui() -> None:
     try:
-        from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, Signal, Slot
+        from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QThread, QTimer, Signal, Slot
         from PySide6.QtGui import (
             QColor,
             QFont,
@@ -1128,23 +1138,23 @@ def launch_gui() -> None:
             sb_lay.setSpacing(10)
 
             self._add_action_card(sb_lay, "ANDROID (GRADLE + ADB)", [
-                ("Build & Test Debug APK", lambda: self._start_task("Android Debug", lambda l, p: build_android(False, False, False, False, l, p))),
-                ("Build Debug + Release APK", lambda: self._start_task("Android Release", lambda l, p: build_android(True, False, False, False, l, p))),
-                ("Clean Install & ADB Test (Debug)", lambda: self._start_task("ADB Test Debug", lambda l, p: build_android(False, True, True, True, l, p))),
-                ("Clean Install & ADB Test (Release)", lambda: self._start_task("ADB Test Release", lambda l, p: build_android(True, True, True, True, l, p))),
-                ("Uninstall & Install Latest APK", lambda: self._start_task("Reinstall Latest APK", lambda l, p: reinstall_latest_android(True, l, p))),
+                ("Build & Test Debug APK", lambda: self._start_task("Android Debug", lambda lg, p: build_android(False, False, False, False, lg, p))),
+                ("Build Debug + Release APK", lambda: self._start_task("Android Release", lambda lg, p: build_android(True, False, False, False, lg, p))),
+                ("Clean Install & ADB Test (Debug)", lambda: self._start_task("ADB Test Debug", lambda lg, p: build_android(False, True, True, True, lg, p))),
+                ("Clean Install & ADB Test (Release)", lambda: self._start_task("ADB Test Release", lambda lg, p: build_android(True, True, True, True, lg, p))),
+                ("Uninstall & Install Latest APK", lambda: self._start_task("Reinstall Latest APK", lambda lg, p: reinstall_latest_android(True, lg, p))),
             ])
             self._add_action_card(sb_lay, "DESKTOP HOSTS (RUST + SWIFT)", [
-                ("Build Windows .exe", lambda: self._start_task("Windows .exe", lambda l, p: build_windows_exe(False, True, l, p))),
-                ("Build & Launch Windows .exe", lambda: self._start_task("Launch .exe", lambda l, p: build_windows_exe(True, True, l, p))),
-                ("Build macOS .app", lambda: self._start_task("macOS .app", lambda l, p: build_macos_app(False, l, p))),
-                ("Build & Install macOS .app", lambda: self._start_task("Install .app", lambda l, p: build_macos_app(True, l, p))),
-                ("Build Linux Host (host-rs)", lambda: self._start_task("Linux Host", lambda l, p: build_linux_host(False, l, p))),
+                ("Build Windows .exe", lambda: self._start_task("Windows .exe", lambda lg, p: build_windows_exe(False, True, lg, p))),
+                ("Build & Launch Windows .exe", lambda: self._start_task("Launch .exe", lambda lg, p: build_windows_exe(True, True, lg, p))),
+                ("Build macOS .app", lambda: self._start_task("macOS .app", lambda lg, p: build_macos_app(False, lg, p))),
+                ("Build & Install macOS .app", lambda: self._start_task("Install .app", lambda lg, p: build_macos_app(True, lg, p))),
+                ("Build Linux Host (host-rs)", lambda: self._start_task("Linux Host", lambda lg, p: build_linux_host(False, lg, p))),
             ])
             self._add_action_card(sb_lay, "WORKSPACE", [
                 ("Build All Supported Targets", lambda: self._start_task("Build All", self._task_build_all)),
                 ("Clean & Build All", lambda: self._start_task("Clean + Build All", self._task_clean_build_all)),
-                ("Clean All Build Caches", lambda: self._start_task("Clean Caches", lambda l, _p: clean_all(l))),
+                ("Clean All Build Caches", lambda: self._start_task("Clean Caches", lambda lg, _p: clean_all(lg))),
             ])
             sb_lay.addStretch()
             scroll.setWidget(sb_inner)
@@ -1515,7 +1525,7 @@ def launch_gui() -> None:
             if not tag:
                 QMessageBox.warning(self, "Missing Tag", "Enter a release tag (e.g. v0.1.0).")
                 return
-            self._start_task(f"Release {tag}", lambda l, _p: create_git_release(tag, title, notes, False, l))
+            self._start_task(f"Release {tag}", lambda lg, _p: create_git_release(tag, title, notes, False, lg))
 
         def closeEvent(self, event) -> None:  # type: ignore[override]
             if self.logcat_worker:

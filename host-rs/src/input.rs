@@ -359,6 +359,16 @@ pub struct InputInjector {
     active_profile: KeymapProfile,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MouseInput {
+    pub action: u8,
+    pub button: u8,
+    pub dx: i16,
+    pub dy: i16,
+    pub scroll_x: i16,
+    pub scroll_y: i16,
+}
+
 impl InputInjector {
     pub fn new() -> Self {
         Self {
@@ -496,19 +506,18 @@ impl InputInjector {
         }
     }
 
-    pub fn apply_mouse(
-        &mut self,
-        action: u8,
-        button: u8,
-        dx: i16,
-        dy: i16,
-        scroll_x: i16,
-        scroll_y: i16,
-        enabled: bool,
-    ) {
+    pub fn apply_mouse(&mut self, ev: MouseInput, enabled: bool) {
         if !enabled {
             return;
         }
+        let MouseInput {
+            action,
+            button,
+            dx,
+            dy,
+            scroll_x,
+            scroll_y,
+        } = ev;
 
         #[cfg(target_os = "macos")]
         {
@@ -546,10 +555,10 @@ impl InputInjector {
                 return;
             };
             let mut failed = false;
-            if dx != 0 || dy != 0 {
-                if enigo.move_mouse(dx as i32, dy as i32, Coordinate::Rel).is_err() {
-                    failed = true;
-                }
+            if (dx != 0 || dy != 0)
+                && enigo.move_mouse(dx as i32, dy as i32, Coordinate::Rel).is_err()
+            {
+                failed = true;
             }
             let btn = match button {
                 2 => Button::Right,

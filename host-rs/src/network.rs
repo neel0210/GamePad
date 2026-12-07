@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use rand::Rng;
 
 use crate::crypto::{build_nonce, decrypt, derive_session_key, encrypt, generate_keypair, pairing_proof};
-use crate::input::{compose_effective_buttons, InputInjector, KeymapProfile};
+use crate::input::{compose_effective_buttons, InputInjector, KeymapProfile, MouseInput};
 use crate::protocol::{
     GamepadState, PacketHeader, CH_CONTROL, CH_INPUT, FLAG_ENCRYPTED, HEADER_SIZE,
     INPUT_GAMEPAD_STATE, INPUT_MOUSE_EVENT, MSG_CLOCK_SYNC_PING, MSG_CLOCK_SYNC_PONG,
@@ -455,7 +455,17 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
                 let dy = i16::from_be_bytes([payload[4], payload[5]]);
                 let scroll_x = i16::from_be_bytes([payload[6], payload[7]]);
                 let scroll_y = i16::from_be_bytes([payload[8], payload[9]]);
-                injector.apply_mouse(payload[0], payload[1], dx, dy, scroll_x, scroll_y, inj_enabled);
+                injector.apply_mouse(
+                    MouseInput {
+                        action: payload[0],
+                        button: payload[1],
+                        dx,
+                        dy,
+                        scroll_x,
+                        scroll_y,
+                    },
+                    inj_enabled,
+                );
                 let mut st = shared.lock().unwrap();
                 st.mouse_packets += 1;
                 st.input_packets += 1;

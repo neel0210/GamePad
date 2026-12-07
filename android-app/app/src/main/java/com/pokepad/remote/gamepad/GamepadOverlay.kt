@@ -64,7 +64,9 @@ fun GamepadOverlay(
     profile: ControllerProfileConfig,
     macroEngine: MacroEngine,
     activeGameProfile: PokemonGameProfile?,
+    activeCheatCount: Int = 0,
     editMode: Boolean = false,
+    onOpenCheats: () -> Unit = {},
     onPlacementMoved: (ControlElementId, Float, Float) -> Unit = { _, _, _ -> },
     onControlSelected: (ControlElementId) -> Unit = {},
     onButtonMaskChanged: (Int) -> Unit = {},
@@ -226,8 +228,9 @@ fun GamepadOverlay(
         if (!editMode) {
             PokemonAssistBar(
                 macroEngine = macroEngine,
-                activeGameTitle = activeGameProfile?.title,
+                activeCheatCount = activeCheatCount,
                 showWheel = showShortcutWheel,
+                onOpenCheats = onOpenCheats,
                 onToggleWheel = { showShortcutWheel = !showShortcutWheel },
                 onPlayMacro = {
                     macroEngine.playSteps(scope, macroEngine.getRecordedSteps(), loop = true, onMaskUpdated = onButtonMaskChanged)
@@ -454,8 +457,9 @@ private fun ControlVisual(
 @Composable
 private fun PokemonAssistBar(
     macroEngine: MacroEngine,
-    activeGameTitle: String?,
+    activeCheatCount: Int,
     showWheel: Boolean,
+    onOpenCheats: () -> Unit,
     onToggleWheel: () -> Unit,
     onPlayMacro: () -> Unit,
     onTriggerShortcut: (PokemonShortcut) -> Unit,
@@ -468,14 +472,12 @@ private fun PokemonAssistBar(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            activeGameTitle?.let {
-                HudPillButton(
-                    label = it,
-                    active = true,
-                    activeColor = PokePalette.CardSurfaceElevated,
-                    showPokeball = true
-                ) {}
-            }
+            HudPillButton(
+                label = if (activeCheatCount > 0) "Cheat Code ($activeCheatCount)" else "Cheat Code",
+                active = activeCheatCount > 0,
+                activeColor = PokePalette.PokeGold,
+                showPokeball = true
+            ) { onOpenCheats() }
             HudPillButton(
                 label = "Run(B)",
                 active = assist.autoRunHoldB,

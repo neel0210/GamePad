@@ -28,6 +28,12 @@ python build.py --adb-test  # Build, install APK, and capture ADB logcat
 python build.py --git-release v0.1.0  # Tag, push, and create GitHub Release with artifacts
 ```
 
+## Mobile App Screenshots
+
+| Home | Pokéball QR Scanner | Settings & Controls |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/mobile-home.png" width="240" alt="PokePad Remote Home" /> | <img src="docs/screenshots/mobile-qr-scanner.png" width="240" alt="Pokéball QR Scanner" /> | <img src="docs/screenshots/mobile-settings.png" width="240" alt="Settings & Controls" /> |
+
 ## Repository Structure
 
 ```text

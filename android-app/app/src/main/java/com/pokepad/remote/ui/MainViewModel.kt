@@ -15,6 +15,7 @@ import com.pokepad.remote.net.TransportLatencyTracker
 import com.pokepad.remote.net.TransportStats
 import com.pokepad.remote.protocol.GamepadState
 import com.pokepad.remote.protocol.TouchEventPayload
+import com.pokepad.remote.gamepad.CheatCode
 import com.pokepad.remote.gamepad.ConsoleLayoutType
 import com.pokepad.remote.gamepad.ControlElementId
 import com.pokepad.remote.gamepad.ControllerLayoutEngine
@@ -36,6 +37,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
 import javax.inject.Inject
 
 @HiltViewModel
@@ -71,6 +75,10 @@ class MainViewModel @Inject constructor(
         PokemonProfileCatalog.allProfiles.first() // Default: Scarlet / Violet
     )
     val activePokemonProfile: StateFlow<PokemonGameProfile?> = _activePokemonProfile.asStateFlow()
+
+    private val cheatPrefs = context.getSharedPreferences("pokepad_cheats", Context.MODE_PRIVATE)
+    private val _cheatCodes = MutableStateFlow<List<CheatCode>>(loadCheats())
+    val cheatCodes: StateFlow<List<CheatCode>> = _cheatCodes.asStateFlow()
 
     fun refreshWifiDevices() = discoveryManager.scanWifiSubnet()
 
@@ -199,5 +207,66 @@ class MainViewModel @Inject constructor(
     fun setAutoReconnect(value: Boolean) {
         trustedHostStore.autoReconnect = value
         settingsRepository.update { it.copy(autoReconnect = value) }
+    }
+
+    fun addCheatCode(name: String, code: String) {
+        val cleanName = name.trim()
+        val cleanCode = code.trim()
+        if (cleanName.isEmpty() || cleanCode.isEmpty()) return
+        val item = CheatCode(
+            id = UUID.randomUUID().toString(),
+            name = cleanName,
+            code = cleanCode,
+            active = true
+        )
+        val updated = listOf(item) + _cheatCodes.value
+        _cheatCodes.value = updated
+        saveCheats(updated)
+        triggerHaptic()
+    }
+
+    fun toggleCheatCode(id: String) {
+        val updated = _cheatCodes.value.map { c ->
+            if (c.id == id) c.copy(active = !c.active) else c
+        }
+        _cheatCodes.value = updated
+        saveCheats(updated)
+        triggerHaptic()
+    }
+
+    fun removeCheatCode(id: String) {
+        val updated = _cheatCodes.value.filterNot { it.id == id }
+        _cheatCodes.value = updated
+        saveCheats(updated)
+    }
+
+    private fun loadCheats(): List<CheatCode> {
+        val raw = cheatPrefs.getString("items", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = obj.optString("id")
+                val name = obj.optString("name")
+                val code = obj.optString("code")
+                if (id.isBlank() || name.isBlank() || code.isBlank()) null
+                else CheatCode(id = id, name = name, code = code, active = obj.optBoolean("active", true))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveCheats(list: List<CheatCode>) {
+        val arr = JSONArray()
+        list.forEach { c ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", c.id)
+                    put("name", c.name)
+                    put("code", c.code)
+                    put("active", c.active)
+                }
+            )
+        }
+        cheatPrefs.edit().putString("items", arr.toString()).apply()
     }
 }

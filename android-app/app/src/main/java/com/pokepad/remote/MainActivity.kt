@@ -1,5 +1,6 @@
 package com.pokepad.remote
 
+import android.annotation.SuppressLint
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -62,6 +63,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (viewModel.physicalMapper.onKeyEvent(event)) return true
         return super.dispatchKeyEvent(event)

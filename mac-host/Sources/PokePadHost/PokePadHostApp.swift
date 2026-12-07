@@ -926,6 +926,19 @@ struct SettingsTabView: View {
             }
             Toggle("Keep Mac awake while connected", isOn: $powerLogin.keepAwakeWhileConnected)
             Toggle("Launch at login", isOn: $powerLogin.launchAtLogin)
+
+            Divider()
+            Text("KEYMAP PRESET")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(PokeTheme.pokeGold)
+            Picker("Emulator", selection: $controller.selectedEmulator) {
+                ForEach(EmulatorId.allCases) { emu in
+                    Text(emu.rawValue).tag(emu)
+                }
+            }
+            Text(controller.selectedEmulator.hint)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(PokeTheme.textMuted)
             Spacer()
         }
     }

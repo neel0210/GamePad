@@ -465,11 +465,15 @@ fun RemoteViewScreen(
         )
         val controllerProfile by viewModel.controllerProfile.collectAsState()
         val pokemonProfile by viewModel.activePokemonProfile.collectAsState()
+        val cheatCodes by viewModel.cheatCodes.collectAsState()
+        var showCheatDialog by remember { mutableStateOf(false) }
         GamepadOverlay(
             profile = controllerProfile,
             macroEngine = viewModel.macroEngine,
             activeGameProfile = pokemonProfile,
+            activeCheatCount = cheatCodes.count { it.active },
             editMode = false,
+            onOpenCheats = { showCheatDialog = true },
             onButtonMaskChanged = viewModel::sendButtonMask,
             onNdsTouch = viewModel::sendNdsTouch,
             onHaptic = { viewModel.triggerHaptic() }
@@ -589,6 +593,112 @@ fun RemoteViewScreen(
             ) {
                 Text("Exit", maxLines = 1)
             }
+        }
+
+        if (showCheatDialog) {
+            var cheatName by remember { mutableStateOf("") }
+            var cheatValue by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { showCheatDialog = false },
+                containerColor = PokePalette.CardSurface,
+                title = {
+                    Text(
+                        "Cheat Codes",
+                        color = PokePalette.PokeGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = cheatName,
+                            onValueChange = { cheatName = it },
+                            label = { Text("Cheat Name (e.g. Rare Candy)", maxLines = 1) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = cheatValue,
+                            onValueChange = { cheatValue = it },
+                            label = { Text("Cheat Code / Value", maxLines = 1) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            enabled = cheatName.isNotBlank() && cheatValue.isNotBlank(),
+                            onClick = {
+                                viewModel.addCheatCode(cheatName, cheatValue)
+                                cheatName = ""
+                                cheatValue = ""
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PokePalette.PokeRedBtn,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Add & Activate")
+                        }
+                        if (cheatCodes.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Saved Cheats (${cheatCodes.count { it.active }} active)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PokePalette.PokeGold
+                            )
+                            cheatCodes.forEach { cheat ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(PokePalette.CardInset, RoundedCornerShape(8.dp))
+                                        .border(
+                                            1.dp,
+                                            if (cheat.active) PokePalette.PokeEmerald else PokePalette.CardBorder,
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = cheat.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = PokePalette.TextPrimary,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = cheat.code,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (cheat.active) PokePalette.PokeEmeraldBright else PokePalette.TextMuted,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Switch(
+                                            checked = cheat.active,
+                                            onCheckedChange = { viewModel.toggleCheatCode(cheat.id) }
+                                        )
+                                        OutlinedButton(onClick = { viewModel.removeCheatCode(cheat.id) }) {
+                                            Text("Del", maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = { showCheatDialog = false }) { Text("Done") }
+                }
+            )
         }
 
         if (showRemoteSettings) {

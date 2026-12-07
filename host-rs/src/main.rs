@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod config;
 mod crypto;
 mod input;
 mod network;
@@ -11,6 +12,7 @@ use std::time::Duration;
 use eframe::egui;
 use rand::Rng;
 
+use crate::config::HostConfig;
 use crate::input::KeymapProfile;
 use crate::network::{start_servers, ConnectionStatus, SharedHostState};
 
@@ -436,7 +438,13 @@ impl eframe::App for PokePadHostApp {
                                     ui.horizontal(|ui| {
                                         let mut inj = inj_enabled;
                                         if ui.checkbox(&mut inj, "Enable Keyboard & Mouse Injection").changed() {
-                                            self.shared.lock().unwrap().injection_enabled = inj;
+                                            let mut st = self.shared.lock().unwrap();
+                                            st.injection_enabled = inj;
+                                            HostConfig {
+                                                keymap_label: st.keymap_profile.label().to_string(),
+                                                injection_enabled: inj,
+                                            }
+                                            .save();
                                         }
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                             if ui.add(egui::Button::new("Test Key (2s)").corner_radius(8.0)).clicked() {
@@ -458,6 +466,11 @@ impl eframe::App for PokePadHostApp {
                                                         if ui.selectable_label(keymap == p, p.label()).clicked() {
                                                             let mut st = self.shared.lock().unwrap();
                                                             st.keymap_profile = p;
+                                                            HostConfig {
+                                                                keymap_label: p.label().to_string(),
+                                                                injection_enabled: st.injection_enabled,
+                                                            }
+                                                            .save();
                                                             st.push_log(format!("Keymap switched to {}", p.label()));
                                                         }
                                                     }
@@ -873,6 +886,14 @@ fn load_app_icon() -> Option<egui::IconData> {
 
 fn main() -> eframe::Result<()> {
     let shared = Arc::new(Mutex::new(SharedHostState::new(47890)));
+    {
+        let cfg = HostConfig::load();
+        let mut st = shared.lock().unwrap();
+        st.injection_enabled = cfg.injection_enabled;
+        if let Some(&prof) = KeymapProfile::ALL.iter().find(|p| p.label() == cfg.keymap_label) {
+            st.keymap_profile = prof;
+        }
+    }
     start_servers(Arc::clone(&shared));
 
     let mut viewport = egui::ViewportBuilder::default()

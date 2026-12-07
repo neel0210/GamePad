@@ -68,8 +68,15 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-if [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
-  codesign --force --options runtime --deep --sign "$DEVELOPER_ID_APP" "$APP_BUNDLE"
+SIGN_IDENTITY="${DEVELOPER_ID_APP:-}"
+if [[ -z "$SIGN_IDENTITY" ]] && command -v security >/dev/null 2>&1; then
+  if security find-identity -v -p codesigning 2>/dev/null | grep -q "PokePad Local Sign"; then
+    SIGN_IDENTITY="PokePad Local Sign"
+  fi
+fi
+
+if [[ -n "$SIGN_IDENTITY" ]]; then
+  codesign --force --options runtime --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
 else
   codesign --force --deep --sign - "$APP_BUNDLE"
 fi

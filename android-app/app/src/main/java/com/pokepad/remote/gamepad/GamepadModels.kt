@@ -35,6 +35,13 @@ enum class ControlElementId(val label: String, val buttonMask: Int) {
     MENU("Menu", ButtonMask.MENU)
 }
 
+data class CheatCode(
+    val id: String,
+    val name: String,
+    val code: String,
+    val active: Boolean = true
+)
+
 data class ControlPlacement(
     val id: ControlElementId,
     val xNorm: Float, // 0f..1f center X
