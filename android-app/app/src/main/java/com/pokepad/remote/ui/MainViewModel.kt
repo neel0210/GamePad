@@ -276,6 +276,9 @@ class MainViewModel @Inject constructor(
         }
         _cheatCodes.value = updated
         saveCheats(updated)
+        updated.firstOrNull { it.id == id && it.id == "sv-2x-speed" }?.let {
+            macroEngine.setFastForward(it.active)
+        }
         triggerHaptic()
     }
 

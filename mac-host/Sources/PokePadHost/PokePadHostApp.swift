@@ -1042,32 +1042,35 @@ struct SettingsTabView: View {
 
 struct LauncherTabView: View {
     @ObservedObject var launcher: EmulatorLauncher
+    @State private var nxTitleId: String = "01008F6008C5A000" // Pokemon Violet default
+    @State private var nxBuildId: String = ""
+    @State private var nxCheatText: String = "[Max Money 9999999]\n"
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Installed Emulators (\(launcher.installedEmulators.count))")
-                    .font(.subheadline.bold())
-                Spacer()
-                Button("Pick Games Folder") { launcher.pickGamesFolder() }
-            }
-            if launcher.installedEmulators.isEmpty {
-                Text("No supported emulators found in /Applications.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            } else {
-                ForEach(launcher.installedEmulators) { emu in
-                    HStack {
-                        Text(emu.name)
-                        Spacer()
-                        Button("Launch") { launcher.launch(emulator: emu) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Installed Emulators (\(launcher.installedEmulators.count))")
+                        .font(.subheadline.bold())
+                    Spacer()
+                    Button("Pick Games Folder") { launcher.pickGamesFolder() }
+                }
+                if launcher.installedEmulators.isEmpty {
+                    Text("No supported emulators found in /Applications.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                } else {
+                    ForEach(launcher.installedEmulators) { emu in
+                        HStack {
+                            Text(emu.name)
+                            Spacer()
+                            Button("Launch") { launcher.launch(emulator: emu) }
+                        }
                     }
                 }
-            }
-            if !launcher.games.isEmpty {
-                Divider()
-                Text("Games (\(launcher.games.count))").font(.caption.bold())
-                ScrollView {
+                if !launcher.games.isEmpty {
+                    Divider()
+                    Text("Games (\(launcher.games.count))").font(.caption.bold())
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(launcher.games.prefix(15)) { game in
                             HStack {
@@ -1081,8 +1084,56 @@ struct LauncherTabView: View {
                         }
                     }
                 }
+
+                Divider()
+                Text("NX CHEAT & MOD PATCH INSTALLER")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(PokeTheme.pokeGold)
+
+                HStack(spacing: 8) {
+                    Button("Violet (01008F6008C5A000)") { nxTitleId = "01008F6008C5A000" }
+                        .font(.caption)
+                    Button("Scarlet (0100A3D008C5C000)") { nxTitleId = "0100A3D008C5C000" }
+                        .font(.caption)
+                    Spacer()
+                    Button("Pick NX Mods Dir") { launcher.pickNxModsRoot() }
+                        .font(.caption)
+                    Button("Open Folder") { launcher.openNxModsFolder(titleId: nxTitleId) }
+                        .font(.caption)
+                }
+
+                HStack(spacing: 8) {
+                    TextField("Title ID", text: $nxTitleId)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11, design: .monospaced))
+                    TextField("Build ID (e.g. 16E9D76755ED0948)", text: $nxBuildId)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11, design: .monospaced))
+                }
+
+                TextEditor(text: $nxCheatText)
+                    .font(.system(size: 11, design: .monospaced))
+                    .frame(height: 85)
+                    .padding(4)
+                    .background(PokeTheme.cardInset)
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(PokeTheme.cardBorder, lineWidth: 1))
+                    .cornerRadius(8)
+
+                HStack(spacing: 8) {
+                    Button("Write Cheat .txt to NX") {
+                        launcher.installNxCheatFile(titleId: nxTitleId, buildId: nxBuildId, content: nxCheatText)
+                    }
+                    Button("Install .txt / Patch Folder...") {
+                        launcher.installNxPatchFromPicker(titleId: nxTitleId)
+                    }
+                }
+
+                if !launcher.nxPatchStatus.isEmpty {
+                    Text(launcher.nxPatchStatus)
+                        .font(.caption)
+                        .foregroundColor(PokeTheme.statusGreen)
+                }
             }
-            Spacer()
         }
     }
 }

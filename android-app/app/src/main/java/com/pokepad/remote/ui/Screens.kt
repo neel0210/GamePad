@@ -662,6 +662,11 @@ fun RemoteViewScreen(
                                 onClick = { cheatTab = 1 },
                                 label = { Text("+ Add New", maxLines = 1) }
                             )
+                            FilterChip(
+                                selected = cheatTab == 2,
+                                onClick = { cheatTab = 2 },
+                                label = { Text("NX Guide", maxLines = 1) }
+                            )
                         }
                         Button(
                             onClick = { showCheatDialog = false },
@@ -760,7 +765,7 @@ fun RemoteViewScreen(
                                 }
                             }
                         }
-                    } else {
+                    } else if (cheatTab == 1) {
                         // Add Cheat Page
                         Column(
                             modifier = Modifier
@@ -801,6 +806,53 @@ fun RemoteViewScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Add & Activate", maxLines = 1)
+                            }
+                        }
+                    } else {
+                        // NX Setup Guide Page
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .background(PokePalette.CardInset, RoundedCornerShape(12.dp))
+                                .border(1.dp, PokePalette.CardBorder, RoundedCornerShape(12.dp))
+                                .padding(14.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "How to Enable Cheats in NX (Switch Emulator)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = PokePalette.PokeGold,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "PokePad is a wireless gamepad/mouse remote — it cannot patch emulator RAM directly. NX loads Atmosphere .txt cheats from your Mods folder:",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PokePalette.TextMuted
+                            )
+                            Text(
+                                text = "1. Violet Title ID: 01008F6008C5A000  |  Scarlet: 0100A3D008C5C000\n" +
+                                    "2. In NX: Right-click game -> Manage Cheats (or Open Mods Dir)\n" +
+                                    "3. Put cheats in: <TitleID>/cheats/<YourBuildID>.txt\n" +
+                                    "4. Match hex codes to your exact game patch (e.g. v3.0.1), then check the cheat box in NX.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PokePalette.TextPrimary
+                            )
+                            Button(
+                                onClick = {
+                                    val txt = cheatCodes
+                                        .filter { it.active }
+                                        .joinToString("\n\n") { "[${it.name}]\n${it.code}" }
+                                        .ifBlank { "[No active cheats]\nEnable a cheat first." }
+                                    clipboard.setText(AnnotatedString(txt))
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PokePalette.PokeRedBtn,
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Text("Copy Active as NX .txt", maxLines = 1)
                             }
                         }
                     }
