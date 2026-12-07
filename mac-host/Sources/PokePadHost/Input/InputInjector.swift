@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreGraphics
 import Foundation
 
@@ -8,7 +9,9 @@ public struct KeyTransition: Equatable, Sendable {
 
 public final class InputInjector {
     private let queue = DispatchQueue(label: "com.pokepad.host.input", qos: .userInteractive)
+    private let eventSource = CGEventSource(stateID: .hidSystemState)
     private var previousButtons: UInt32 = 0
+    private var warnedAccessibility = false
 
     public var isAuthenticatedSessionActive = false
     public var isInjectionEnabled = true
@@ -59,7 +62,14 @@ public final class InputInjector {
 
     public func postKeyEvent(keyCode: CGKeyCode, keyDown: Bool, flags: CGEventFlags = []) {
         guard isAuthenticatedSessionActive, isInjectionEnabled else { return }
-        guard let ev = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: keyDown) else { return }
+        guard AXIsProcessTrusted() else {
+            if !warnedAccessibility {
+                warnedAccessibility = true
+                HostLogger.shared.log("Accessibility permission required for key injection", level: .warn)
+            }
+            return
+        }
+        guard let ev = CGEvent(keyboardEventSource: eventSource, virtualKey: keyCode, keyDown: keyDown) else { return }
         if !flags.isEmpty {
             ev.flags = flags
         }
@@ -67,16 +77,16 @@ public final class InputInjector {
     }
 
     public func postMouseMove(dx: Int16, dy: Int16) {
-        guard isAuthenticatedSessionActive else { return }
-        let current = CGEvent(source: nil)?.location ?? .zero
+        guard isAuthenticatedSessionActive, isInjectionEnabled, AXIsProcessTrusted() else { return }
+        let current = CGEvent(source: eventSource)?.location ?? .zero
         let target = CGPoint(x: current.x + CGFloat(dx), y: current.y + CGFloat(dy))
-        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: target, mouseButton: .left)?
+        CGEvent(mouseEventSource: eventSource, mouseType: .mouseMoved, mouseCursorPosition: target, mouseButton: .left)?
             .post(tap: .cghidEventTap)
     }
 
     public func postMouseButton(button: UInt8, isDown: Bool) {
-        guard isAuthenticatedSessionActive else { return }
-        let pos = CGEvent(source: nil)?.location ?? .zero
+        guard isAuthenticatedSessionActive, isInjectionEnabled, AXIsProcessTrusted() else { return }
+        let pos = CGEvent(source: eventSource)?.location ?? .zero
         let (type, btn): (CGEventType, CGMouseButton) = switch button {
         case 2: (isDown ? .rightMouseDown : .rightMouseUp, .right)
         case 3: (isDown ? .otherMouseDown : .otherMouseUp, .center)

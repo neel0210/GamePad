@@ -124,6 +124,30 @@ impl eframe::App for PokePadHostApp {
                     .inner_margin(16.0),
             )
             .show(ctx, |ui| {
+                if !crate::input::is_accessibility_trusted() {
+                    egui::Frame::NONE
+                        .fill(CARD_SURFACE)
+                        .stroke(egui::Stroke::new(1.0_f32, POKE_GOLD))
+                        .corner_radius(10.0)
+                        .inner_margin(egui::Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("Accessibility permission required for key injection on macOS.")
+                                        .size(12.0)
+                                        .strong()
+                                        .color(POKE_GOLD),
+                                );
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.add(egui::Button::new("Grant Accessibility").corner_radius(8.0)).clicked() {
+                                        crate::input::request_accessibility_prompt();
+                                    }
+                                });
+                            });
+                        });
+                    ui.add_space(10.0);
+                }
+
                 ui.columns(2, |cols| {
                     // Left column: Pokeball-in-Pokeball QR & 6-digit Trainer PIN
                     card_frame().show(&mut cols[0], |ui| {
