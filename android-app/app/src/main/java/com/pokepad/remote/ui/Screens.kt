@@ -832,10 +832,10 @@ fun RemoteViewScreen(
                                 color = PokePalette.TextMuted
                             )
                             Text(
-                                text = "1. Violet Title ID: 01008F6008C5A000  |  Scarlet: 0100A3D008C5C000\n" +
-                                    "2. In NX: Right-click game -> Manage Cheats (or Open Mods Dir)\n" +
-                                    "3. Put cheats in: <TitleID>/cheats/<YourBuildID>.txt\n" +
-                                    "4. Match hex codes to your exact game patch (e.g. v3.0.1), then check the cheat box in NX.",
+                                text = "1. Violet Title ID: 01008F6008C5E000  |  Build ID (v3.0.1/4.0.0): 709BFD6611529864\n" +
+                                    "2. In NX: Right-click Pokemon Violet -> Manage Cheats (or Open Mods Dir)\n" +
+                                    "3. Put cheats in: 01008F6008C5E000/cheats/709BFD6611529864.txt\n" +
+                                    "4. Match hex codes to your exact game patch, then check the cheat box in NX.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = PokePalette.TextPrimary
                             )

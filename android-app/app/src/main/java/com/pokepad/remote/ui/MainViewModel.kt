@@ -323,27 +323,27 @@ class MainViewModel @Inject constructor(
         val defaults = listOf(
             CheatCode(
                 id = "sv-unlimited-money",
-                name = "SV: Unlimited Money (9,999,999)",
-                code = "[Max Money 9999999] TID: 0100A3D008C5C000 / 01008F6008C5A000",
+                name = "Violet: Unlimited Money (990x Item Sell)",
+                code = "[990x Item Use / Max Money] TID: 01008F6008C5E000 | BID: 709BFD6611529864",
                 active = false
             ),
             CheatCode(
                 id = "sv-rare-candy",
-                name = "SV: Rare Candy x999",
-                code = "[Rare Candy x999 | Item 0032] TID: 0100A3D008C5C000 / 01008F6008C5A000",
+                name = "Violet: Rare Candy x999",
+                code = "[Rare Candy x999 | 990x Use] TID: 01008F6008C5E000 | BID: 709BFD6611529864",
                 active = false
             ),
             CheatCode(
                 id = "sv-2x-speed",
-                name = "SV: 2x Game Speed",
-                code = "[2x Game Speed | FPS/Tick x2] TID: 0100A3D008C5C000 / 01008F6008C5A000",
+                name = "Violet: 2x Game Speed",
+                code = "[Game Speed (L3+Up/Down)] TID: 01008F6008C5E000 | BID: 709BFD6611529864",
                 active = false
             )
         )
         val seedVer = cheatPrefs.getInt("seed_version", 0)
         val raw = cheatPrefs.getString("items", null)
         if (raw == null && seedVer == 0) {
-            cheatPrefs.edit().putInt("seed_version", 2).apply()
+            cheatPrefs.edit().putInt("seed_version", 3).apply()
             saveCheats(defaults)
             return defaults
         }
@@ -358,10 +358,12 @@ class MainViewModel @Inject constructor(
                 else CheatCode(id = id, name = name, code = code, active = obj.optBoolean("active", true))
             }
         }.getOrDefault(emptyList())
-        if (seedVer < 2) {
-            val existingIds = existing.map { it.id }.toSet()
-            val merged = existing + defaults.filter { it.id !in existingIds }
-            cheatPrefs.edit().putInt("seed_version", 2).apply()
+        if (seedVer < 3) {
+            val defaultMap = defaults.associateBy { it.id }
+            val replaced = existing.map { c -> defaultMap[c.id]?.copy(active = c.active) ?: c }
+            val existingIds = replaced.map { it.id }.toSet()
+            val merged = replaced + defaults.filter { it.id !in existingIds }
+            cheatPrefs.edit().putInt("seed_version", 3).apply()
             saveCheats(merged)
             return merged
         }

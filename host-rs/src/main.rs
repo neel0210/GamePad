@@ -48,6 +48,16 @@ const BUTTON_LABELS: &[(u32, &str)] = &[
     (19, "SHOT"),
 ];
 
+const VIOLET_TID: &str = "01008F6008C5E000";
+const VIOLET_BID: &str = "709BFD6611529864";
+const VIOLET_VERIFIED_CHEATS: &[(&str, &str)] = &[
+    ("Game Speed (L3+Up/Down)", "v3.0.1/4.0.0 • Speed up/slow down via L3 + Up/Down"),
+    ("990x Item Use / Max Money (Sell)", "v3.0.1/4.0.0 • Items don't decrease; sell to max cash"),
+    ("Infinite HP", "v3.0.1/4.0.0 • Keep party HP full in battle"),
+    ("100% Capture Rate", "v3.0.1/4.0.0 • Guaranteed Pokeball catch"),
+    ("Max BP / LP", "v3.0.1/4.0.0 • Max Blueberry Points & League Points"),
+];
+
 struct PokePadHostApp {
     shared: Arc<Mutex<SharedHostState>>,
     qr_texture: Option<egui::TextureHandle>,
@@ -58,6 +68,7 @@ struct PokePadHostApp {
     always_on_top: bool,
     log_errors_only: bool,
     dark_titlebar_applied: bool,
+    nx_cheat_text: String,
 }
 
 impl PokePadHostApp {
@@ -72,6 +83,7 @@ impl PokePadHostApp {
             always_on_top: false,
             log_errors_only: false,
             dark_titlebar_applied: false,
+            nx_cheat_text: format!("[Game Speed (L3+Up/Down)]\n; Paste v3.0.1/4.0.0 hex for {VIOLET_BID}\n"),
         }
     }
 
@@ -760,6 +772,72 @@ impl eframe::App for PokePadHostApp {
                                                 });
                                         });
                                 });
+
+                                ui.add_space(14.0);
+
+                                // 5. NX POKÉMON VIOLET CHEAT CODES
+                                card_frame().show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            egui::RichText::new("NX POKÉMON VIOLET CHEATS")
+                                                .size(11.0)
+                                                .strong()
+                                                .color(POKE_GOLD),
+                                        );
+                                        pill_badge(ui, &format!("TID {VIOLET_TID}"), TEXT_PRIMARY, CARD_INSET);
+                                        pill_badge(ui, &format!("BID {VIOLET_BID}"), POKE_GOLD, CARD_INSET);
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            ui.hyperlink_to(
+                                                egui::RichText::new("CheatSlips").size(11.0).color(POKE_GOLD),
+                                                "https://www.cheatslips.com/game/pokemon-violet",
+                                            );
+                                        });
+                                    });
+                                    ui.add_space(8.0);
+                                    for &(name, desc) in VIOLET_VERIFIED_CHEATS {
+                                        egui::Frame::NONE
+                                            .fill(CARD_INSET)
+                                            .stroke(egui::Stroke::new(1.0_f32, CARD_BORDER))
+                                            .corner_radius(8.0)
+                                            .inner_margin(egui::Margin::symmetric(10, 6))
+                                            .show(ui, |ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.vertical(|ui| {
+                                                        ui.label(egui::RichText::new(name).size(11.5).strong().color(TEXT_PRIMARY));
+                                                        ui.label(egui::RichText::new(desc).size(10.5).color(TEXT_MUTED));
+                                                    });
+                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                        if ui.add(egui::Button::new("Insert").corner_radius(7.0)).clicked() {
+                                                            self.nx_cheat_text.push_str(&format!("\n[{name}]\n; paste hex for {VIOLET_BID}\n"));
+                                                        }
+                                                    });
+                                                });
+                                            });
+                                    }
+                                    ui.add_space(6.0);
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut self.nx_cheat_text)
+                                            .font(egui::TextStyle::Monospace)
+                                            .desired_rows(3)
+                                            .desired_width(f32::INFINITY),
+                                    );
+                                    ui.add_space(6.0);
+                                    ui.horizontal(|ui| {
+                                        let write_btn = egui::Button::new(
+                                            egui::RichText::new(format!("Write {VIOLET_BID}.txt to NX Mods"))
+                                                .color(egui::Color32::WHITE)
+                                                .strong(),
+                                        )
+                                        .fill(POKE_RED_BTN)
+                                        .corner_radius(8.0);
+                                        if ui.add(write_btn).clicked() {
+                                            match write_violet_nx_cheat(&self.nx_cheat_text) {
+                                                Ok(path) => self.shared.lock().unwrap().push_log(format!("Wrote NX cheat: {path}")),
+                                                Err(err) => self.shared.lock().unwrap().push_log(format!("NX cheat write error: {err}")),
+                                            }
+                                        }
+                                    });
+                                });
                             },
                         );
                     });
@@ -910,6 +988,27 @@ fn draw_visual_controller(ui: &mut egui::Ui, mask: u32, gp: crate::protocol::Gam
     p.circle_filled(fc + egui::vec2(0.0, 11.0), 5.0, col(on(1)));
     p.circle_filled(fc + egui::vec2(0.0, -11.0), 5.0, col(on(2)));
     p.circle_filled(fc + egui::vec2(-11.0, 0.0), 5.0, col(on(3)));
+}
+
+fn write_violet_nx_cheat(content: &str) -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    let base = std::env::var_os("APPDATA").map(std::path::PathBuf::from);
+    #[cfg(target_os = "macos")]
+    let base = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Library/Application Support"));
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let base = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config"));
+
+    let root = base.ok_or_else(|| "AppData/Home not found".to_string())?;
+    let cheats_dir = root
+        .join("Ryujinx")
+        .join("mods")
+        .join("contents")
+        .join(VIOLET_TID)
+        .join("cheats");
+    std::fs::create_dir_all(&cheats_dir).map_err(|e| e.to_string())?;
+    let dst = cheats_dir.join(format!("{VIOLET_BID}.txt"));
+    std::fs::write(&dst, content).map_err(|e| e.to_string())?;
+    Ok(dst.to_string_lossy().into_owned())
 }
 
 fn apply_win_dark_titlebar() {

@@ -1042,9 +1042,17 @@ struct SettingsTabView: View {
 
 struct LauncherTabView: View {
     @ObservedObject var launcher: EmulatorLauncher
-    @State private var nxTitleId: String = "01008F6008C5A000" // Pokemon Violet default
-    @State private var nxBuildId: String = ""
-    @State private var nxCheatText: String = "[Max Money 9999999]\n"
+    @State private var nxTitleId: String = "01008F6008C5E000" // Pokemon Violet (NX)
+    @State private var nxBuildId: String = "709BFD6611529864" // v3.0.1 / v4.0.0
+    @State private var nxCheatText: String = "[Game Speed (L3+Up/Down)]\n; Paste v3.0.1/4.0.0 hex for 709BFD6611529864\n"
+
+    private let violetVerifiedCheats: [(String, String)] = [
+        ("Game Speed (L3+Up/Down)", "v3.0.1/4.0.0 • Speed up/slow down via L3 + Up/Down"),
+        ("990x Item Use / Max Money (Sell)", "v3.0.1/4.0.0 • Items don't decrease; sell to max cash"),
+        ("Infinite HP", "v3.0.1/4.0.0 • Keep party HP full in battle"),
+        ("100% Capture Rate", "v3.0.1/4.0.0 • Guaranteed Pokeball catch"),
+        ("Max BP / LP", "v3.0.1/4.0.0 • Max Blueberry Points & League Points"),
+    ]
 
     var body: some View {
         ScrollView {
@@ -1086,15 +1094,13 @@ struct LauncherTabView: View {
                 }
 
                 Divider()
-                Text("NX CHEAT & MOD PATCH INSTALLER")
+                Text("NX POKÉMON VIOLET CHEATS & PATCH INSTALLER")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(PokeTheme.pokeGold)
 
                 HStack(spacing: 8) {
-                    Button("Violet (01008F6008C5A000)") { nxTitleId = "01008F6008C5A000" }
-                        .font(.caption)
-                    Button("Scarlet (0100A3D008C5C000)") { nxTitleId = "0100A3D008C5C000" }
-                        .font(.caption)
+                    PillBadge(text: "TID: 01008F6008C5E000", fg: PokeTheme.textPrimary, bg: PokeTheme.cardInset)
+                    PillBadge(text: "BID: 709BFD6611529864 (v3.0.1/4.0.0)", fg: PokeTheme.pokeGold, bg: PokeTheme.cardInset)
                     Spacer()
                     Button("Pick NX Mods Dir") { launcher.pickNxModsRoot() }
                         .font(.caption)
@@ -1102,11 +1108,33 @@ struct LauncherTabView: View {
                         .font(.caption)
                 }
 
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("VERIFIED AVAILABLE CHEATS (POKÉMON VIOLET NX)")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(PokeTheme.textMuted)
+                    ForEach(violetVerifiedCheats, id: \.0) { name, desc in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(name).font(.caption.bold()).foregroundColor(PokeTheme.textPrimary)
+                                Text(desc).font(.system(size: 10)).foregroundColor(PokeTheme.textMuted)
+                            }
+                            Spacer()
+                            Button("Insert") {
+                                nxCheatText += "\n[\(name)]\n; paste hex for \(nxBuildId)\n"
+                            }
+                            .font(.caption)
+                        }
+                        .padding(6)
+                        .background(PokeTheme.cardInset)
+                        .cornerRadius(6)
+                    }
+                }
+
                 HStack(spacing: 8) {
                     TextField("Title ID", text: $nxTitleId)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11, design: .monospaced))
-                    TextField("Build ID (e.g. 16E9D76755ED0948)", text: $nxBuildId)
+                    TextField("Build ID (e.g. 709BFD6611529864)", text: $nxBuildId)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11, design: .monospaced))
                 }
