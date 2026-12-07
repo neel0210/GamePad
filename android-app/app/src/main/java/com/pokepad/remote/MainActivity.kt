@@ -12,12 +12,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -30,6 +32,7 @@ import androidx.navigation.navArgument
 import com.pokepad.remote.discovery.DiscoveredHost
 import com.pokepad.remote.discovery.QrScannerScreen
 import com.pokepad.remote.discovery.TransportType
+import com.pokepad.remote.service.ConnectionState
 import com.pokepad.remote.ui.AboutScreen
 import com.pokepad.remote.ui.HomeScreen
 import com.pokepad.remote.ui.MainViewModel
@@ -71,12 +74,16 @@ fun PokePadApp(viewModel: MainViewModel = hiltViewModel()) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
+    val connState by viewModel.connectionState.collectAsState()
 
-    val topTabs = listOf(
-        NavRoute.Home to Icons.Default.Home,
-        NavRoute.Settings to Icons.Default.Settings,
-        NavRoute.About to Icons.Default.Info
-    )
+    val topTabs = buildList {
+        add(NavRoute.Home to Icons.Default.Home)
+        if (connState == ConnectionState.CONNECTED) {
+            add(NavRoute.Remote to Icons.Rounded.SportsEsports)
+        }
+        add(NavRoute.Settings to Icons.Default.Settings)
+        add(NavRoute.About to Icons.Default.Info)
+    }
 
     val showBottomBar = currentRoute != NavRoute.Remote.route &&
         currentRoute != NavRoute.QrScanner.route &&

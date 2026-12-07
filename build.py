@@ -210,10 +210,65 @@ def clean_all(log: LogFn = default_log) -> None:
     log("OK", "Clean complete.")
 
 
+def install_apk_on_device(
+    apk_path: Path,
+    uninstall_first: bool = True,
+    adb_test: bool = True,
+    env: dict[str, str] | None = None,
+    log: LogFn = default_log,
+    proc_cb: Callable[[subprocess.Popen[str] | None], None] | None = None,
+) -> None:
+    adb = resolve_adb(env)
+    if not adb:
+        raise RuntimeError("adb not found. Set ANDROID_HOME or add platform-tools to PATH.")
+    if not apk_path.is_file():
+        raise RuntimeError(f"APK not found: {apk_path}")
+
+    if uninstall_first:
+        log("INFO", "Uninstalling existing com.pokepad.remote from device...")
+        run_stream([adb, "uninstall", "com.pokepad.remote"], log=log, proc_cb=proc_cb, check=False)
+
+    log("INFO", f"Installing {apk_path.name} via adb...")
+    install_cmd = [adb, "install"] if uninstall_first else [adb, "install", "-r"]
+    run_stream([*install_cmd, str(apk_path)], log=log, proc_cb=proc_cb)
+    if adb_test:
+        run_stream([adb, "logcat", "-c"], log=log, check=False)
+        run_stream([adb, "shell", "am", "force-stop", "com.pokepad.remote"], log=log, check=False)
+        run_stream([adb, "shell", "am", "start", "-n", "com.pokepad.remote/.MainActivity"], log=log)
+        time.sleep(3)
+        _, pid, _ = capture([adb, "shell", "pidof", "com.pokepad.remote"])
+        log("INFO", f"Running PID: {pid or 'none'}")
+        run_stream([adb, "logcat", "-d", "-v", "time", "PokePadNet:V", "AndroidRuntime:E", "FATAL:E", "*:S"], log=log, check=False)
+    log("OK", "Android install complete.")
+
+
+def find_latest_apk() -> Path | None:
+    apk_dir = ROOT_DIR / "android-app" / "app" / "build" / "outputs" / "apk"
+    apks = [p for p in apk_dir.rglob("*.apk") if p.is_file()] if apk_dir.is_dir() else []
+    if not apks:
+        return None
+    return max(apks, key=lambda p: p.stat().st_mtime)
+
+
+def reinstall_latest_android(
+    adb_test: bool = True,
+    log: LogFn = default_log,
+    proc_cb: Callable[[subprocess.Popen[str] | None], None] | None = None,
+) -> None:
+    apk = find_latest_apk()
+    if apk is None:
+        log("INFO", "No built APK found; building debug APK first...")
+        build_android(release=False, install=True, adb_test=adb_test, uninstall_first=True, log=log, proc_cb=proc_cb)
+        return
+    log("INFO", f"Using latest APK: {apk.relative_to(ROOT_DIR)}")
+    install_apk_on_device(apk, uninstall_first=True, adb_test=adb_test, env=resolve_android_env(), log=log, proc_cb=proc_cb)
+
+
 def build_android(
     release: bool = False,
     install: bool = False,
     adb_test: bool = False,
+    uninstall_first: bool = False,
     log: LogFn = default_log,
     proc_cb: Callable[[subprocess.Popen[str] | None], None] | None = None,
 ) -> None:
@@ -235,23 +290,15 @@ def build_android(
     log("OK", "Android build & tests passed.")
 
     if install or adb_test:
-        adb = resolve_adb(env)
-        if not adb:
-            raise RuntimeError("adb not found. Set ANDROID_HOME or add platform-tools to PATH.")
-
         apk_rel = Path("app/build/outputs/apk/release/app-release-unsigned.apk") if release else Path("app/build/outputs/apk/debug/app-debug.apk")
-        apk_path = android_dir / apk_rel
-        log("INFO", f"Installing {apk_path.name} via adb...")
-        run_stream([adb, "install", "-r", str(apk_path)], log=log, proc_cb=proc_cb)
-        if adb_test:
-            run_stream([adb, "logcat", "-c"], log=log, check=False)
-            run_stream([adb, "shell", "am", "force-stop", "com.pokepad.remote"], log=log, check=False)
-            run_stream([adb, "shell", "am", "start", "-n", "com.pokepad.remote/.MainActivity"], log=log)
-            time.sleep(3)
-            _, pid, _ = capture([adb, "shell", "pidof", "com.pokepad.remote"])
-            log("INFO", f"Running PID: {pid or 'none'}")
-            run_stream([adb, "logcat", "-d", "-v", "time", "PokePadNet:V", "AndroidRuntime:E", "FATAL:E", "*:S"], log=log, check=False)
-        log("OK", "Android install complete.")
+        install_apk_on_device(
+            android_dir / apk_rel,
+            uninstall_first=uninstall_first,
+            adb_test=adb_test,
+            env=env,
+            log=log,
+            proc_cb=proc_cb,
+        )
 
 
 def has_msvc_linker() -> bool:
@@ -1075,10 +1122,11 @@ def launch_gui() -> None:
             sb_lay.setSpacing(10)
 
             self._add_action_card(sb_lay, "ANDROID (GRADLE + ADB)", [
-                ("Build & Test Debug APK", lambda: self._start_task("Android Debug", lambda l, p: build_android(False, False, False, l, p))),
-                ("Build Debug + Release APK", lambda: self._start_task("Android Release", lambda l, p: build_android(True, False, False, l, p))),
-                ("Install & ADB Test (Debug)", lambda: self._start_task("ADB Test Debug", lambda l, p: build_android(False, True, True, l, p))),
-                ("Install & ADB Test (Release)", lambda: self._start_task("ADB Test Release", lambda l, p: build_android(True, True, True, l, p))),
+                ("Build & Test Debug APK", lambda: self._start_task("Android Debug", lambda l, p: build_android(False, False, False, False, l, p))),
+                ("Build Debug + Release APK", lambda: self._start_task("Android Release", lambda l, p: build_android(True, False, False, False, l, p))),
+                ("Clean Install & ADB Test (Debug)", lambda: self._start_task("ADB Test Debug", lambda l, p: build_android(False, True, True, True, l, p))),
+                ("Clean Install & ADB Test (Release)", lambda: self._start_task("ADB Test Release", lambda l, p: build_android(True, True, True, True, l, p))),
+                ("Uninstall & Install Latest APK", lambda: self._start_task("Reinstall Latest APK", lambda l, p: reinstall_latest_android(True, l, p))),
             ])
             self._add_action_card(sb_lay, "DESKTOP HOSTS (RUST + SWIFT)", [
                 ("Build Windows .exe", lambda: self._start_task("Windows .exe", lambda l, p: build_windows_exe(False, True, l, p))),
@@ -1303,7 +1351,7 @@ def launch_gui() -> None:
                 editor.ensureCursorVisible()
 
         def _task_build_all(self, log: LogFn, proc_cb: Callable[[subprocess.Popen[str] | None], None]) -> None:
-            build_android(False, False, False, log, proc_cb)
+            build_android(False, False, False, False, log, proc_cb)
             if SYSTEM == "Windows":
                 build_windows_exe(False, True, log, proc_cb)
             elif SYSTEM == "Darwin":
@@ -1498,18 +1546,19 @@ def interactive_cli_menu() -> None:
  10) Clean & Build All
  11) Clean All Build Caches
  12) Create Git Release (Tag, Push & Artifacts)
+ 13) Uninstall & Install Latest APK
   0) Exit
 {CYAN}=============================================={RESET}""")
-        choice = input("Select option [0-12]: ").strip()
+        choice = input("Select option [0-13]: ").strip()
         start_ts = time.monotonic()
         if choice == "1":
             build_android(release=False)
         elif choice == "2":
             build_android(release=True)
         elif choice == "3":
-            build_android(release=False, install=True, adb_test=True)
+            build_android(release=False, install=True, adb_test=True, uninstall_first=True)
         elif choice == "4":
-            build_android(release=True, install=True, adb_test=True)
+            build_android(release=True, install=True, adb_test=True, uninstall_first=True)
         elif choice == "5":
             build_windows_exe(launch=False)
         elif choice == "6":
@@ -1535,6 +1584,8 @@ def interactive_cli_menu() -> None:
             clean_all()
         elif choice == "12":
             create_git_release()
+        elif choice == "13":
+            reinstall_latest_android(adb_test=True)
         elif choice == "0":
             return
         else:
@@ -1558,6 +1609,8 @@ def main() -> None:
     parser.add_argument("--release", action="store_true", help="Include Android release APK")
     parser.add_argument("--install", action="store_true", help="Install/launch built target")
     parser.add_argument("--adb-test", action="store_true", help="Install APK via adb and verify logcat")
+    parser.add_argument("--uninstall", action="store_true", help="Uninstall existing app before installing APK")
+    parser.add_argument("--reinstall-apk", action="store_true", help="Uninstall app and install latest built APK")
     parser.add_argument("--git-release", nargs="?", const="", default=None, help="Create git tag & GitHub release (optional tag)")
     args = parser.parse_args()
 
@@ -1571,11 +1624,13 @@ def main() -> None:
     start_ts = time.monotonic()
     if args.clean:
         clean_all()
-        if not any([args.android, args.exe, args.mac, args.linux, args.all, args.git_release is not None]):
+        if not any([args.android, args.exe, args.mac, args.linux, args.all, args.reinstall_apk, args.git_release is not None]):
             return
 
     if args.all or args.android:
-        build_android(release=args.release, install=args.install or args.adb_test, adb_test=args.adb_test)
+        build_android(release=args.release, install=args.install or args.adb_test, adb_test=args.adb_test, uninstall_first=args.uninstall)
+    if args.reinstall_apk:
+        reinstall_latest_android(adb_test=True)
     if args.all or args.exe:
         build_windows_exe(launch=args.install)
     if args.all or args.mac:

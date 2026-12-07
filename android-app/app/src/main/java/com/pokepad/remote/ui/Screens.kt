@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -120,7 +122,15 @@ fun HomeScreen(
                         Button(onClick = onOpenQrScanner) { Text("Scan QR", maxLines = 1) }
                         OutlinedButton(onClick = onOpenHelp) { Text("Help", maxLines = 1) }
                         if (connState == ConnectionState.CONNECTED) {
-                            Button(onClick = onOpenRemote) { Text("Resume", maxLines = 1) }
+                            Button(onClick = onOpenRemote) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SportsEsports,
+                                    contentDescription = "Remote mode",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Remote", maxLines = 1)
+                            }
                         }
                     }
                 }
