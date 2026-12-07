@@ -1,10 +1,8 @@
 import AppKit
 import ApplicationServices
-import CoreGraphics
 import Foundation
 
 public final class PermissionsManager: ObservableObject {
-    @Published public private(set) var hasScreenRecording = false
     @Published public private(set) var hasAccessibility = false
 
     public init() {
@@ -12,18 +10,10 @@ public final class PermissionsManager: ObservableObject {
     }
 
     public func refresh() {
-        let screen = CGPreflightScreenCaptureAccess()
         let ax = AXIsProcessTrusted()
         DispatchQueue.main.async {
-            self.hasScreenRecording = screen
             self.hasAccessibility = ax
         }
-    }
-
-    public func requestScreenRecording() {
-        _ = CGRequestScreenCaptureAccess()
-        openPrivacyPane("Privacy_ScreenCapture")
-        refresh()
     }
 
     public func requestAccessibility() {

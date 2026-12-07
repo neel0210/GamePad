@@ -249,25 +249,12 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
 
     public func startHost() {
         Task {
-            do {
-                let w = resolution720p ? 1280 : 1920
-                let h = resolution720p ? 720 : 1080
-                await MainActor.run {
-                    captureService.targetWidth = w
-                    captureService.targetHeight = h
-                }
-                try videoEncoder.configure(width: w, height: h, fps: 60, bitrateBps: Int(bitrateMbps * 1_000_000))
-                await captureService.refreshAvailableWindows()
-                try await captureService.startCapture(audioEnabled: audioEnabled)
-                advertiser.start()
-                powerLogin.setConnected(true)
-                await MainActor.run {
-                    self.isRunning = true
-                }
-                HostLogger.shared.log("PokePad Host started (\(w)x\(h) @ 60fps)")
-            } catch {
-                HostLogger.shared.log("Failed to start host: \(error.localizedDescription)", level: .error)
+            advertiser.start()
+            powerLogin.setConnected(true)
+            await MainActor.run {
+                self.isRunning = true
             }
+            HostLogger.shared.log("PokePad Host started (input-only, least-privilege)")
         }
     }
 

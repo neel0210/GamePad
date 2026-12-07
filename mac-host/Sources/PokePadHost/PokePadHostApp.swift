@@ -67,7 +67,7 @@ struct MainHostWindowView: View {
         VStack(spacing: 12) {
             HeaderBarView(controller: controller, selectedTab: $selectedTab)
 
-            if !controller.permissions.hasScreenRecording || !controller.permissions.hasAccessibility {
+            if !controller.permissions.hasAccessibility {
                 PermissionsBannerView(permissions: controller.permissions)
             }
 
@@ -659,13 +659,9 @@ struct PermissionsBannerView: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text("Permissions needed:")
+            Text("Accessibility permission needed for keyboard/mouse input:")
                 .font(.caption.bold())
                 .foregroundColor(PokeTheme.pokeGold)
-            if !permissions.hasScreenRecording {
-                Button("Grant Screen Recording") { permissions.requestScreenRecording() }
-                    .font(.caption)
-            }
             if !permissions.hasAccessibility {
                 Button("Grant Accessibility") { permissions.requestAccessibility() }
                     .font(.caption)

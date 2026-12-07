@@ -64,8 +64,6 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <array>
         <string>_pokepad._tcp</string>
     </array>
-    <key>NSBluetoothAlwaysUsageDescription</key>
-    <string>PokePad Host uses Bluetooth LE for discovery and low-latency input-only mode.</string>
 </dict>
 </plist>
 PLIST
