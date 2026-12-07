@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  android:
+    name: Build & Test Android App
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Android unit tests
+        working-directory: android-app
+        run: ./gradlew testDebugUnitTest
+
+      - name: Build Android debug APK
+        working-directory: android-app
+        run: ./gradlew assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: pokepad-android-debug
+          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+
+  macos:
+    name: Build & Test macOS Host
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build macOS Universal Binary (arm64 + x86_64)
+        working-directory: mac-host
+        run: swift build -c release --arch arm64 --arch x86_64
+
+      - name: Run macOS unit tests
+        working-directory: mac-host
+        run: swift test
+
+  host-rs-windows:
+    name: Build & Test Rust Host (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test & Build Windows Host
+        working-directory: host-rs
+        run: cargo test && cargo build --release
+
+  host-rs-macos:
+    name: Build & Test Rust Host (macOS)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test & Build macOS Host
+        working-directory: host-rs
+        run: cargo test && cargo build --release

@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">PokePad Remote</string>
+    <string name="onboarding_title">Welcome to PokePad Remote</string>
+    <string name="onboarding_body">1. Open PokePad Host on your Mac and click Start Host.\n2. Keep both devices on the same 5 GHz WiFi (or pair via Bluetooth for input-only).\n3. Tap your Mac below to pair with the 6-digit PIN.</string>
+    <string name="empty_hosts_hint">Scanning via Bonjour (_pokepad._tcp) and BLE… Make sure PokePad Host is started on your Mac.</string>
+    <string name="trouble_title">Troubleshooting</string>
+    <string name="trouble_cant_find_mac_q">Can\'t find my Mac</string>
+    <string name="trouble_cant_find_mac_a">Confirm both devices are on the same WiFi subnet (no guest isolation), grant Local Network permission on macOS, or use the Manual Mac IP field.</string>
+    <string name="trouble_video_laggy_q">Video is laggy or stuttering</string>
+    <string name="trouble_video_laggy_a">Use 5 GHz WiFi, keep Capture Mode set to Emulator Window, or switch resolution from 1080p to 720p.</string>
+    <string name="trouble_buttons_q">Buttons not working in emulator</string>
+    <string name="trouble_buttons_a">Grant Accessibility permission to PokePad Host in macOS System Settings and focus the emulator window.</string>
+</resources>

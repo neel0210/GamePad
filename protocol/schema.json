@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pokepad.local/protocol/v1/schema.json",
+  "title": "PokePad Remote Protocol v1",
+  "type": "object",
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "magic": { "type": "integer", "const": 20555 },
+    "headerSize": { "type": "integer", "const": 24 },
+    "channels": {
+      "type": "object",
+      "properties": {
+        "CONTROL": { "type": "integer", "const": 1 },
+        "INPUT": { "type": "integer", "const": 2 },
+        "VIDEO": { "type": "integer", "const": 3 },
+        "AUDIO": { "type": "integer", "const": 4 }
+      },
+      "required": ["CONTROL", "INPUT", "VIDEO", "AUDIO"]
+    },
+    "controlMessages": {
+      "type": "object",
+      "properties": {
+        "HELLO": { "type": "integer", "const": 1 },
+        "PAIR_REQUEST": { "type": "integer", "const": 2 },
+        "PAIR_CHALLENGE": { "type": "integer", "const": 3 },
+        "PAIR_VERIFY": { "type": "integer", "const": 4 },
+        "PAIR_RESULT": { "type": "integer", "const": 5 },
+        "CLOCK_SYNC_PING": { "type": "integer", "const": 6 },
+        "CLOCK_SYNC_PONG": { "type": "integer", "const": 7 },
+        "SETTINGS_UPDATE": { "type": "integer", "const": 8 },
+        "PROFILE_SWITCH": { "type": "integer", "const": 9 },
+        "APP_LAUNCH": { "type": "integer", "const": 10 },
+        "HEARTBEAT": { "type": "integer", "const": 11 },
+        "DISCONNECT": { "type": "integer", "const": 12 },
+        "KEYFRAME_REQUEST": { "type": "integer", "const": 13 }
+      }
+    },
+    "settingsUpdate": {
+      "type": "object",
+      "properties": {
+        "targetFps": { "type": "integer", "enum": [30, 60] },
+        "width": { "type": "integer", "minimum": 320, "maximum": 1920 },
+        "height": { "type": "integer", "minimum": 240, "maximum": 1080 },
+        "bitrateKbps": { "type": "integer", "minimum": 500, "maximum": 20000 },
+        "captureMode": { "type": "string", "enum": ["window", "display", "region"] },
+        "audioEnabled": { "type": "boolean" }
+      },
+      "required": ["targetFps", "width", "height", "bitrateKbps", "captureMode", "audioEnabled"]
+    }
+  },
+  "required": ["version", "magic", "headerSize", "channels"]
+}

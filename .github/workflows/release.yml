@@ -1,0 +1,141 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-release:
+    name: Build Android Release APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode Keystore (if configured)
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > android-app/release.jks
+
+      - name: Build Release APK
+        working-directory: android-app
+        env:
+          KEYSTORE_PATH: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && 'release.jks' || '' }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease
+
+      - name: Upload Android Release Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pokepad-android-release
+          path: android-app/app/build/outputs/apk/release/*.apk
+
+  build-macos-release:
+    name: Build macOS DMG
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build PokePadHost.dmg
+        working-directory: mac-host
+        run: chmod +x scripts/build_dmg.sh && ./scripts/build_dmg.sh
+
+      - name: Upload macOS DMG Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pokepad-macos-dmg
+          path: mac-host/dist/PokePadHost.dmg
+
+  build-windows-exe:
+    name: Build Windows EXE (Rust)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build pokepad-host.exe
+        working-directory: host-rs
+        run: cargo build --release
+
+      - name: Upload Windows EXE Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pokepad-windows-exe
+          path: host-rs/target/release/pokepad-host.exe
+
+  build-macos-rust-app:
+    name: Build macOS Rust App
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Build Universal Rust macOS Binary
+        working-directory: host-rs
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          mkdir -p dist/PokePadHost-RS.app/Contents/MacOS dist/PokePadHost-RS.app/Contents/Resources
+          lipo -create target/aarch64-apple-darwin/release/pokepad-host target/x86_64-apple-darwin/release/pokepad-host -output dist/PokePadHost-RS.app/Contents/MacOS/pokepad-host
+          mkdir -p dist/AppIcon.iconset
+          sips -z 16 16 assets/icon.png --out dist/AppIcon.iconset/icon_16x16.png
+          sips -z 32 32 assets/icon.png --out dist/AppIcon.iconset/icon_16x16@2x.png
+          sips -z 128 128 assets/icon.png --out dist/AppIcon.iconset/icon_128x128.png
+          sips -z 256 256 assets/icon.png --out dist/AppIcon.iconset/icon_128x128@2x.png
+          sips -z 256 256 assets/icon.png --out dist/AppIcon.iconset/icon_256x256.png
+          sips -z 512 512 assets/icon.png --out dist/AppIcon.iconset/icon_256x256@2x.png
+          iconutil -c icns dist/AppIcon.iconset -o dist/PokePadHost-RS.app/Contents/Resources/AppIcon.icns
+          rm -rf dist/AppIcon.iconset
+          cat > dist/PokePadHost-RS.app/Contents/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleExecutable</key><string>pokepad-host</string>
+            <key>CFBundleIdentifier</key><string>com.pokepad.host.rs</string>
+            <key>CFBundleName</key><string>PokePad Host</string>
+            <key>CFBundleIconFile</key><string>AppIcon</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>LSMinimumSystemVersion</key><string>13.0</string>
+          </dict></plist>
+          PLIST
+          hdiutil create -volname "PokePad Host" -srcfolder dist/PokePadHost-RS.app -ov -format UDZO dist/PokePadHost-RS.dmg
+
+      - name: Upload macOS Rust DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: pokepad-macos-rust-dmg
+          path: host-rs/dist/PokePadHost-RS.dmg
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-android-release, build-macos-release, build-windows-exe, build-macos-rust-app]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/pokepad-android-release/*.apk
+            artifacts/pokepad-macos-dmg/PokePadHost.dmg
+            artifacts/pokepad-macos-rust-dmg/PokePadHost-RS.dmg
+            artifacts/pokepad-windows-exe/pokepad-host.exe

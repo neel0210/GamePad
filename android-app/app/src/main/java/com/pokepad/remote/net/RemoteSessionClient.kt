@@ -1,0 +1,293 @@
+package com.pokepad.remote.net
+
+import android.util.Base64
+import android.util.Log
+import com.pokepad.remote.crypto.CryptoEngine
+import com.pokepad.remote.discovery.DiscoveredHost
+import com.pokepad.remote.discovery.TransportType
+import com.pokepad.remote.protocol.Channel
+import com.pokepad.remote.protocol.ClockSyncPong
+import com.pokepad.remote.protocol.ControlMsg
+import com.pokepad.remote.protocol.GamepadState
+import com.pokepad.remote.protocol.InputMsg
+import com.pokepad.remote.protocol.PacketHeader
+import com.pokepad.remote.protocol.ProtocolConstants
+import com.pokepad.remote.protocol.TouchEventPayload
+import com.pokepad.remote.protocol.VideoChunkHeader
+import com.pokepad.remote.security.TrustedHost
+import com.pokepad.remote.video.FrameReassembler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class RemoteSessionClient @Inject constructor(
+    private val latencyTracker: TransportLatencyTracker
+) {
+    companion object {
+        private const val TAG = "PokePadNet"
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var udpSocket: DatagramSocket? = null
+    private var hostAddress: InetAddress? = null
+    private var hostPort: Int = 47890
+    private var sessionKey: ByteArray? = null
+    private var rxJob: Job? = null
+    private var pingJob: Job? = null
+    private var inputSeq = 0L
+    private var controlSeq = 0L
+    private val inputSerializer = ZeroAllocInputSerializer()
+
+    suspend fun pairWithHost(
+        address: String,
+        port: Int,
+        pin: String,
+        hostName: String
+    ): Result<TrustedHost> = withContext(Dispatchers.IO) {
+        runCatching {
+            val socket = Socket()
+            socket.connect(InetSocketAddress(address, port), 5000)
+            socket.soTimeout = 5000
+            socket.use { sock ->
+                val out = DataOutputStream(sock.getOutputStream())
+                val inp = DataInputStream(sock.getInputStream())
+
+                val clientKeys = CryptoEngine.generateX25519KeyPair()
+                writeTcpFrame(
+                    out,
+                    Channel.CONTROL,
+                    ControlMsg.PAIR_REQUEST,
+                    ++controlSeq,
+                    clientKeys.publicKey
+                )
+
+                val (chHdr, chPayload) = readTcpFrame(inp)
+                require(chHdr.msgType == ControlMsg.PAIR_CHALLENGE && chPayload.size == 80) {
+                    "Unexpected PAIR_CHALLENGE (${chPayload.size}B)"
+                }
+                val hostPub = chPayload.copyOfRange(0, 32)
+                val salt = chPayload.copyOfRange(32, 48)
+                val hostProof = chPayload.copyOfRange(48, 80)
+
+                val secret = CryptoEngine.computeSharedSecret(clientKeys.privateKey, hostPub)
+                val derivedKey = CryptoEngine.deriveSessionKey(secret, salt, pin)
+                val expectedHostProof = CryptoEngine.computePairingProof(
+                    derivedKey, "host", clientKeys.publicKey, hostPub
+                )
+                require(hostProof.contentEquals(expectedHostProof)) {
+                    "Invalid 6-digit PIN"
+                }
+
+                val clientProof = CryptoEngine.computePairingProof(
+                    derivedKey, "client", clientKeys.publicKey, hostPub
+                )
+                writeTcpFrame(out, Channel.CONTROL, ControlMsg.PAIR_VERIFY, ++controlSeq, clientProof)
+
+                val (resHdr, resPayload) = readTcpFrame(inp)
+                require(resHdr.msgType == ControlMsg.PAIR_RESULT && resPayload.isNotEmpty() && resPayload[0] == 0.toByte()) {
+                    "Host rejected pairing"
+                }
+
+                Log.i(TAG, "Paired with $hostName ($address:$port)")
+                TrustedHost(
+                    id = "wifi:$address:$port",
+                    name = hostName,
+                    address = address,
+                    port = port,
+                    sessionKeyBase64 = Base64.encodeToString(derivedKey, Base64.NO_WRAP)
+                )
+            }
+        }
+    }
+
+    fun startUdpSession(
+        host: DiscoveredHost,
+        trustedKeyBase64: String?,
+        onVideoFrame: (ByteArray, Long, Boolean) -> Unit
+    ) {
+        stopSession()
+        scope.launch {
+            runCatching {
+                val addr = InetAddress.getByName(host.address)
+                val sock = DatagramSocket()
+                sock.soTimeout = 2000
+                udpSocket = sock
+                hostAddress = addr
+                hostPort = if (host.port > 0) host.port else 47890
+                sessionKey = trustedKeyBase64?.let { Base64.decode(it, Base64.DEFAULT) }
+                latencyTracker.setActiveTransport(host.transport)
+                Log.i(TAG, "UDP session started -> ${host.address}:$hostPort (encrypted=${sessionKey != null})")
+
+                val reassembler = FrameReassembler(
+                    onFrameComplete = { _, data, isKeyframe ->
+                        onVideoFrame(data, System.nanoTime() / 1000L, isKeyframe)
+                    },
+                    onKeyframeNeeded = { lastGood -> sendKeyframeRequest(lastGood) }
+                )
+
+                rxJob = scope.launch {
+                    val buf = ByteArray(1500)
+                    val pkt = DatagramPacket(buf, buf.size)
+                    while (isActive) {
+                        val ok = runCatching { sock.receive(pkt) }.isSuccess
+                        if (!ok) continue
+                        handleIncomingUdp(pkt.data, pkt.length, reassembler)
+                    }
+                }
+
+                pingJob = scope.launch {
+                    while (isActive) {
+                        sendClockSyncPing()
+                        delay(1000L)
+                    }
+                }
+            }.onFailure {
+                Log.e(TAG, "Failed to start UDP session: ${it.message}")
+            }
+        }
+    }
+
+    fun sendGamepad(state: GamepadState) {
+        val sock = udpSocket ?: return
+        val addr = hostAddress ?: return
+        scope.launch {
+            val nowUs = System.nanoTime() / 1000L
+            val buf = inputSerializer.serializeGamepad(state, nowUs)
+            val raw = ByteArray(buf.remaining())
+            buf.get(raw)
+            sendProtectedUdp(sock, addr, hostPort, raw)
+        }
+    }
+
+    fun sendNdsTouch(touch: TouchEventPayload) {
+        val sock = udpSocket ?: return
+        val addr = hostAddress ?: return
+        scope.launch {
+            val seq = ++inputSeq
+            val nowUs = System.nanoTime() / 1000L
+            val hdr = PacketHeader(Channel.INPUT, InputMsg.TOUCH_EVENT, 0, seq, nowUs, TouchEventPayload.SIZE)
+            val bb = ByteBuffer.allocate(ProtocolConstants.HEADER_SIZE + TouchEventPayload.SIZE).order(ByteOrder.BIG_ENDIAN)
+            hdr.writeTo(bb)
+            touch.writeTo(bb)
+            sendProtectedUdp(sock, addr, hostPort, bb.array())
+        }
+    }
+
+    private fun sendClockSyncPing() {
+        val sock = udpSocket ?: return
+        val addr = hostAddress ?: return
+        val seq = ++controlSeq
+        val t1 = System.nanoTime() / 1000L
+        val hdr = PacketHeader(Channel.CONTROL, ControlMsg.CLOCK_SYNC_PING, 0, seq, t1, 8)
+        val bb = ByteBuffer.allocate(ProtocolConstants.HEADER_SIZE + 8).order(ByteOrder.BIG_ENDIAN)
+        hdr.writeTo(bb)
+        bb.putLong(t1)
+        sendProtectedUdp(sock, addr, hostPort, bb.array())
+    }
+
+    private fun sendKeyframeRequest(lastGoodFrameId: Int) {
+        val sock = udpSocket ?: return
+        val addr = hostAddress ?: return
+        val seq = ++controlSeq
+        val t1 = System.nanoTime() / 1000L
+        val hdr = PacketHeader(Channel.CONTROL, ControlMsg.KEYFRAME_REQUEST, 0, seq, t1, 4)
+        val bb = ByteBuffer.allocate(ProtocolConstants.HEADER_SIZE + 4).order(ByteOrder.BIG_ENDIAN)
+        hdr.writeTo(bb)
+        bb.putInt(lastGoodFrameId)
+        sendProtectedUdp(sock, addr, hostPort, bb.array())
+    }
+
+    private fun sendProtectedUdp(sock: DatagramSocket, addr: InetAddress, port: Int, plainPacket: ByteArray) {
+        val key = sessionKey
+        val wire = if (key != null) {
+            val hdrBytes = plainPacket.copyOfRange(0, ProtocolConstants.HEADER_SIZE)
+            hdrBytes[5] = (hdrBytes[5].toInt() or ProtocolConstants.FLAG_ENCRYPTED.toInt()).toByte()
+            val hdr = PacketHeader.readFrom(ByteBuffer.wrap(hdrBytes))
+            val pt = plainPacket.copyOfRange(ProtocolConstants.HEADER_SIZE, plainPacket.size)
+            val nonce = CryptoEngine.buildNonce(hdr.channel.id, CryptoEngine.DIRECTION_PHONE_TO_MAC, hdr.sequence)
+            val ct = CryptoEngine.encrypt(key, nonce, pt, hdrBytes)
+            hdrBytes + ct
+        } else {
+            plainPacket
+        }
+        runCatching { sock.send(DatagramPacket(wire, wire.size, addr, port)) }
+    }
+
+    private fun handleIncomingUdp(data: ByteArray, length: Int, reassembler: FrameReassembler) {
+        if (length < ProtocolConstants.HEADER_SIZE) return
+        val hdr = runCatching { PacketHeader.readFrom(ByteBuffer.wrap(data, 0, length)) }.getOrNull() ?: return
+        val isEnc = (hdr.flags.toInt() and ProtocolConstants.FLAG_ENCRYPTED.toInt()) != 0
+        val payload = if (isEnc) {
+            val key = sessionKey ?: return
+            val aad = data.copyOfRange(0, ProtocolConstants.HEADER_SIZE)
+            val ct = data.copyOfRange(ProtocolConstants.HEADER_SIZE, length)
+            val nonce = CryptoEngine.buildNonce(hdr.channel.id, CryptoEngine.DIRECTION_MAC_TO_PHONE, hdr.sequence)
+            runCatching { CryptoEngine.decrypt(key, nonce, ct, aad) }.getOrNull() ?: return
+        } else {
+            data.copyOfRange(ProtocolConstants.HEADER_SIZE, length)
+        }
+
+        when (hdr.channel) {
+            Channel.CONTROL -> if (hdr.msgType == ControlMsg.CLOCK_SYNC_PONG && payload.size >= ClockSyncPong.SIZE) {
+                val pong = ClockSyncPong.readFrom(ByteBuffer.wrap(payload))
+                val t4 = System.nanoTime() / 1000L
+                val rttMs = (pong.computeRttUs(t4).coerceAtLeast(0L)) / 1000f
+                latencyTracker.recordRtt(TransportType.WIFI, rttMs)
+            }
+            Channel.VIDEO -> if (payload.size > VideoChunkHeader.SIZE) {
+                val bb = ByteBuffer.wrap(payload)
+                val vHdr = VideoChunkHeader.readFrom(bb)
+                val frag = ByteArray(bb.remaining())
+                bb.get(frag)
+                reassembler.onChunk(vHdr, frag)
+            }
+            else -> {}
+        }
+    }
+
+    private fun writeTcpFrame(out: DataOutputStream, channel: Channel, msgType: Byte, seq: Long, payload: ByteArray) {
+        val hdr = PacketHeader(channel, msgType, 0, seq, System.nanoTime() / 1000L, payload.size)
+        val bb = ByteBuffer.allocate(ProtocolConstants.HEADER_SIZE + payload.size).order(ByteOrder.BIG_ENDIAN)
+        hdr.writeTo(bb)
+        bb.put(payload)
+        val frame = bb.array()
+        out.writeInt(frame.size)
+        out.write(frame)
+        out.flush()
+    }
+
+    private fun readTcpFrame(inp: DataInputStream): Pair<PacketHeader, ByteArray> {
+        val len = inp.readInt()
+        require(len in ProtocolConstants.HEADER_SIZE..65536) { "Invalid frame len: $len" }
+        val buf = ByteArray(len)
+        inp.readFully(buf)
+        val hdr = PacketHeader.readFrom(ByteBuffer.wrap(buf))
+        val payload = buf.copyOfRange(ProtocolConstants.HEADER_SIZE, len)
+        return hdr to payload
+    }
+
+    fun stopSession() {
+        rxJob?.cancel()
+        pingJob?.cancel()
+        runCatching { udpSocket?.close() }
+        udpSocket = null
+        hostAddress = null
+    }
+}

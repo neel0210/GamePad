@@ -1,0 +1,790 @@
+package com.pokepad.remote.ui
+
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.view.Choreographer
+import android.view.WindowManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.pokepad.remote.R
+import com.pokepad.remote.discovery.DiscoveredHost
+import com.pokepad.remote.discovery.QrPairingParser
+import com.pokepad.remote.discovery.TransportType
+import com.pokepad.remote.gamepad.ConsoleLayoutType
+import com.pokepad.remote.gamepad.ControlElementId
+import com.pokepad.remote.gamepad.GamepadOverlay
+import com.pokepad.remote.gamepad.PokemonProfileCatalog
+import com.pokepad.remote.service.ConnectionState
+
+sealed class NavRoute(val route: String, val label: String) {
+    data object Home : NavRoute("home", "Home")
+    data object Pairing : NavRoute("pairing/{hostName}/{address}/{port}", "Pairing") {
+        fun create(host: DiscoveredHost) = "pairing/${host.name}/${host.address}/${host.port}"
+    }
+    data object QrScanner : NavRoute("qr_scanner", "Scan QR")
+    data object Remote : NavRoute("remote", "Remote")
+    data object Settings : NavRoute("settings", "Settings")
+    data object About : NavRoute("about", "About")
+    data object Troubleshooting : NavRoute("troubleshooting", "Help")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun HomeScreen(
+    viewModel: MainViewModel,
+    onPairHost: (DiscoveredHost) -> Unit,
+    onOpenQrScanner: () -> Unit = {},
+    onOpenRemote: () -> Unit,
+    onOpenHelp: () -> Unit = {}
+) {
+    val hosts by viewModel.hosts.collectAsState()
+    val localWifiIp by viewModel.localWifiIp.collectAsState()
+    val connState by viewModel.connectionState.collectAsState()
+    var manualIp by remember { mutableStateOf("") }
+    var manualPort by remember { mutableStateOf("47890") }
+    var showOnboarding by remember { mutableStateOf(viewModel.getTrustedHosts().isEmpty()) }
+
+    DisposableEffect(Unit) {
+        viewModel.startDiscovery()
+        onDispose { viewModel.stopDiscovery() }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val isLandscape = maxWidth > maxHeight
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (isLandscape) Modifier.widthIn(max = 760.dp) else Modifier)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.headlineSmall,
+                        maxLines = 1
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Button(onClick = onOpenQrScanner) { Text("Scan QR", maxLines = 1) }
+                        OutlinedButton(onClick = onOpenHelp) { Text("Help", maxLines = 1) }
+                        if (connState == ConnectionState.CONNECTED) {
+                            Button(onClick = onOpenRemote) { Text("Resume", maxLines = 1) }
+                        }
+                    }
+                }
+            }
+
+            if (showOnboarding) {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(stringResource(R.string.onboarding_title), style = MaterialTheme.typography.titleSmall)
+                            Text(stringResource(R.string.onboarding_body), style = MaterialTheme.typography.bodySmall)
+                            OutlinedButton(onClick = { showOnboarding = false }) { Text("Got it", maxLines = 1) }
+                        }
+                    }
+                }
+            }
+
+            val savedHosts = viewModel.getTrustedHosts()
+            if (savedHosts.isNotEmpty()) {
+                item { Text("Paired Hosts", style = MaterialTheme.typography.titleMedium) }
+                items(savedHosts, key = { "saved:${it.id}" }) { saved ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(saved.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                                Text("WIFI • ${saved.address}:${saved.port}", style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Button(onClick = {
+                                viewModel.connectToHost(
+                                    DiscoveredHost(saved.id, saved.name, saved.address, saved.port, TransportType.WIFI)
+                                )
+                                onOpenRemote()
+                            }) { Text("Play", maxLines = 1) }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("WiFi & Bluetooth Devices", style = MaterialTheme.typography.titleMedium)
+                        localWifiIp?.let {
+                            Text("Phone IP: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(onClick = { viewModel.refreshWifiDevices() }) {
+                        Text("Scan WiFi", maxLines = 1)
+                    }
+                }
+            }
+
+            items(hosts, key = { it.id }) { host ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(host.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                            Text(
+                                "${host.transport.name} • ${host.address}${if (host.port > 0) ":${host.port}" else ""}",
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { onPairHost(host) }) { Text("Pair", maxLines = 1) }
+                            Button(onClick = {
+                                viewModel.connectToHost(host)
+                                onOpenRemote()
+                            }) { Text("Play", maxLines = 1) }
+                        }
+                    }
+                }
+            }
+
+            if (hosts.isEmpty()) {
+                item {
+                    Text(
+                        "Scanning via Bonjour, WiFi LAN, and BLE…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = manualIp,
+                        onValueChange = { manualIp = it },
+                        label = { Text("Host IP", maxLines = 1) },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = manualPort,
+                        onValueChange = { manualPort = it },
+                        label = { Text("Port", maxLines = 1) },
+                        modifier = Modifier.width(96.dp),
+                        singleLine = true
+                    )
+                    Button(
+                        enabled = QrPairingParser.isValidIpOrHost(manualIp),
+                        onClick = {
+                            val port = manualPort.toIntOrNull() ?: 47890
+                            onPairHost(
+                                DiscoveredHost(
+                                    id = "manual:$manualIp:$port",
+                                    name = manualIp.trim(),
+                                    address = manualIp.trim(),
+                                    port = port,
+                                    transport = TransportType.WIFI
+                                )
+                            )
+                        }
+                    ) { Text("Pair", maxLines = 1) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PairingScreen(
+    viewModel: MainViewModel,
+    hostName: String,
+    address: String,
+    port: Int,
+    onDone: () -> Unit
+) {
+    var pin by remember { mutableStateOf("") }
+    var isPairing by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text("Pair with $hostName", style = MaterialTheme.typography.headlineSmall)
+        Text("$address:$port", style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(
+            value = pin,
+            onValueChange = {
+                if (it.length <= 6 && it.all(Char::isDigit)) {
+                    pin = it
+                    errorMsg = null
+                }
+            },
+            label = { Text("6-Digit PIN from Host") },
+            singleLine = true
+        )
+        errorMsg?.let {
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(enabled = !isPairing, onClick = onDone) { Text("Cancel", maxLines = 1) }
+            Button(
+                enabled = pin.length == 6 && !isPairing,
+                onClick = {
+                    isPairing = true
+                    errorMsg = null
+                    viewModel.pairWithHost(address, port, pin, hostName) { result ->
+                        isPairing = false
+                        result.onSuccess {
+                            onDone()
+                        }.onFailure { err ->
+                            errorMsg = err.message ?: "Pairing failed"
+                        }
+                    }
+                }
+            ) {
+                Text(if (isPairing) "Pairing…" else "Verify & Save", maxLines = 1)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun RemoteViewScreen(
+    viewModel: MainViewModel,
+    onExit: () -> Unit
+) {
+    val settings by viewModel.settings.collectAsState()
+    val context = LocalContext.current
+    val activity = context as? Activity
+
+    DisposableEffect(settings.showFpsBadge) {
+        if (!settings.showFpsBadge) return@DisposableEffect onDispose {}
+        var frameCount = 0
+        var lastWindowNs = System.nanoTime()
+        val choreographer = Choreographer.getInstance()
+        val callback = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                frameCount++
+                val elapsedNs = frameTimeNanos - lastWindowNs
+                if (elapsedNs >= 500_000_000L) {
+                    val liveFps = ((frameCount * 1_000_000_000.0) / elapsedNs).toInt().coerceAtLeast(1)
+                    viewModel.updateLiveFps(liveFps)
+                    frameCount = 0
+                    lastWindowNs = frameTimeNanos
+                }
+                choreographer.postFrameCallback(this)
+            }
+        }
+        choreographer.postFrameCallback(callback)
+        onDispose {
+            choreographer.removeFrameCallback(callback)
+        }
+    }
+
+    DisposableEffect(settings.keepScreenOn, settings.immersiveFullscreen) {
+        val prevOrientation = activity?.requestedOrientation
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        val window = activity?.window
+        if (window != null) {
+            if (settings.keepScreenOn) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            if (settings.immersiveFullscreen) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            if (prevOrientation != null) {
+                activity?.requestedOrientation = prevOrientation
+            } else {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+            if (window != null) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                WindowCompat.getInsetsController(window, window.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0C0E13))
+    ) {
+        val controllerProfile by viewModel.controllerProfile.collectAsState()
+        val pokemonProfile by viewModel.activePokemonProfile.collectAsState()
+        GamepadOverlay(
+            profile = controllerProfile,
+            macroEngine = viewModel.macroEngine,
+            activeGameProfile = pokemonProfile,
+            editMode = false,
+            onButtonMaskChanged = viewModel::sendButtonMask,
+            onNdsTouch = viewModel::sendNdsTouch,
+            onHaptic = { viewModel.triggerHaptic() }
+        )
+
+        val stats by viewModel.transportStats.collectAsState()
+        val discoveredHosts by viewModel.hosts.collectAsState()
+        var showDebugOverlay by remember { mutableStateOf(false) }
+        var showRemoteSettings by remember { mutableStateOf(false) }
+
+        if (stats.activeTransport == TransportType.BLUETOOTH) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp)
+                    .background(Color(0xCC7B1FA2), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Bluetooth Input-Only Mode",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium
+                )
+                if (discoveredHosts.any { it.transport == TransportType.WIFI }) {
+                    Button(onClick = { viewModel.switchToWifiIfAvailable() }) {
+                        Text("Switch to WiFi", maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        if (showDebugOverlay) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp)
+                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "Transport: ${stats.activeTransport.name} | WiFi RTT: ${"%.1f".format(stats.wifiRttMs)}ms | BT RTT: ${"%.1f".format(stats.btRttMs)}ms",
+                    color = Color.Green,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                Text(
+                    text = "Input Latency: ${"%.1f".format(stats.inputLatencyMs)}ms | Loss: ${"%.1f".format(stats.packetLossPct)}%",
+                    color = Color.Green,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (settings.showFpsBadge) {
+                Text(
+                    text = "${stats.fps} FPS",
+                    color = Color(0xFF81C784),
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier
+                        .background(Color(0xBB181B22), RoundedCornerShape(50))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+            IconButton(onClick = { showRemoteSettings = true }) {
+                Icon(
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = "Remote Settings",
+                    tint = Color.White
+                )
+            }
+            OutlinedButton(onClick = { showDebugOverlay = !showDebugOverlay }) {
+                Text(if (showDebugOverlay) "Hide Stats" else "Stats", maxLines = 1)
+            }
+            Button(onClick = {
+                viewModel.disconnect()
+                onExit()
+            }) {
+                Text("Exit", maxLines = 1)
+            }
+        }
+
+        if (showRemoteSettings) {
+            AlertDialog(
+                onDismissRequest = { showRemoteSettings = false },
+                title = { Text("Remote Settings") },
+                text = {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Disable vibration")
+                            Switch(
+                                checked = settings.vibrationDisabled,
+                                onCheckedChange = viewModel::setVibrationDisabled
+                            )
+                        }
+                        if (!settings.vibrationDisabled) {
+                            Text("Vibration strength: ${(settings.hapticStrength * 100).toInt()}%")
+                            Slider(
+                                value = settings.hapticStrength,
+                                onValueChange = viewModel::setHapticStrength,
+                                valueRange = 0f..1f
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Keep screen on")
+                            Switch(
+                                checked = settings.keepScreenOn,
+                                onCheckedChange = viewModel::setKeepScreenOn
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Show FPS on remote")
+                            Switch(
+                                checked = settings.showFpsBadge,
+                                onCheckedChange = viewModel::setShowFpsBadge
+                            )
+                        }
+                        Text("Game Profile", style = MaterialTheme.typography.titleSmall)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            PokemonProfileCatalog.allProfiles.forEach { gp ->
+                                FilterChip(
+                                    selected = pokemonProfile?.id == gp.id,
+                                    onClick = { viewModel.selectPokemonGame(gp.title) },
+                                    label = { Text(gp.title, maxLines = 1) }
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = { showRemoteSettings = false }) { Text("Done", maxLines = 1) }
+                }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(viewModel: MainViewModel) {
+    val settings by viewModel.settings.collectAsState()
+    val profile by viewModel.controllerProfile.collectAsState()
+    val activeProfile by viewModel.activePokemonProfile.collectAsState()
+    var selectedControl by remember { mutableStateOf<ControlElementId?>(null) }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val isLandscape = maxWidth > maxHeight
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (isLandscape) Modifier.widthIn(max = 760.dp) else Modifier)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Settings & Controls", style = MaterialTheme.typography.headlineSmall)
+
+            // Haptics & Screen
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Disable vibration")
+                Switch(checked = settings.vibrationDisabled, onCheckedChange = viewModel::setVibrationDisabled)
+            }
+            if (!settings.vibrationDisabled) {
+                Text("Vibration strength: ${(settings.hapticStrength * 100).toInt()}%")
+                Slider(
+                    value = settings.hapticStrength,
+                    onValueChange = { viewModel.setHapticStrength(it) },
+                    valueRange = 0f..1f
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Keep screen always on")
+                Switch(checked = settings.keepScreenOn, onCheckedChange = viewModel::setKeepScreenOn)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Immersive fullscreen mode")
+                Switch(checked = settings.immersiveFullscreen, onCheckedChange = viewModel::setImmersiveFullscreen)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Show FPS on remote")
+                Switch(checked = settings.showFpsBadge, onCheckedChange = viewModel::setShowFpsBadge)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Auto-reconnect to last host")
+                Switch(checked = settings.autoReconnect, onCheckedChange = viewModel::setAutoReconnect)
+            }
+
+            // Controller Layout & Pokemon Profile (merged from Controls tab)
+            Text("Console Layout", style = MaterialTheme.typography.titleSmall)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val shortNames = mapOf(
+                    ConsoleLayoutType.GB_GBC to "GB / GBC",
+                    ConsoleLayoutType.GBA to "GBA",
+                    ConsoleLayoutType.NDS to "NDS / 3DS",
+                    ConsoleLayoutType.SWITCH to "Switch"
+                )
+                ConsoleLayoutType.entries.forEach { layout ->
+                    FilterChip(
+                        selected = profile.consoleType == layout,
+                        onClick = { viewModel.setConsoleLayout(layout) },
+                        label = { Text(shortNames[layout] ?: layout.name, maxLines = 1) }
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Left-handed mode")
+                Switch(checked = profile.leftHanded, onCheckedChange = viewModel::setLeftHanded)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Mirrored layout")
+                Switch(checked = profile.mirrored, onCheckedChange = viewModel::setMirrored)
+            }
+
+            Text("Stick / D-Pad Dead Zone: ${(profile.deadZone * 100).toInt()}%")
+            Slider(
+                value = profile.deadZone,
+                onValueChange = viewModel::setDeadZone,
+                valueRange = 0.05f..0.40f
+            )
+
+            Text("Pokemon Game Profile", style = MaterialTheme.typography.titleSmall)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                PokemonProfileCatalog.allProfiles.forEach { gp ->
+                    FilterChip(
+                        selected = activeProfile?.id == gp.id,
+                        onClick = { viewModel.selectPokemonGame(gp.title) },
+                        label = { Text(gp.title, maxLines = 1) }
+                    )
+                }
+            }
+
+            Text("Drag Controls to Customize", style = MaterialTheme.typography.titleSmall)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp)
+                    .background(Color(0xFF0C0E13), RoundedCornerShape(12.dp))
+            ) {
+                GamepadOverlay(
+                    profile = profile,
+                    macroEngine = viewModel.macroEngine,
+                    activeGameProfile = activeProfile,
+                    editMode = true,
+                    onPlacementMoved = viewModel::moveControlPlacement,
+                    onControlSelected = { selectedControl = it }
+                )
+            }
+
+            selectedControl?.let { id ->
+                val current = profile.placements.firstOrNull { it.id == id }
+                if (current != null) {
+                    Text("Editing ${id.label} (Scale: ${"%.1f".format(current.scale)}, Opacity: ${(current.opacity * 100).toInt()}%)")
+                    Slider(
+                        value = current.scale,
+                        onValueChange = { viewModel.updateControlScaleAndOpacity(id, it, current.opacity) },
+                        valueRange = 0.6f..1.6f
+                    )
+                    Slider(
+                        value = current.opacity,
+                        onValueChange = { viewModel.updateControlScaleAndOpacity(id, current.scale, it) },
+                        valueRange = 0.2f..1.0f
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AboutScreen(onOpenTroubleshooting: () -> Unit = {}) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val isLandscape = maxWidth > maxHeight
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (isLandscape) Modifier.widthIn(max = 760.dp) else Modifier)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("About PokePad Remote", style = MaterialTheme.typography.headlineSmall)
+            Text("Version 0.1.0 (Local WiFi + Bluetooth Controller)")
+            Text(
+                "Privacy & Security: Zero analytics, zero cloud servers, zero accounts. All pairing and input traffic is encrypted with ChaCha20-Poly1305 and stays strictly on your local network or direct Bluetooth link.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                "Legal Notice: PokePad Remote is a remote-control tool only. It does not include, bundle, or link to any emulators, ROMs, BIOS files, or Nintendo/Pokemon assets.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(onClick = onOpenTroubleshooting) {
+                Text(stringResource(R.string.trouble_title), maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+fun TroubleshootingScreen(onBack: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(stringResource(R.string.trouble_title), style = MaterialTheme.typography.headlineSmall)
+            OutlinedButton(onClick = onBack) { Text("Back", maxLines = 1) }
+        }
+        TroubleCard(stringResource(R.string.trouble_cant_find_mac_q), stringResource(R.string.trouble_cant_find_mac_a))
+        TroubleCard(stringResource(R.string.trouble_video_laggy_q), stringResource(R.string.trouble_video_laggy_a))
+        TroubleCard(stringResource(R.string.trouble_buttons_q), stringResource(R.string.trouble_buttons_a))
+    }
+}
+
+@Composable
+private fun TroubleCard(question: String, answer: String) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(question, style = MaterialTheme.typography.titleSmall)
+            Text(answer, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
