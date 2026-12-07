@@ -8,7 +8,6 @@ APP_BUNDLE="$DIST_DIR/PokePadHost.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
-DMG_PATH="$DIST_DIR/PokePadHost.dmg"
 
 cd "$MAC_HOST_DIR"
 swift build -c release --arch arm64 --arch x86_64
@@ -75,12 +74,4 @@ if [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
   codesign --force --options runtime --deep --sign "$DEVELOPER_ID_APP" "$APP_BUNDLE"
 fi
 
-hdiutil create -volname "PokePad Host" -srcfolder "$APP_BUNDLE" -ov -format UDZO "$DMG_PATH"
-
-if [[ -n "${DEVELOPER_ID_APP:-}" && -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]]; then
-  codesign --force --sign "$DEVELOPER_ID_APP" "$DMG_PATH"
-  xcrun notarytool submit "$DMG_PATH" --keychain-profile "$NOTARY_KEYCHAIN_PROFILE" --wait
-  xcrun stapler staple "$DMG_PATH"
-fi
-
-echo "Built DMG: $DMG_PATH"
+echo "Built .app: $APP_BUNDLE"

@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.10"
+# dependencies = [
+#     "PySide6-Essentials>=6.7",
+# ]
+# ///
 """Cross-platform PokePad Remote build, test, live device log, and Git release studio."""
 
 from __future__ import annotations
@@ -23,6 +29,13 @@ from typing import Callable
 ROOT_DIR = Path(__file__).resolve().parent
 SYSTEM = platform.system()  # "Windows", "Darwin", "Linux"
 ARCH = platform.machine()   # e.g. "AMD64", "x86_64", "arm64"
+
+if SYSTEM == "Darwin":
+    _path_parts = os.environ.get("PATH", "").split(os.pathsep) if os.environ.get("PATH") else []
+    for _brew_dir in ("/opt/homebrew/bin", "/usr/local/bin"):
+        if os.path.isdir(_brew_dir) and _brew_dir not in _path_parts:
+            _path_parts.insert(0, _brew_dir)
+    os.environ["PATH"] = os.pathsep.join(_path_parts)
 
 BLUE = "\033[1;34m"
 GREEN = "\033[1;32m"
@@ -98,12 +111,19 @@ def resolve_android_env() -> dict[str, str]:
         java_candidates = [
             Path("C:/Program Files/Android/Android Studio/jbr"),
             Path("/Applications/Android Studio.app/Contents/jbr/Contents/Home"),
+            Path("/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"),
+            Path("/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"),
+            Path("/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home"),
             Path("/usr/lib/jvm/java-17-openjdk-amd64"),
         ]
         for cand in java_candidates:
             if cand.is_dir():
                 env["JAVA_HOME"] = str(cand)
                 break
+        if "JAVA_HOME" not in env and SYSTEM == "Darwin" and Path("/usr/libexec/java_home").is_file():
+            rc_jh, jh_out, _ = capture(["/usr/libexec/java_home"])
+            if rc_jh == 0 and jh_out and Path(jh_out).is_dir():
+                env["JAVA_HOME"] = jh_out
     return env
 
 
@@ -210,10 +230,11 @@ def is_win_host_running() -> bool:
     if SYSTEM == "Windows":
         rc, out, _ = capture(["tasklist", "/FI", "IMAGENAME eq pokepad-host.exe", "/NH"])
         return rc == 0 and "pokepad-host.exe" in out.lower()
-    rc, out, _ = capture(["pgrep", "-x", "PokePadHost|pokepad-host"])
-    if rc != 0:
-        rc, out, _ = capture(["pgrep", "-f", "pokepad-host|PokePadHost"])
-    return rc == 0 and bool(out.strip())
+    for proc_name in ("PokePadHost", "pokepad-host"):
+        rc, out, _ = capture(["pgrep", "-x", proc_name])
+        if rc == 0 and out.strip():
+            return True
+    return False
 
 
 def build_windows_exe(
@@ -263,17 +284,17 @@ def build_windows_exe(
         subprocess.Popen([str(exe_path)], cwd=str(host_dir))
 
 
-def build_macos_dmg(
+def build_macos_app(
     install: bool = False,
     log: LogFn = default_log,
     proc_cb: Callable[[subprocess.Popen[str] | None], None] | None = None,
 ) -> None:
     if SYSTEM != "Darwin":
-        log("WARN", "macOS .app/.dmg build requires macOS (Darwin).")
+        log("WARN", "macOS .app build requires macOS (Darwin).")
         return
 
     mac_dir = ROOT_DIR / "mac-host"
-    log("INFO", "Building Swift mac-host .app & .dmg...")
+    log("INFO", "Building Swift mac-host .app...")
     run_stream(["swift", "test"], cwd=mac_dir, log=log, proc_cb=proc_cb)
     dmg_script = mac_dir / "scripts" / "build_dmg.sh"
     os.chmod(dmg_script, 0o755)
@@ -282,7 +303,7 @@ def build_macos_dmg(
     host_dir = ROOT_DIR / "host-rs"
     if shutil.which("cargo") or (Path.home() / ".cargo" / "bin" / "cargo").is_file():
         cargo, _, env = resolve_cargo_env()
-        log("INFO", f"Building Rust host-rs macOS ({ARCH}) .app & .dmg...")
+        log("INFO", f"Building Rust host-rs macOS ({ARCH}) .app...")
         run_stream([cargo, "test"], cwd=host_dir, env=env, log=log, proc_cb=proc_cb)
         run_stream([cargo, "build", "--release"], cwd=host_dir, env=env, log=log, proc_cb=proc_cb)
         app_bundle = host_dir / "dist" / "PokePadHost-RS.app"
@@ -327,21 +348,18 @@ def build_macos_dmg(
 """,
             encoding="utf-8",
         )
-        run_stream([
-            "hdiutil", "create", "-volname", "PokePad Host RS",
-            "-srcfolder", str(app_bundle),
-            "-ov", "-format", "UDZO",
-            str(host_dir / "dist" / "PokePadHost-RS.dmg"),
-        ], log=log, proc_cb=proc_cb)
 
-    log("OK", "macOS .app / .dmg built.")
+    log("OK", "macOS .app built.")
     if install:
         src_app = mac_dir / "dist" / "PokePadHost.app"
         dst_app = Path("/Applications/PokePadHost.app")
         if dst_app.exists():
             shutil.rmtree(dst_app)
-        shutil.copytree(src_app, dst_app)
+        shutil.copytree(src_app, dst_app, symlinks=True)
         log("OK", f"Installed {dst_app}")
+
+
+build_macos_dmg = build_macos_app
 
 
 def build_linux_host(
@@ -369,10 +387,35 @@ def collect_artifacts() -> list[Path]:
         ROOT_DIR / "android-app" / "app" / "build" / "outputs" / "apk" / "release" / "app-release-unsigned.apk",
         ROOT_DIR / "host-rs" / "target" / "release" / "pokepad-host.exe",
         ROOT_DIR / "host-rs" / "target" / "release" / "pokepad-host",
-        ROOT_DIR / "mac-host" / "dist" / "PokePadHost.dmg",
-        ROOT_DIR / "host-rs" / "dist" / "PokePadHost-RS.dmg",
+        ROOT_DIR / "mac-host" / "dist" / "PokePadHost.app",
+        ROOT_DIR / "host-rs" / "dist" / "PokePadHost-RS.app",
     ]
-    return [p for p in candidates if p.is_file()]
+    return [p for p in candidates if p.is_file() or (p.suffix == ".app" and p.is_dir())]
+
+
+def artifact_size(path: Path) -> int:
+    if path.is_file():
+        return path.stat().st_size
+    if path.is_dir():
+        return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+    return 0
+
+
+def package_release_artifacts(artifacts: list[Path]) -> list[Path]:
+    packaged: list[Path] = []
+    for art in artifacts:
+        if art.is_dir() and art.suffix == ".app":
+            zip_path = art.parent / f"{art.name}.zip"
+            if zip_path.exists():
+                zip_path.unlink()
+            if SYSTEM == "Darwin" and shutil.which("ditto"):
+                subprocess.run(["ditto", "-c", "-k", "--keepParent", str(art), str(zip_path)], check=True)
+            else:
+                shutil.make_archive(str(art), "zip", root_dir=str(art.parent), base_dir=art.name)
+            packaged.append(zip_path)
+        else:
+            packaged.append(art)
+    return packaged
 
 
 def parse_github_repo(remote_url: str) -> str | None:
@@ -468,7 +511,8 @@ def create_git_release(
     artifacts = collect_artifacts()
     log("INFO", f"Artifacts found ({len(artifacts)}):")
     for art in artifacts:
-        log("INFO", f"  - {art.relative_to(ROOT_DIR)} ({art.stat().st_size} bytes)")
+        log("INFO", f"  - {art.relative_to(ROOT_DIR)} ({artifact_size(art)} bytes)")
+    upload_artifacts = package_release_artifacts(artifacts)
 
     rc_tag, _, _ = capture(["git", "rev-parse", "-q", "--verify", f"refs/tags/{tag}"])
     if rc_tag != 0:
@@ -486,7 +530,7 @@ def create_git_release(
 
     gh_bin = shutil.which("gh")
     if gh_bin:
-        cmd = [gh_bin, "release", "create", tag, *[str(a) for a in artifacts], "--title", title, "--notes", notes]
+        cmd = [gh_bin, "release", "create", tag, *[str(a) for a in upload_artifacts], "--title", title, "--notes", notes]
         run_stream(cmd, log=log)
         log("OK", f"GitHub Release {tag} created via gh CLI.")
         return
@@ -494,7 +538,7 @@ def create_git_release(
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     repo = parse_github_repo(remote_url) if rc_rem == 0 else None
     if token and repo:
-        create_github_release_via_api(repo, token, tag, title, notes, artifacts, log=log)
+        create_github_release_via_api(repo, token, tag, title, notes, upload_artifacts, log=log)
         return
 
     log("WARN", "gh CLI and GITHUB_TOKEN not found; git tag pushed, GitHub Release skipped.")
@@ -505,6 +549,36 @@ def create_git_release(
 # ==============================================================================
 # App-Level Dark-Mode Qt6 Studio GUI (PySide6)
 # ==============================================================================
+
+def _bootstrap_venv_and_reexec() -> bool:
+    """Ensure .venv has PySide6 and re-exec build.py inside it. Returns False on failure."""
+    if os.environ.get("POKEPAD_NO_AUTO_VENV") == "1" or sys.prefix != sys.base_prefix:
+        return False
+    venv_dir = ROOT_DIR / ".venv"
+    venv_py = venv_dir / ("Scripts/python.exe" if SYSTEM == "Windows" else "bin/python")
+    try:
+        if not venv_py.is_file():
+            default_log("INFO", f"Creating {venv_dir.relative_to(ROOT_DIR)} for PySide6...")
+            uv = shutil.which("uv")
+            if uv:
+                subprocess.run([uv, "venv", str(venv_dir), "--python", sys.executable], check=True)
+            else:
+                subprocess.run([sys.executable, "-m", "venv", str(venv_dir)], check=True)
+        rc, _, _ = capture([str(venv_py), "-c", "import PySide6.QtWidgets"])
+        if rc != 0:
+            default_log("INFO", "Installing PySide6-Essentials into .venv...")
+            uv = shutil.which("uv")
+            if uv:
+                subprocess.run([uv, "pip", "install", "--python", str(venv_py), "PySide6-Essentials"], check=True)
+            else:
+                subprocess.run([str(venv_py), "-m", "pip", "install", "PySide6-Essentials"], check=True)
+        os.environ["POKEPAD_NO_AUTO_VENV"] = "1"
+        os.execv(str(venv_py), [str(venv_py), str(Path(__file__).resolve()), *sys.argv[1:]])
+    except Exception as exc:
+        default_log("WARN", f"Auto-setup of .venv failed: {exc}")
+        return False
+    return False
+
 
 def launch_gui() -> None:
     try:
@@ -541,6 +615,8 @@ def launch_gui() -> None:
             QWidget,
         )
     except ImportError:
+        if _bootstrap_venv_and_reexec():
+            return
         default_log("WARN", "PySide6 not installed; falling back to CLI menu.")
         interactive_cli_menu()
         return
@@ -549,8 +625,16 @@ def launch_gui() -> None:
     QMainWindow, QWidget#Root {
         background-color: #0B0E14;
         color: #E6EAF2;
-        font-family: "Segoe UI", "SF Pro Text", sans-serif;
+        font-family: "Segoe UI", ".AppleSystemUIFont", "Helvetica Neue", sans-serif;
         font-size: 13px;
+    }
+    QCheckBox {
+        color: #E6EAF2;
+        spacing: 6px;
+    }
+    QMessageBox {
+        background-color: #161B26;
+        color: #E6EAF2;
     }
     QFrame#Sidebar {
         background-color: #111520;
@@ -857,7 +941,7 @@ def launch_gui() -> None:
             hl.addWidget(logo)
 
             title = QLabel("PokePad Studio")
-            title.setFont(QFont("Segoe UI" if SYSTEM == "Windows" else ("SF Pro Text" if SYSTEM == "Darwin" else "Sans Serif"), 13, QFont.Weight.Bold))
+            title.setFont(QFont("Segoe UI" if SYSTEM == "Windows" else ("Helvetica Neue" if SYSTEM == "Darwin" else "Sans Serif"), 13, QFont.Weight.Bold))
             hl.addWidget(title)
 
             _, branch, _ = capture(["git", "rev-parse", "--abbrev-ref", "HEAD"])
@@ -925,8 +1009,8 @@ def launch_gui() -> None:
             self._add_action_card(sb_lay, "DESKTOP HOSTS (RUST + SWIFT)", [
                 ("Build Windows .exe", lambda: self._start_task("Windows .exe", lambda l, p: build_windows_exe(False, True, l, p))),
                 ("Build & Launch Windows .exe", lambda: self._start_task("Launch .exe", lambda l, p: build_windows_exe(True, True, l, p))),
-                ("Build macOS .app / .dmg", lambda: self._start_task("macOS .dmg", lambda l, p: build_macos_dmg(False, l, p))),
-                ("Build & Install macOS .app", lambda: self._start_task("Install .app", lambda l, p: build_macos_dmg(True, l, p))),
+                ("Build macOS .app", lambda: self._start_task("macOS .app", lambda l, p: build_macos_app(False, l, p))),
+                ("Build & Install macOS .app", lambda: self._start_task("Install .app", lambda l, p: build_macos_app(True, l, p))),
                 ("Build Linux Host (host-rs)", lambda: self._start_task("Linux Host", lambda l, p: build_linux_host(False, l, p))),
             ])
             self._add_action_card(sb_lay, "WORKSPACE", [
@@ -1138,7 +1222,7 @@ def launch_gui() -> None:
             if SYSTEM == "Windows":
                 build_windows_exe(False, True, log, proc_cb)
             elif SYSTEM == "Darwin":
-                build_macos_dmg(False, log, proc_cb)
+                build_macos_app(False, log, proc_cb)
             elif SYSTEM == "Linux":
                 build_linux_host(False, log, proc_cb)
 
@@ -1250,7 +1334,7 @@ def launch_gui() -> None:
             self.art_table.setRowCount(len(arts))
             for i, art in enumerate(arts):
                 plat = "Android" if art.suffix == ".apk" else ("Windows" if art.suffix == ".exe" else "macOS")
-                mb = f"{art.stat().st_size / (1024 * 1024):.2f} MB"
+                mb = f"{artifact_size(art) / (1024 * 1024):.2f} MB"
                 self.art_table.setItem(i, 0, QTableWidgetItem(art.name))
                 self.art_table.setItem(i, 1, QTableWidgetItem(plat))
                 self.art_table.setItem(i, 2, QTableWidgetItem(mb))
@@ -1299,6 +1383,9 @@ def launch_gui() -> None:
             super().closeEvent(event)
 
     app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setApplicationName("PokePad Studio")
+    app.setWindowIcon(QIcon(make_pokeball_pixmap(64)))
     app.setStyleSheet(STUDIO_QSS)
     win = StudioWindow()
     win.show()
@@ -1317,7 +1404,7 @@ def interactive_cli_menu() -> None:
   4) Build, Install & ADB Test Android (Release)
   5) Build Windows .exe (host-rs)
   6) Build & Launch Windows .exe
-  7) Build macOS .app / .dmg
+  7) Build macOS .app
   8) Build & Install macOS .app
   9) Build All Supported Targets
  10) Clean & Build All
@@ -1340,22 +1427,22 @@ def interactive_cli_menu() -> None:
         elif choice == "6":
             build_windows_exe(launch=True)
         elif choice == "7":
-            build_macos_dmg(install=False)
+            build_macos_app(install=False)
         elif choice == "8":
-            build_macos_dmg(install=True)
+            build_macos_app(install=True)
         elif choice == "9":
             build_android()
             if SYSTEM == "Windows":
                 build_windows_exe()
             elif SYSTEM == "Darwin":
-                build_macos_dmg()
+                build_macos_app()
         elif choice == "10":
             clean_all()
             build_android()
             if SYSTEM == "Windows":
                 build_windows_exe()
             elif SYSTEM == "Darwin":
-                build_macos_dmg()
+                build_macos_app()
         elif choice == "11":
             clean_all()
         elif choice == "12":
@@ -1368,7 +1455,7 @@ def interactive_cli_menu() -> None:
         elapsed = int(time.monotonic() - start_ts)
         print(f"\n=== Build Summary ({elapsed}s) ===")
         for art in collect_artifacts():
-            print(f"  {GREEN}[ARTIFACT]{RESET} {art} ({art.stat().st_size} bytes)")
+            print(f"  {GREEN}[ARTIFACT]{RESET} {art} ({artifact_size(art)} bytes)")
 
 
 def main() -> None:
@@ -1376,7 +1463,7 @@ def main() -> None:
     parser.add_argument("--cli", action="store_true", help="Use terminal text menu instead of GUI")
     parser.add_argument("--android", action="store_true", help="Build & test Android APK")
     parser.add_argument("--exe", "--win", action="store_true", help="Build Windows .exe")
-    parser.add_argument("--dmg", "--mac", action="store_true", help="Build macOS .app + .dmg")
+    parser.add_argument("--mac", "--app", "--dmg", action="store_true", help="Build macOS .app")
     parser.add_argument("--linux", action="store_true", help="Build Linux host binary (host-rs)")
     parser.add_argument("--all", action="store_true", help="Build all targets supported on this OS")
     parser.add_argument("--clean", action="store_true", help="Clean caches before building (or alone with no targets)")
@@ -1396,15 +1483,15 @@ def main() -> None:
     start_ts = time.monotonic()
     if args.clean:
         clean_all()
-        if not any([args.android, args.exe, args.dmg, args.linux, args.all, args.git_release is not None]):
+        if not any([args.android, args.exe, args.mac, args.linux, args.all, args.git_release is not None]):
             return
 
     if args.all or args.android:
         build_android(release=args.release, install=args.install or args.adb_test, adb_test=args.adb_test)
     if args.all or args.exe:
         build_windows_exe(launch=args.install)
-    if args.all or args.dmg:
-        build_macos_dmg(install=args.install)
+    if args.all or args.mac:
+        build_macos_app(install=args.install)
     if args.all or args.linux:
         build_linux_host(launch=args.install)
     if args.git_release is not None:
@@ -1413,7 +1500,7 @@ def main() -> None:
     elapsed = int(time.monotonic() - start_ts)
     print(f"\n=== Build Summary ({elapsed}s) ===")
     for art in collect_artifacts():
-        print(f"  {GREEN}[ARTIFACT]{RESET} {art} ({art.stat().st_size} bytes)")
+        print(f"  {GREEN}[ARTIFACT]{RESET} {art} ({artifact_size(art)} bytes)")
 
 
 if __name__ == "__main__":
