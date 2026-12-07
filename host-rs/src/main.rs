@@ -278,7 +278,14 @@ impl eframe::App for PokePadHostApp {
                                         }
                                     });
                                 if ui.add(egui::Button::new("Test Key").corner_radius(8.0)).clicked() {
-                                    self.shared.lock().unwrap().test_key_requested = true;
+                                    let s = Arc::clone(&self.shared);
+                                    std::thread::spawn(move || {
+                                        std::thread::sleep(std::time::Duration::from_secs(2));
+                                        s.lock().unwrap().test_key_requested = true;
+                                    });
+                                    self.shared.lock().unwrap().push_log(
+                                        "Test Key armed — focus your game window within 2s!".to_string(),
+                                    );
                                 }
                             });
                             ui.label(egui::RichText::new(keymap.hint()).size(10.5).color(TEXT_MUTED));
@@ -310,11 +317,11 @@ impl eframe::App for PokePadHostApp {
                                 ui.horizontal(|ui| {
                                     let granted = crate::input::is_accessibility_trusted();
                                     let (lbl, col) = if granted {
-                                        ("✓ Accessibility OK", STATUS_GREEN)
+                                        ("Accessibility OK", STATUS_GREEN)
                                     } else {
-                                        ("⚠ Accessibility Off", POKE_RED)
+                                        ("Accessibility Off", POKE_RED)
                                     };
-                                    pill_badge(ui, lbl, col, CARD_INSET);
+                                    status_pill_badge(ui, lbl, col, CARD_INSET);
                                     if ui.add(egui::Button::new("↻ Refresh").corner_radius(8.0)).clicked() {
                                         let ok = crate::input::is_accessibility_trusted();
                                         let mut st = self.shared.lock().unwrap();
@@ -426,12 +433,12 @@ fn render_header(ui: &mut egui::Ui, host_name: &str, peer: Option<&str>, status:
             pill_badge(ui, &format!("{pkt_count} pkts"), TEXT_PRIMARY, CARD_SURFACE);
             let name = peer.unwrap_or("Device");
             let (label, col) = match status {
-                ConnectionStatus::Connected => (format!("● {name}"), STATUS_GREEN),
-                ConnectionStatus::Stale => (format!("● {name} (Idle)"), POKE_GOLD),
-                ConnectionStatus::Disconnected => (format!("● {name} (Lost)"), POKE_RED),
-                ConnectionStatus::Waiting => ("● Standby".to_string(), POKE_GOLD),
+                ConnectionStatus::Connected => (name.to_string(), STATUS_GREEN),
+                ConnectionStatus::Stale => (format!("{name} (Idle)"), POKE_GOLD),
+                ConnectionStatus::Disconnected => (format!("{name} (Lost)"), POKE_RED),
+                ConnectionStatus::Waiting => ("Standby".to_string(), POKE_GOLD),
             };
-            pill_badge(ui, &label, col, CARD_SURFACE);
+            status_pill_badge(ui, &label, col, CARD_SURFACE);
         });
     });
 }
@@ -515,6 +522,22 @@ fn render_button_pills(ui: &mut egui::Ui, mask: u32) {
             }
         }
     });
+}
+
+fn status_pill_badge(ui: &mut egui::Ui, text: &str, fg: egui::Color32, bg: egui::Color32) {
+    egui::Frame::NONE
+        .fill(bg)
+        .stroke(egui::Stroke::new(1.0_f32, CARD_BORDER))
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 3.5, fg);
+                ui.label(egui::RichText::new(text).size(11.5).strong().color(fg));
+            });
+        });
 }
 
 fn pill_badge(ui: &mut egui::Ui, text: &str, fg: egui::Color32, bg: egui::Color32) {

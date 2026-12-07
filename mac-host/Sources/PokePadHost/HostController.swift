@@ -46,7 +46,7 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     }
     @Published public var resolution720p: Bool = true
     @Published public var audioEnabled: Bool = true
-    @Published public var selectedEmulator: EmulatorId = .mgba {
+    @Published public var selectedEmulator: EmulatorId = .nxplay {
         didSet {
             inputInjector.activeProfile = .defaultProfile(for: selectedEmulator)
             HostLogger.shared.log("Keymap switched to \(selectedEmulator.rawValue)")
@@ -148,9 +148,13 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     }
 
     public func testInjectKey() {
-        let ok = inputInjector.tapTestKey()
-        if ok {
-            HostLogger.shared.log("Sent test key for \(selectedEmulator.rawValue)")
+        HostLogger.shared.log("Test Key armed — focus your game window within 2s!")
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 2.0) { [weak self] in
+            guard let self else { return }
+            let ok = self.inputInjector.tapTestKey()
+            if ok {
+                HostLogger.shared.log("Sent test key for \(self.selectedEmulator.rawValue)")
+            }
         }
     }
 

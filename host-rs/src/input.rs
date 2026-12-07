@@ -1,8 +1,11 @@
 #[cfg(not(target_os = "macos"))]
 use enigo::{Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
 
+use crate::protocol::GamepadState;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeymapProfile {
+    NxPlay,
     Mgba,
     OpenEmu,
     MelonDs,
@@ -11,14 +14,27 @@ pub enum KeymapProfile {
 
 impl KeymapProfile {
     pub const ALL: &'static [KeymapProfile] = &[
+        KeymapProfile::NxPlay,
         KeymapProfile::Mgba,
         KeymapProfile::OpenEmu,
         KeymapProfile::MelonDs,
         KeymapProfile::Wasd,
     ];
 
+    pub fn default_for_os() -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            KeymapProfile::NxPlay
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            KeymapProfile::Mgba
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
+            KeymapProfile::NxPlay => "Switch / NX Play",
             KeymapProfile::Mgba => "mGBA / RetroArch",
             KeymapProfile::OpenEmu => "OpenEmu",
             KeymapProfile::MelonDs => "melonDS",
@@ -28,6 +44,7 @@ impl KeymapProfile {
 
     pub fn hint(self) -> &'static str {
         match self {
+            KeymapProfile::NxPlay => "WASD + J(A) K(B) U(X) I(Y) Q(L) E(R) Z(ZL) C(ZR) Enter(+) Tab(-)",
             KeymapProfile::Mgba => "Arrows + X(A) Z(B) S(X) A(Y) Q(L) W(R) Enter Shift",
             KeymapProfile::OpenEmu => "Arrows + K(A) J(B) I(X) U(Y) Q(L) E(R) Enter Space",
             KeymapProfile::MelonDs => "Arrows + L(A) K(B) I(X) J(Y) Q(L) W(R) Enter Shift",
@@ -311,6 +328,28 @@ pub fn reset_old_accessibility_entries() -> bool {
     }
 }
 
+pub fn compose_effective_buttons(gp: GamepadState) -> u32 {
+    let mut b = gp.buttons;
+    const STICK_THRESH: i16 = 8_000;
+    if gp.left_stick_y < -STICK_THRESH {
+        b |= 1u32 << 11; // UP
+    } else if gp.left_stick_y > STICK_THRESH {
+        b |= 1u32 << 12; // DOWN
+    }
+    if gp.left_stick_x < -STICK_THRESH {
+        b |= 1u32 << 13; // LEFT
+    } else if gp.left_stick_x > STICK_THRESH {
+        b |= 1u32 << 14; // RIGHT
+    }
+    if gp.left_trigger > 64 {
+        b |= 1u32 << 6; // ZL
+    }
+    if gp.right_trigger > 64 {
+        b |= 1u32 << 7; // ZR
+    }
+    b
+}
+
 pub struct InputInjector {
     #[cfg(target_os = "macos")]
     mac_poster: Option<mac_native::MacEventPoster>,
@@ -328,7 +367,7 @@ impl InputInjector {
             #[cfg(not(target_os = "macos"))]
             enigo: Enigo::new(&Settings::default()).ok(),
             prev_buttons: 0,
-            active_profile: KeymapProfile::Mgba,
+            active_profile: KeymapProfile::default_for_os(),
         }
     }
 
@@ -364,7 +403,7 @@ impl InputInjector {
                 return false;
             };
             let ok1 = poster.post_key(code, true, false);
-            std::thread::sleep(std::time::Duration::from_millis(45));
+            std::thread::sleep(std::time::Duration::from_millis(60));
             let ok2 = poster.post_key(code, false, false);
             ok1 && ok2
         }
@@ -380,10 +419,14 @@ impl InputInjector {
                 return false;
             };
             let ok1 = enigo.key(key, Direction::Press).is_ok();
-            std::thread::sleep(std::time::Duration::from_millis(45));
+            std::thread::sleep(std::time::Duration::from_millis(60));
             let ok2 = enigo.key(key, Direction::Release).is_ok();
             ok1 && ok2
         }
+    }
+
+    pub fn apply_gamepad_state(&mut self, gp: GamepadState, enabled: bool, profile: KeymapProfile) {
+        self.apply_gamepad(compose_effective_buttons(gp), enabled, profile);
     }
 
     pub fn apply_gamepad(&mut self, buttons: u32, enabled: bool, profile: KeymapProfile) {
@@ -588,8 +631,11 @@ fn map_button_to_mac_keycode(bit: u32, profile: KeymapProfile) -> Option<u16> {
     const KVK_A: u16 = 0x00;
     const KVK_S: u16 = 0x01;
     const KVK_D: u16 = 0x02;
+    const KVK_F: u16 = 0x03;
+    const KVK_G: u16 = 0x05;
     const KVK_Z: u16 = 0x06;
     const KVK_X: u16 = 0x07;
+    const KVK_C: u16 = 0x08;
     const KVK_Q: u16 = 0x0C;
     const KVK_W: u16 = 0x0D;
     const KVK_E: u16 = 0x0E;
@@ -614,6 +660,28 @@ fn map_button_to_mac_keycode(bit: u32, profile: KeymapProfile) -> Option<u16> {
     const KVK_UP: u16 = 0x7E;
 
     match profile {
+        KeymapProfile::NxPlay => match bit {
+            0 => Some(KVK_J),      // A
+            1 => Some(KVK_K),      // B
+            2 => Some(KVK_U),      // X
+            3 => Some(KVK_I),      // Y
+            4 => Some(KVK_Q),      // L
+            5 => Some(KVK_E),      // R
+            6 => Some(KVK_Z),      // ZL
+            7 => Some(KVK_C),      // ZR
+            8 => Some(KVK_RETURN), // Plus (+)
+            9 => Some(KVK_TAB),    // Minus (-)
+            11 => Some(KVK_W),     // Left Stick Up (moves character + menus)
+            12 => Some(KVK_S),     // Left Stick Down
+            13 => Some(KVK_A),     // Left Stick Left
+            14 => Some(KVK_D),     // Left Stick Right
+            15 => Some(KVK_F),     // L3
+            16 => Some(KVK_G),     // R3
+            17 => Some(KVK_F1),
+            18 => Some(KVK_F2),
+            19 => Some(KVK_F12),
+            _ => None,
+        },
         KeymapProfile::Mgba => match bit {
             0 => Some(KVK_X),
             1 => Some(KVK_Z),
@@ -702,20 +770,17 @@ fn win_vk(vk: u16) -> Key {
     Key::Other(vk as u32)
 }
 
-#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-fn win_vk(ch: char) -> Key {
-    Key::Unicode(ch)
-}
-
 #[cfg(not(target_os = "macos"))]
 fn map_button_to_enigo_key(bit: u32, profile: KeymapProfile) -> Option<Key> {
     #[cfg(target_os = "windows")]
     let letter = |c: char| -> Key {
-        // Explicit Win32 VK_* codes so SendInput populates wVk + hardware wScan regardless of IME/layout
         match c {
             'a' => win_vk(0x41),
+            'c' => win_vk(0x43),
             'd' => win_vk(0x44),
             'e' => win_vk(0x45),
+            'f' => win_vk(0x46),
+            'g' => win_vk(0x47),
             'i' => win_vk(0x49),
             'j' => win_vk(0x4A),
             'k' => win_vk(0x4B),
@@ -735,6 +800,28 @@ fn map_button_to_enigo_key(bit: u32, profile: KeymapProfile) -> Option<Key> {
     let letter = |c: char| -> Key { Key::Unicode(c) };
 
     match profile {
+        KeymapProfile::NxPlay => match bit {
+            0 => Some(letter('j')),
+            1 => Some(letter('k')),
+            2 => Some(letter('u')),
+            3 => Some(letter('i')),
+            4 => Some(letter('q')),
+            5 => Some(letter('e')),
+            6 => Some(letter('z')),
+            7 => Some(letter('c')),
+            8 => Some(Key::Return),
+            9 => Some(Key::Tab),
+            11 => Some(letter('w')),
+            12 => Some(letter('s')),
+            13 => Some(letter('a')),
+            14 => Some(letter('d')),
+            15 => Some(letter('f')),
+            16 => Some(letter('g')),
+            17 => Some(Key::F1),
+            18 => Some(Key::F2),
+            19 => Some(Key::F12),
+            _ => None,
+        },
         KeymapProfile::Mgba => match bit {
             0 => Some(letter('x')),
             1 => Some(letter('z')),

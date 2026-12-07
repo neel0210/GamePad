@@ -2,6 +2,7 @@ import Carbon.HIToolbox
 import Foundation
 
 public enum EmulatorId: String, CaseIterable, Codable, Identifiable, Sendable {
+    case nxplay = "Switch / NX Play"
     case mgba = "mGBA"
     case melonds = "melonDS"
     case openemu = "OpenEmu"
@@ -52,7 +53,24 @@ public struct KeyMapProfile: Codable, Equatable, Sendable {
             GamepadButton.loadState.rawValue: UInt16(kVK_F2),
             GamepadButton.screenshot.rawValue: UInt16(kVK_F12)
         ]
-        if emulator == .openemu {
+        if emulator == .nxplay {
+            map[GamepadButton.a.rawValue] = UInt16(kVK_ANSI_J)
+            map[GamepadButton.b.rawValue] = UInt16(kVK_ANSI_K)
+            map[GamepadButton.x.rawValue] = UInt16(kVK_ANSI_U)
+            map[GamepadButton.y.rawValue] = UInt16(kVK_ANSI_I)
+            map[GamepadButton.l.rawValue] = UInt16(kVK_ANSI_Q)
+            map[GamepadButton.r.rawValue] = UInt16(kVK_ANSI_E)
+            map[GamepadButton.zl.rawValue] = UInt16(kVK_ANSI_Z)
+            map[GamepadButton.zr.rawValue] = UInt16(kVK_ANSI_C)
+            map[GamepadButton.start.rawValue] = UInt16(kVK_Return)
+            map[GamepadButton.select.rawValue] = UInt16(kVK_Tab)
+            map[GamepadButton.dpadUp.rawValue] = UInt16(kVK_ANSI_W)
+            map[GamepadButton.dpadDown.rawValue] = UInt16(kVK_ANSI_S)
+            map[GamepadButton.dpadLeft.rawValue] = UInt16(kVK_ANSI_A)
+            map[GamepadButton.dpadRight.rawValue] = UInt16(kVK_ANSI_D)
+            map[GamepadButton.l3.rawValue] = UInt16(kVK_ANSI_F)
+            map[GamepadButton.r3.rawValue] = UInt16(kVK_ANSI_G)
+        } else if emulator == .openemu {
             map[GamepadButton.a.rawValue] = UInt16(kVK_ANSI_K)
             map[GamepadButton.b.rawValue] = UInt16(kVK_ANSI_J)
         }

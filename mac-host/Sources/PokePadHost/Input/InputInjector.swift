@@ -16,7 +16,7 @@ public final class InputInjector {
 
     public var isAuthenticatedSessionActive = false
     public var isInjectionEnabled = true
-    public var activeProfile: KeyMapProfile = .defaultProfile(for: .mgba)
+    public var activeProfile: KeyMapProfile = .defaultProfile(for: .nxplay)
 
     public init() {}
 
@@ -42,8 +42,17 @@ public final class InputInjector {
         }
         queue.async { [weak self] in
             guard let self else { return }
-            let transitions = self.computeTransitions(from: self.previousButtons, to: state.buttons)
-            self.previousButtons = state.buttons
+            var effectiveButtons = state.buttons
+            let stickThresh: Int16 = 8000
+            if state.leftStickY < -stickThresh { effectiveButtons |= GamepadButton.dpadUp.bitMask }
+            else if state.leftStickY > stickThresh { effectiveButtons |= GamepadButton.dpadDown.bitMask }
+            if state.leftStickX < -stickThresh { effectiveButtons |= GamepadButton.dpadLeft.bitMask }
+            else if state.leftStickX > stickThresh { effectiveButtons |= GamepadButton.dpadRight.bitMask }
+            if state.leftTrigger > 64 { effectiveButtons |= GamepadButton.zl.bitMask }
+            if state.rightTrigger > 64 { effectiveButtons |= GamepadButton.zr.bitMask }
+
+            let transitions = self.computeTransitions(from: self.previousButtons, to: effectiveButtons)
+            self.previousButtons = effectiveButtons
             for t in transitions {
                 self.postKeyEvent(keyCode: CGKeyCode(t.keyCode), keyDown: t.isDown)
             }
