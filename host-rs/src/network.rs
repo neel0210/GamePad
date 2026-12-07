@@ -7,7 +7,7 @@ use std::time::Instant;
 use rand::Rng;
 
 use crate::crypto::{build_nonce, decrypt, derive_session_key, encrypt, generate_keypair, pairing_proof};
-use crate::input::InputInjector;
+use crate::input::{InputInjector, KeymapProfile};
 use crate::protocol::{
     GamepadState, PacketHeader, CH_CONTROL, CH_INPUT, FLAG_ENCRYPTED, HEADER_SIZE,
     INPUT_GAMEPAD_STATE, INPUT_MOUSE_EVENT, MSG_CLOCK_SYNC_PING, MSG_CLOCK_SYNC_PONG,
@@ -29,6 +29,9 @@ pub struct SharedHostState {
     pub host_name: String,
     pub injection_enabled: bool,
     pub reinit_injector: bool,
+    pub keymap_profile: KeymapProfile,
+    pub test_key_requested: bool,
+    pub unpaired_warned: bool,
     pub session_key: Option<[u8; 32]>,
     pub connected_peer: Option<String>,
     pub paired_at: Option<Instant>,
@@ -68,6 +71,9 @@ impl SharedHostState {
             host_name,
             injection_enabled: true,
             reinit_injector: false,
+            keymap_profile: KeymapProfile::Mgba,
+            test_key_requested: false,
+            unpaired_warned: false,
             session_key: None,
             connected_peer: None,
             paired_at: None,
@@ -242,6 +248,7 @@ fn handle_tcp_client(mut stream: TcpStream, shared: Arc<Mutex<SharedHostState>>)
         st.last_mouse_dy = 0;
         st.last_mouse_at = None;
         st.timed_out_logged = false;
+        st.unpaired_warned = false;
         st.push_log(format!("Paired with {peer}"));
     } else {
         st.push_log(format!("Pairing rejected (bad PIN) from {peer}"));
@@ -277,31 +284,55 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
             return;
         }
     };
+    sock.set_read_timeout(Some(std::time::Duration::from_millis(200))).ok();
     let mut injector = InputInjector::new();
     let start_instant = Instant::now();
     let mut buf = [0u8; 2048];
     let mut pong_seq = 0u64;
 
     loop {
-        let Ok((len, addr)) = sock.recv_from(&mut buf) else { continue };
-        if len < HEADER_SIZE {
-            continue;
-        }
-        let Ok(hdr) = PacketHeader::decode(&buf[..len]) else { continue };
-        let (session_key, inj_enabled, reinit) = {
+        let (session_key, inj_enabled, reinit, profile, test_key) = {
             let mut st = shared.lock().unwrap();
             let r = st.reinit_injector;
             if r {
                 st.reinit_injector = false;
             }
-            (st.session_key, st.injection_enabled, r)
+            let tk = st.test_key_requested;
+            if tk {
+                st.test_key_requested = false;
+            }
+            (st.session_key, st.injection_enabled, r, st.keymap_profile, tk)
         };
         if reinit {
             injector.reset_injector();
         }
+        if test_key {
+            let ok = injector.tap_test_key(profile);
+            let mut st = shared.lock().unwrap();
+            st.push_log(if ok {
+                format!("Sent test key for {}", profile.label())
+            } else {
+                "Test key blocked (grant Accessibility in System Settings)".to_string()
+            });
+        }
+
+        let Ok((len, addr)) = sock.recv_from(&mut buf) else { continue };
+        if len < HEADER_SIZE {
+            continue;
+        }
+        let Ok(hdr) = PacketHeader::decode(&buf[..len]) else { continue };
+        let peer_ip = addr.ip().to_string();
 
         let payload = if (hdr.flags & FLAG_ENCRYPTED) != 0 {
-            let Some(key) = session_key else { continue };
+            let Some(key) = session_key else {
+                let mut st = shared.lock().unwrap();
+                st.decrypt_errors += 1;
+                if !st.unpaired_warned {
+                    st.unpaired_warned = true;
+                    st.push_log(format!("Rejected encrypted packet from {peer_ip} — scan QR again"));
+                }
+                continue;
+            };
             let nonce = build_nonce(hdr.channel, 0x01, hdr.sequence);
             match decrypt(&key, &nonce, &buf[HEADER_SIZE..len], &buf[..HEADER_SIZE]) {
                 Ok(pt) => pt,
@@ -316,7 +347,6 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
             buf[HEADER_SIZE..len].to_vec()
         };
 
-        let peer_ip = addr.ip().to_string();
         if hdr.channel == CH_INPUT {
             if hdr.msg_type == INPUT_GAMEPAD_STATE {
                 if let Ok(gp) = GamepadState::decode(&payload) {
@@ -325,7 +355,7 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
                         if hdr.sequence > 0 {
                             st.last_input_seq = hdr.sequence;
                         }
-                        injector.apply_gamepad(gp.buttons, inj_enabled);
+                        injector.apply_gamepad(gp.buttons, inj_enabled, profile);
                         st.last_buttons = gp.buttons;
                         st.last_gamepad = gp;
                         st.last_input_at = Some(Instant::now());

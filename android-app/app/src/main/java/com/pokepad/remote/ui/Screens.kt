@@ -418,7 +418,23 @@ fun RemoteViewScreen(
         var showDebugOverlay by remember { mutableStateOf(false) }
         var showRemoteSettings by remember { mutableStateOf(false) }
 
-        if (stats.activeTransport == TransportType.BLUETOOTH) {
+        if (!stats.hostAlive) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp)
+                    .background(Color(0xDDD32F2F), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Host not responding — re-scan QR if host restarted",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+        } else if (stats.activeTransport == TransportType.BLUETOOTH) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)

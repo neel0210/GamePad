@@ -15,7 +15,8 @@ data class TransportStats(
     val bitrateMbps: Float = 6.0f,
     val decodeTimeMs: Float = 4.2f,
     val inputLatencyMs: Float = 12.0f,
-    val packetLossPct: Float = 0.0f
+    val packetLossPct: Float = 0.0f,
+    val hostAlive: Boolean = true
 )
 
 @Singleton
@@ -24,7 +25,13 @@ class TransportLatencyTracker @Inject constructor() {
     val stats: StateFlow<TransportStats> = _stats.asStateFlow()
 
     fun setActiveTransport(type: TransportType) {
-        _stats.value = _stats.value.copy(activeTransport = type)
+        _stats.value = _stats.value.copy(activeTransport = type, hostAlive = true)
+    }
+
+    fun setHostAlive(alive: Boolean) {
+        if (_stats.value.hostAlive != alive) {
+            _stats.value = _stats.value.copy(hostAlive = alive)
+        }
     }
 
     fun recordRtt(type: TransportType, rttMs: Float) {

@@ -446,15 +446,21 @@ def build_macos_app(
 """,
             encoding="utf-8",
         )
+        if shutil.which("codesign"):
+            run_stream(["codesign", "--force", "--deep", "--sign", "-", str(app_bundle)], log=log, check=False)
 
     log("OK", "macOS .app built.")
     if install:
-        src_app = mac_dir / "dist" / "PokePadHost.app"
-        dst_app = Path("/Applications/PokePadHost.app")
-        if dst_app.exists():
-            shutil.rmtree(dst_app)
-        shutil.copytree(src_app, dst_app, symlinks=True)
-        log("OK", f"Installed {dst_app}")
+        for src_app, dst_name in [
+            (mac_dir / "dist" / "PokePadHost.app", "PokePadHost.app"),
+            (host_dir / "dist" / "PokePadHost-RS.app", "PokePadHost-RS.app"),
+        ]:
+            if src_app.exists():
+                dst_app = Path("/Applications") / dst_name
+                if dst_app.exists():
+                    shutil.rmtree(dst_app)
+                shutil.copytree(src_app, dst_app, symlinks=True)
+                log("OK", f"Installed {dst_app}")
 
 
 build_macos_dmg = build_macos_app

@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import ApplicationServices
 import CoreGraphics
 import Foundation
@@ -70,10 +71,34 @@ public final class InputInjector {
             return
         }
         guard let ev = CGEvent(keyboardEventSource: eventSource, virtualKey: keyCode, keyDown: keyDown) else { return }
-        if !flags.isEmpty {
-            ev.flags = flags
+        var effectiveFlags = flags
+        if (123...126).contains(keyCode) {
+            effectiveFlags.insert(.maskSecondaryFn)
+            effectiveFlags.insert(.maskNumericPad)
+        } else if keyCode == UInt16(kVK_Shift) && keyDown {
+            effectiveFlags.insert(.maskShift)
         }
+        ev.flags = effectiveFlags
         ev.post(tap: .cghidEventTap)
+    }
+
+    public func tapTestKey() -> Bool {
+        guard AXIsProcessTrusted() else {
+            HostLogger.shared.log("Test key blocked — grant Accessibility in System Settings", level: .warn)
+            return false
+        }
+        guard let keyCode = activeProfile.bindings[GamepadButton.a.rawValue] else { return false }
+        let code = CGKeyCode(keyCode)
+        if let down = CGEvent(keyboardEventSource: eventSource, virtualKey: code, keyDown: true) {
+            down.flags = []
+            down.post(tap: .cghidEventTap)
+        }
+        usleep(45_000)
+        if let up = CGEvent(keyboardEventSource: eventSource, virtualKey: code, keyDown: false) {
+            up.flags = []
+            up.post(tap: .cghidEventTap)
+        }
+        return true
     }
 
     public func postMouseMove(dx: Int16, dy: Int16) {

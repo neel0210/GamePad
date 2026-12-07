@@ -70,6 +70,8 @@ PLIST
 
 if [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
   codesign --force --options runtime --deep --sign "$DEVELOPER_ID_APP" "$APP_BUNDLE"
+else
+  codesign --force --deep --sign - "$APP_BUNDLE"
 fi
 
 echo "Built .app: $APP_BUNDLE"

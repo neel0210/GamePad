@@ -46,6 +46,12 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     }
     @Published public var resolution720p: Bool = true
     @Published public var audioEnabled: Bool = true
+    @Published public var selectedEmulator: EmulatorId = .mgba {
+        didSet {
+            inputInjector.activeProfile = .defaultProfile(for: selectedEmulator)
+            HostLogger.shared.log("Keymap switched to \(selectedEmulator.rawValue)")
+        }
+    }
 
     public let advertiser = HostDiscoveryAdvertiser()
     public let captureService = ScreenCaptureService()
@@ -69,6 +75,83 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
         refreshPairedDevices()
         installEmergencyHotkey()
         startHealthTimer()
+        wireNetworkCallbacks()
+        startHost()
+    }
+
+    private func wireNetworkCallbacks() {
+        advertiser.onPaired = { [weak self] _, peerIp in
+            guard let self else { return }
+            self.inputInjector.isAuthenticatedSessionActive = true
+            DispatchQueue.main.async {
+                let now = Date()
+                self.connectedDeviceId = peerIp
+                self.connectedDeviceName = peerIp
+                self.isRemoteControlActive = true
+                self.connectionHealth = .connected
+                self.sessionStartedAt = now
+                self.lastPacketAt = now
+                self.lastInputAt = nil
+                self.lastInputSeq = 0
+                self.lastButtons = 0
+                self.lastGamepad = GamepadState()
+                self.timedOutLogged = false
+                HostLogger.shared.log("Paired with \(peerIp)")
+            }
+        }
+        advertiser.onGamepadInput = { [weak self] state, seq, peerIp in
+            guard let self else { return }
+            self.inputInjector.isAuthenticatedSessionActive = true
+            DispatchQueue.main.async {
+                if self.connectedDeviceId == nil {
+                    self.connectedDeviceId = peerIp
+                    self.connectedDeviceName = peerIp
+                    self.isRemoteControlActive = true
+                }
+            }
+            self.recordGamepadInput(state, sequence: seq)
+        }
+        advertiser.onMouseInput = { [weak self] action, button, dx, dy, sx, sy, peerIp in
+            guard let self else { return }
+            self.inputInjector.isAuthenticatedSessionActive = true
+            self.inputInjector.postMouseEvent(action: action, button: button, dx: dx, dy: dy, scrollX: sx, scrollY: sy)
+            self.recordMouseInput(dx: dx, dy: dy)
+            DispatchQueue.main.async {
+                if self.connectedDeviceId == nil {
+                    self.connectedDeviceId = peerIp
+                    self.connectedDeviceName = peerIp
+                    self.isRemoteControlActive = true
+                }
+            }
+        }
+        advertiser.onClockPing = { [weak self] peerIp in
+            guard let self else { return }
+            DispatchQueue.main.async {
+                let now = Date()
+                self.lastPacketAt = now
+                self.packetCount &+= 1
+                if self.connectedDeviceId == nil {
+                    self.connectedDeviceId = peerIp
+                    self.connectedDeviceName = peerIp
+                    self.isRemoteControlActive = true
+                }
+                if self.timedOutLogged {
+                    self.timedOutLogged = false
+                    HostLogger.shared.log("Connection resumed from \(peerIp)")
+                }
+                self.connectionHealth = .connected
+            }
+        }
+        advertiser.onDecryptError = { peerIp in
+            HostLogger.shared.log("Rejected encrypted packet from \(peerIp) — scan QR again", level: .warn)
+        }
+    }
+
+    public func testInjectKey() {
+        let ok = inputInjector.tapTestKey()
+        if ok {
+            HostLogger.shared.log("Sent test key for \(selectedEmulator.rawValue)")
+        }
     }
 
     public func refreshPairedDevices() {
@@ -113,6 +196,7 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     }
 
     public func disconnectSession() {
+        advertiser.clearSessionKey()
         inputInjector.isAuthenticatedSessionActive = false
         inputInjector.releaseAllKeys()
         DispatchQueue.main.async {

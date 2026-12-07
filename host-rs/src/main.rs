@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use eframe::egui;
 use rand::Rng;
 
+use crate::input::KeymapProfile;
 use crate::network::{start_servers, ConnectionStatus, SharedHostState};
 
 const BG_DEEP: egui::Color32 = egui::Color32::from_rgb(11, 14, 20);
@@ -76,7 +77,7 @@ impl eframe::App for PokePadHostApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.request_repaint_after(std::time::Duration::from_millis(120));
 
-        let (uri, pin, lan_ip, port, host_name, peer, conn_status, inj_enabled, last_buttons, pkt_count, logs) = {
+        let (uri, pin, lan_ip, port, host_name, peer, conn_status, inj_enabled, keymap, last_buttons, pkt_count, decrypt_errs, logs) = {
             let st = self.shared.lock().unwrap();
             (
                 st.qr_uri(),
@@ -87,8 +88,10 @@ impl eframe::App for PokePadHostApp {
                 st.connected_peer.clone(),
                 st.connection_status(),
                 st.injection_enabled,
+                st.keymap_profile,
                 st.last_buttons,
                 st.packet_count,
+                st.decrypt_errors,
                 st.logs.clone(),
             )
         };
@@ -259,6 +262,34 @@ impl eframe::App for PokePadHostApp {
                             let mut inj = inj_enabled;
                             if ui.checkbox(&mut inj, "Enable Keyboard / Mouse Input").changed() {
                                 self.shared.lock().unwrap().injection_enabled = inj;
+                            }
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("Keymap:").size(11.5).color(TEXT_MUTED));
+                                egui::ComboBox::from_id_salt("keymap_profile")
+                                    .selected_text(keymap.label())
+                                    .show_ui(ui, |ui| {
+                                        for &p in KeymapProfile::ALL {
+                                            if ui.selectable_label(keymap == p, p.label()).clicked() {
+                                                let mut st = self.shared.lock().unwrap();
+                                                st.keymap_profile = p;
+                                                st.push_log(format!("Keymap switched to {}", p.label()));
+                                            }
+                                        }
+                                    });
+                                if ui.add(egui::Button::new("Test Key").corner_radius(8.0)).clicked() {
+                                    self.shared.lock().unwrap().test_key_requested = true;
+                                }
+                            });
+                            ui.label(egui::RichText::new(keymap.hint()).size(10.5).color(TEXT_MUTED));
+                            if decrypt_errs > 0 {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "⚠ {decrypt_errs} rejected packet(s) — re-scan QR if host restarted"
+                                    ))
+                                    .size(11.0)
+                                    .color(POKE_RED),
+                                );
                             }
                             ui.add_space(6.0);
                             if ui

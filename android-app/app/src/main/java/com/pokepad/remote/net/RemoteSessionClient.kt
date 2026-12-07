@@ -59,6 +59,8 @@ class RemoteSessionClient @Inject constructor(
     private val inputSerializer = ZeroAllocInputSerializer()
     @Volatile private var lastGamepadState = GamepadState()
     @Volatile private var lastInputSentMs = 0L
+    @Volatile private var lastPongMs = 0L
+    @Volatile private var sessionStartedMs = 0L
 
     suspend fun pairWithHost(
         address: String,
@@ -137,6 +139,8 @@ class RemoteSessionClient @Inject constructor(
                 hostAddress = addr
                 hostPort = if (host.port > 0) host.port else 47890
                 sessionKey = trustedKeyBase64?.let { Base64.decode(it, Base64.DEFAULT) }
+                sessionStartedMs = System.currentTimeMillis()
+                lastPongMs = 0L
                 latencyTracker.setActiveTransport(host.transport)
                 Log.i(TAG, "UDP session started -> ${host.address}:$hostPort (encrypted=${sessionKey != null})")
 
@@ -167,6 +171,8 @@ class RemoteSessionClient @Inject constructor(
                         if (nowMs - lastInputSentMs >= 250L) {
                             sendGamepad(lastGamepadState)
                         }
+                        val alive = if (lastPongMs > 0L) (nowMs - lastPongMs) <= 4500L else (nowMs - sessionStartedMs) <= 3000L
+                        latencyTracker.setHostAlive(alive)
                         tick++
                         delay(250L)
                     }
@@ -262,6 +268,8 @@ class RemoteSessionClient @Inject constructor(
                 val pong = ClockSyncPong.readFrom(ByteBuffer.wrap(payload))
                 val t4 = System.nanoTime() / 1000L
                 val rttMs = (pong.computeRttUs(t4).coerceAtLeast(0L)) / 1000f
+                lastPongMs = System.currentTimeMillis()
+                latencyTracker.setHostAlive(true)
                 latencyTracker.recordRtt(TransportType.WIFI, rttMs)
             }
             Channel.VIDEO -> if (payload.size > VideoChunkHeader.SIZE) {

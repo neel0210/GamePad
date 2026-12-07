@@ -292,6 +292,22 @@ struct DashboardTwoColumnView: View {
                         .font(.callout)
 
                     HStack(spacing: 8) {
+                        Text("Keymap:")
+                            .font(.caption)
+                            .foregroundColor(PokeTheme.textMuted)
+                        Picker("", selection: $controller.selectedEmulator) {
+                            ForEach(EmulatorId.allCases) { emu in
+                                Text(emu.rawValue).tag(emu)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 140)
+                        Button("Test Key") {
+                            controller.testInjectKey()
+                        }
+                    }
+
+                    HStack(spacing: 8) {
                         Button(controller.isRunning ? "Stop Host" : "Start Host") {
                             controller.isRunning ? controller.stopHost() : controller.startHost()
                         }

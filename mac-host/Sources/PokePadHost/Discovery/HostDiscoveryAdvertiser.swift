@@ -1,12 +1,12 @@
 import AppKit
-import CoreBluetooth
 import CoreImage
+import CryptoKit
+import Darwin
 import Foundation
 import Network
 
 public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     public static let bonjourServiceType = "_pokepad._tcp"
-    public static let bleServiceUUID = CBUUID(string: "706F6B65-7061-6401-0000-000000000001")
 
     @Published public private(set) var isBonjourAdvertising = false
     @Published public private(set) var isBleAdvertising = false
@@ -16,34 +16,56 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     @Published public private(set) var lanIp: String = "127.0.0.1"
     @Published public private(set) var listeningPort: UInt16 = 47890
 
+    public var onPaired: ((SymmetricKey, String) -> Void)?
+    public var onGamepadInput: ((GamepadState, UInt64, String) -> Void)?
+    public var onMouseInput: ((UInt8, UInt8, Int16, Int16, Int16, Int16, String) -> Void)?
+    public var onClockPing: ((String) -> Void)?
+    public var onDecryptError: ((String) -> Void)?
+
     public override init() {
         super.init()
         regeneratePairingCode()
     }
 
     private var tcpListener: NWListener?
-    private var peripheralManager: CBPeripheralManager?
-    private let bleQueue = DispatchQueue(label: "com.pokepad.host.ble", qos: .userInitiated)
     private let netQueue = DispatchQueue(label: "com.pokepad.host.net", qos: .userInitiated)
+    private let udpQueue = DispatchQueue(label: "com.pokepad.host.udp", qos: .userInteractive)
+    private let stateLock = NSLock()
+    private var activeSessionKey: SymmetricKey?
+    private var activePin: String = ""
+    private var udpSocketFd: Int32 = -1
+    private var udpRunning = false
+    private let startTimeNs = DispatchTime.now().uptimeNanoseconds
 
     public func start(port: UInt16 = 47890, hostName: String = Host.current().localizedName ?? "Mac") {
-        startBonjour(port: port, hostName: hostName)
-        startBle(hostName: hostName)
+        stop()
         regeneratePairingCode(hostName: hostName)
+        startBonjour(port: port, hostName: hostName)
+        startUdpServer(port: port)
     }
 
     public func stop() {
         tcpListener?.cancel()
         tcpListener = nil
-        isBonjourAdvertising = false
+        DispatchQueue.main.async {
+            self.isBonjourAdvertising = false
+        }
+        stopUdpServer()
+        clearSessionKey()
+    }
 
-        peripheralManager?.stopAdvertising()
-        isBleAdvertising = false
+    public func clearSessionKey() {
+        stateLock.lock()
+        activeSessionKey = nil
+        stateLock.unlock()
     }
 
     public func regeneratePairingCode(hostName: String = Host.current().localizedName ?? "Mac") {
         let pin = String(format: "%06d", Int.random(in: 0...999_999))
         let localIp = Self.localWifiIpv4() ?? "127.0.0.1"
+        stateLock.lock()
+        activePin = pin
+        stateLock.unlock()
         DispatchQueue.main.async {
             self.currentPin = pin
             self.lanIp = localIp
@@ -59,19 +81,26 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return nil }
         defer { freeifaddrs(ifaddr) }
+        var fallback: String?
         for ptr in sequence(first: firstAddr, next: { $0.pointee.ifa_next }) {
             let iface = ptr.pointee
-            let addrFamily = iface.ifa_addr.pointee.sa_family
+            guard let sa = iface.ifa_addr else { continue }
+            let addrFamily = sa.pointee.sa_family
             if addrFamily == UInt8(AF_INET) {
                 let name = String(cString: iface.ifa_name)
+                if name == "lo0" { continue }
+                var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                getnameinfo(sa, socklen_t(sa.pointee.sa_len), &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST)
+                let ip = String(cString: hostname)
                 if name == "en0" || name == "en1" {
-                    var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                    getnameinfo(iface.ifa_addr, socklen_t(iface.ifa_addr.pointee.sa_len), &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST)
-                    return String(cString: hostname)
+                    return ip
+                }
+                if fallback == nil && !ip.hasPrefix("169.254.") {
+                    fallback = ip
                 }
             }
         }
-        return nil
+        return fallback
     }
 
     private func startBonjour(port: UInt16, hostName: String) {
@@ -92,8 +121,8 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                     }
                 }
             }
-            listener.newConnectionHandler = { connection in
-                connection.start(queue: self.netQueue)
+            listener.newConnectionHandler = { [weak self] connection in
+                self?.handleTcpConnection(connection)
             }
             listener.start(queue: netQueue)
             tcpListener = listener
@@ -104,15 +133,269 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         }
     }
 
-    private func startBle(hostName: String) {
-        if peripheralManager == nil {
-            peripheralManager = CBPeripheralManager(delegate: self, queue: bleQueue)
-        } else if peripheralManager?.state == .poweredOn {
-            peripheralManager?.startAdvertising([
-                CBAdvertisementDataServiceUUIDsKey: [Self.bleServiceUUID],
-                CBAdvertisementDataLocalNameKey: "PokePad-\(hostName.prefix(12))"
-            ])
+    private func handleTcpConnection(_ connection: NWConnection) {
+        let peerIp: String = {
+            if case let .hostPort(host, _) = connection.endpoint {
+                return "\(host)".split(separator: "%").first.map(String.init) ?? "peer"
+            }
+            return "peer"
+        }()
+        connection.start(queue: netQueue)
+        readTcpFrame(connection) { [weak self] req in
+            guard let self, let req, req.count >= ProtocolConstants.headerSize + 32,
+                  let hdr = try? PacketHeader.decode(from: req),
+                  hdr.msgType == ControlMsg.pairRequest else {
+                connection.cancel()
+                return
+            }
+            let clientPub = req.subdata(in: ProtocolConstants.headerSize..<(ProtocolConstants.headerSize + 32))
+            let hostPriv = CryptoEngine.generateX25519KeyPair()
+            let hostPub = hostPriv.publicKey.rawRepresentation
+            var saltBytes = [UInt8](repeating: 0, count: 16)
+            for i in 0..<16 { saltBytes[i] = UInt8.random(in: 0...255) }
+            let salt = Data(saltBytes)
+
+            self.stateLock.lock()
+            let pin = self.activePin
+            self.stateLock.unlock()
+
+            guard let secret = try? CryptoEngine.computeSharedSecret(privateKey: hostPriv, peerPublicKeyData: clientPub) else {
+                connection.cancel()
+                return
+            }
+            let derived = CryptoEngine.deriveSessionKey(sharedSecret: secret, salt: salt, pin: pin)
+            let hostProof = CryptoEngine.computePairingProof(sessionKey: derived, roleLabel: "host", clientPub: clientPub, hostPub: hostPub)
+
+            var chPayload = Data(capacity: 80)
+            chPayload.append(hostPub)
+            chPayload.append(salt)
+            chPayload.append(hostProof)
+            let chHdr = PacketHeader(
+                channel: .control,
+                msgType: ControlMsg.pairChallenge,
+                flags: 0,
+                sequence: 1,
+                timestampUs: 0,
+                payloadLen: 80
+            ).encode()
+
+            self.writeTcpFrame(connection, header: chHdr, payload: chPayload) { okSend in
+                guard okSend else {
+                    connection.cancel()
+                    return
+                }
+                self.readTcpFrame(connection) { ver in
+                    guard let ver, ver.count >= ProtocolConstants.headerSize + 32 else {
+                        connection.cancel()
+                        return
+                    }
+                    let clientProof = ver.subdata(in: ProtocolConstants.headerSize..<(ProtocolConstants.headerSize + 32))
+                    let expected = CryptoEngine.computePairingProof(sessionKey: derived, roleLabel: "client", clientPub: clientPub, hostPub: hostPub)
+                    let ok = clientProof == expected
+                    let resHdr = PacketHeader(
+                        channel: .control,
+                        msgType: ControlMsg.pairResult,
+                        flags: 0,
+                        sequence: 2,
+                        timestampUs: 0,
+                        payloadLen: 1
+                    ).encode()
+                    self.writeTcpFrame(connection, header: resHdr, payload: Data([ok ? 0 : 1])) { _ in
+                        connection.cancel()
+                    }
+                    if ok {
+                        self.stateLock.lock()
+                        self.activeSessionKey = derived
+                        self.stateLock.unlock()
+                        self.onPaired?(derived, peerIp)
+                    } else {
+                        HostLogger.shared.log("Pairing rejected (bad PIN) from \(peerIp)", level: .warn)
+                    }
+                }
+            }
         }
+    }
+
+    private func readTcpFrame(_ conn: NWConnection, completion: @escaping (Data?) -> Void) {
+        conn.receive(minimumIncompleteLength: 4, maximumLength: 4) { lenData, _, _, err in
+            guard err == nil, let lenData, lenData.count == 4 else {
+                completion(nil)
+                return
+            }
+            let frameLen = Int(lenData.readBigEndian(at: 0) as UInt32)
+            guard (ProtocolConstants.headerSize...65536).contains(frameLen) else {
+                completion(nil)
+                return
+            }
+            conn.receive(minimumIncompleteLength: frameLen, maximumLength: frameLen) { body, _, _, err2 in
+                guard err2 == nil, let body, body.count == frameLen else {
+                    completion(nil)
+                    return
+                }
+                completion(body)
+            }
+        }
+    }
+
+    private func writeTcpFrame(_ conn: NWConnection, header: Data, payload: Data, completion: @escaping (Bool) -> Void) {
+        var frame = Data(capacity: 4 + header.count + payload.count)
+        frame.appendBigEndian(UInt32(header.count + payload.count))
+        frame.append(header)
+        frame.append(payload)
+        conn.send(content: frame, completion: .contentProcessed { err in
+            completion(err == nil)
+        })
+    }
+
+    private func startUdpServer(port: UInt16) {
+        let fd = socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else {
+            HostLogger.shared.log("UDP socket creation failed", level: .error)
+            return
+        }
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var tv = timeval(tv_sec: 0, tv_usec: 250_000)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr = in_addr(s_addr: INADDR_ANY)
+
+        let bindRes = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bindRes == 0 else {
+            close(fd)
+            HostLogger.shared.log("UDP bind error on port \(port)", level: .error)
+            return
+        }
+
+        stateLock.lock()
+        udpSocketFd = fd
+        udpRunning = true
+        stateLock.unlock()
+
+        udpQueue.async { [weak self] in
+            self?.udpReceiveLoop(fd: fd)
+        }
+    }
+
+    private func stopUdpServer() {
+        stateLock.lock()
+        udpRunning = false
+        let fd = udpSocketFd
+        udpSocketFd = -1
+        stateLock.unlock()
+        if fd >= 0 {
+            close(fd)
+        }
+    }
+
+    private func udpReceiveLoop(fd: Int32) {
+        var buf = [UInt8](repeating: 0, count: 2048)
+        var pongSeq: UInt64 = 0
+        while true {
+            stateLock.lock()
+            let running = udpRunning
+            let key = activeSessionKey
+            stateLock.unlock()
+            if !running { break }
+
+            var srcAddr = sockaddr_storage()
+            var srcLen = socklen_t(MemoryLayout<sockaddr_storage>.size)
+            let n = withUnsafeMutablePointer(to: &srcAddr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
+                    recvfrom(fd, &buf, buf.count, 0, saPtr, &srcLen)
+                }
+            }
+            if n < ProtocolConstants.headerSize { continue }
+
+            let pktData = Data(buf[0..<n])
+            guard let hdr = try? PacketHeader.decode(from: pktData) else { continue }
+            let peerIp = Self.extractIp(from: &srcAddr, len: srcLen)
+
+            let isEnc = (hdr.flags & ProtocolConstants.flagEncrypted) != 0
+            let payload: Data
+            if isEnc {
+                guard let key else {
+                    onDecryptError?(peerIp)
+                    continue
+                }
+                let aad = pktData.prefix(ProtocolConstants.headerSize)
+                let ct = pktData.dropFirst(ProtocolConstants.headerSize)
+                guard let nonce = try? CryptoEngine.buildNonce(channel: hdr.channel, direction: .phoneToMac, sequence: hdr.sequence),
+                      let pt = try? CryptoEngine.decrypt(key: key, nonce: nonce, ciphertextWithTag: Data(ct), aad: aad) else {
+                    onDecryptError?(peerIp)
+                    continue
+                }
+                payload = pt
+            } else if key != nil {
+                continue
+            } else {
+                payload = Data(pktData.dropFirst(ProtocolConstants.headerSize))
+            }
+
+            if hdr.channel == .input {
+                if hdr.msgType == InputMsg.gamepadState, let gp = try? GamepadState.decode(from: payload) {
+                    onGamepadInput?(gp, hdr.sequence, peerIp)
+                } else if hdr.msgType == InputMsg.mouseEvent, payload.count >= 10 {
+                    let action = payload[0]
+                    let button = payload[1]
+                    let dx = Int16(bitPattern: payload.readBigEndian(at: 2))
+                    let dy = Int16(bitPattern: payload.readBigEndian(at: 4))
+                    let sx = Int16(bitPattern: payload.readBigEndian(at: 6))
+                    let sy = Int16(bitPattern: payload.readBigEndian(at: 8))
+                    onMouseInput?(action, button, dx, dy, sx, sy, peerIp)
+                }
+            } else if hdr.channel == .control && hdr.msgType == ControlMsg.clockSyncPing && payload.count >= 8 {
+                onClockPing?(peerIp)
+                let t1: UInt64 = payload.readBigEndian(at: 0)
+                let t2 = (DispatchTime.now().uptimeNanoseconds - startTimeNs) / 1000
+                let t3 = (DispatchTime.now().uptimeNanoseconds - startTimeNs) / 1000
+                pongSeq &+= 1
+                let pong = ClockSyncPong(t1: t1, t2: t2, t3: t3).encode()
+                let flags: UInt8 = key != nil ? ProtocolConstants.flagEncrypted : 0
+                let pongHdr = PacketHeader(
+                    channel: .control,
+                    msgType: ControlMsg.clockSyncPong,
+                    flags: flags,
+                    sequence: pongSeq,
+                    timestampUs: t3,
+                    payloadLen: UInt16(pong.count)
+                ).encode()
+                var wire = Data(capacity: 64)
+                wire.append(pongHdr)
+                if let key, let nonce = try? CryptoEngine.buildNonce(channel: .control, direction: .macToPhone, sequence: pongSeq),
+                   let sealed = try? CryptoEngine.encrypt(key: key, nonce: nonce, plaintext: pong, aad: pongHdr) {
+                    wire.append(sealed)
+                } else {
+                    wire.append(pong)
+                }
+                _ = wire.withUnsafeBytes { raw in
+                    withUnsafePointer(to: &srcAddr) { saPtr in
+                        saPtr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                            sendto(fd, raw.baseAddress, wire.count, 0, sa, srcLen)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static func extractIp(from storage: inout sockaddr_storage, len: socklen_t) -> String {
+        var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        let res = withUnsafePointer(to: &storage) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                getnameinfo(sa, len, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+            }
+        }
+        return res == 0 ? String(cString: host) : "peer"
     }
 
     public static func generateQRCode(from string: String) -> NSImage? {
@@ -158,7 +441,6 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
 
-        // Flip to top-left coordinates to match module grid
         ctx.translateBy(x: 0, y: CGFloat(pxW))
         ctx.scaleBy(x: 1, y: -1)
 
@@ -199,7 +481,6 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
             }
         }
 
-        // White halo + inner Pokeball emblem
         ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
         ctx.fillEllipse(in: CGRect(x: center - rHalo, y: center - rHalo, width: rHalo * 2, height: rHalo * 2))
 
@@ -231,23 +512,5 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
 
         guard let finalCG = ctx.makeImage() else { return nil }
         return NSImage(cgImage: finalCG, size: NSSize(width: pxW, height: pxW))
-    }
-}
-
-extension HostDiscoveryAdvertiser: CBPeripheralManagerDelegate {
-    public func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
-        if peripheral.state == .poweredOn {
-            peripheral.startAdvertising([
-                CBAdvertisementDataServiceUUIDsKey: [Self.bleServiceUUID],
-                CBAdvertisementDataLocalNameKey: "PokePad-Mac"
-            ])
-            DispatchQueue.main.async {
-                self.isBleAdvertising = true
-            }
-        } else {
-            DispatchQueue.main.async {
-                self.isBleAdvertising = false
-            }
-        }
     }
 }
