@@ -35,10 +35,10 @@ struct PokePadHostApp: App {
     var body: some Scene {
         Window("PokePad Host", id: "main") {
             MainHostWindowView(controller: controller, selectedTab: $selectedTab)
-                .frame(minWidth: 680, minHeight: 430)
+                .frame(minWidth: 480, minHeight: 380)
                 .preferredColorScheme(.dark)
         }
-        .defaultSize(width: 780, height: 480)
+        .defaultSize(width: 820, height: 520)
 
         MenuBarExtra(
             "PokePad Host",
@@ -148,48 +148,75 @@ struct DashboardTwoColumnView: View {
     @State private var copied = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            // Left: Pokeball-in-Pokeball Pairing Beacon
-            VStack(spacing: 10) {
-                Text("PAIRING BEACON")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(PokeTheme.pokeGold)
-
-                OuterPokeballFrameView(
-                    qrImage: advertiser.qrImage,
-                    connected: controller.connectionHealth == .connected
-                )
-                .frame(width: 268, height: 268)
-
-                PinTilesView(pin: advertiser.currentPin)
-
-                HStack(spacing: 6) {
-                    let port = advertiser.listeningPort == 0 ? 47890 : advertiser.listeningPort
-                    PillBadge(
-                        text: "WiFi \(advertiser.lanIp):\(port)",
-                        fg: PokeTheme.textPrimary,
-                        bg: PokeTheme.cardInset
-                    )
-                    Button(copied ? "Copied" : "Copy URI") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(advertiser.qrPayload, forType: .string)
-                        copied = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
-                    }
-                    Button("New PIN & QR") {
-                        advertiser.regeneratePairingCode()
-                        HostLogger.shared.log("Regenerated pairing PIN & QR")
+        GeometryReader { geo in
+            let wide = geo.size.width >= 640
+            let qrSide: CGFloat = wide
+                ? min(268, max(170, (geo.size.width - 52) * 0.36))
+                : min(240, max(170, geo.size.width - 64))
+            ScrollView {
+                Group {
+                    if wide {
+                        HStack(alignment: .top, spacing: 14) {
+                            beaconCard(qrSide: qrSide)
+                            rightColumnCards
+                        }
+                    } else {
+                        VStack(spacing: 14) {
+                            beaconCard(qrSide: qrSide)
+                            rightColumnCards
+                        }
                     }
                 }
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: .infinity)
-            .padding(14)
-            .background(PokeTheme.cardSurface)
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(PokeTheme.cardBorder, lineWidth: 1))
-            .cornerRadius(14)
+        }
+    }
 
-            // Right: Session, Live Input Telemetry & Activity Log
-            VStack(spacing: 10) {
+    @ViewBuilder
+    private func beaconCard(qrSide: CGFloat) -> some View {
+        VStack(spacing: 10) {
+            Text("PAIRING BEACON")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(PokeTheme.pokeGold)
+
+            OuterPokeballFrameView(
+                qrImage: advertiser.qrImage,
+                connected: controller.connectionHealth == .connected
+            )
+            .frame(width: qrSide, height: qrSide)
+
+            PinTilesView(pin: advertiser.currentPin)
+
+            HStack(spacing: 6) {
+                let port = advertiser.listeningPort == 0 ? 47890 : advertiser.listeningPort
+                PillBadge(
+                    text: "WiFi \(advertiser.lanIp):\(port)",
+                    fg: PokeTheme.textPrimary,
+                    bg: PokeTheme.cardInset
+                )
+                Button(copied ? "Copied" : "Copy URI") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(advertiser.qrPayload, forType: .string)
+                    copied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
+                }
+                Button("New PIN & QR") {
+                    advertiser.regeneratePairingCode()
+                    HostLogger.shared.log("Regenerated pairing PIN & QR")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(14)
+        .background(PokeTheme.cardSurface)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(PokeTheme.cardBorder, lineWidth: 1))
+        .cornerRadius(14)
+    }
+
+    @ViewBuilder
+    private var rightColumnCards: some View {
+        // Right: Session, Live Input Telemetry & Activity Log
+        VStack(spacing: 10) {
                 // Session & Input Card
                 VStack(alignment: .leading, spacing: 8) {
                     Text("SESSION & INPUT")
@@ -298,7 +325,6 @@ struct DashboardTwoColumnView: View {
                 .cornerRadius(14)
             }
             .frame(maxWidth: .infinity)
-        }
     }
 
     private func logColor(_ entry: LogEntry) -> Color {

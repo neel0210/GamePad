@@ -82,7 +82,7 @@ impl PokePadHostApp {
 
 impl eframe::App for PokePadHostApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        ctx.request_repaint_after(std::time::Duration::from_millis(120));
+        ctx.request_repaint_after(std::time::Duration::from_millis(50));
 
         let (
             uri,
@@ -152,14 +152,13 @@ impl eframe::App for PokePadHostApp {
         self.ensure_qr_texture(ctx, &uri);
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::central_panel(&ctx.style()).fill(BG_DEEP).inner_margin(18.0))
+            .frame(egui::Frame::central_panel(&ctx.style()).fill(BG_DEEP).inner_margin(16.0))
             .show(ctx, |ui| {
                 render_header(ui, &host_name, peer.as_deref(), status, pkt_count, self.pps);
-                ui.add_space(12.0);
+                ui.add_space(10.0);
 
-                ui.columns(2, |cols| {
-                    // Left column: Pokeball-in-Pokeball QR & 6-digit Trainer PIN
-                    card_frame().show(&mut cols[0], |ui| {
+                let mut render_beacon = |ui: &mut egui::Ui| {
+                    card_frame().show(ui, |ui| {
                         ui.vertical_centered(|ui| {
                             ui.label(
                                 egui::RichText::new("PAIRING BEACON")
@@ -167,12 +166,14 @@ impl eframe::App for PokePadHostApp {
                                     .strong()
                                     .color(POKE_GOLD),
                             );
-                            ui.add_space(10.0);
+                            ui.add_space(8.0);
 
-                            // Outer Pokeball cradling the inner Pokeball QR
-                            let outer_size = egui::vec2(268.0, 268.0);
-                            let (outer_rect, _) = ui.allocate_exact_size(outer_size, egui::Sense::hover());
-                            let qr_side = 196.0;
+                            let outer_side = (ui.available_width() * 0.78).clamp(170.0, 268.0);
+                            let (outer_rect, _) = ui.allocate_exact_size(
+                                egui::vec2(outer_side, outer_side),
+                                egui::Sense::hover(),
+                            );
+                            let qr_side = outer_side * 0.73;
                             let qr_rect = egui::Rect::from_center_size(
                                 outer_rect.center(),
                                 egui::vec2(qr_side, qr_side),
@@ -189,9 +190,9 @@ impl eframe::App for PokePadHostApp {
                                 );
                             }
 
-                            ui.add_space(10.0);
+                            ui.add_space(8.0);
                             render_pin_tiles(ui, &pin);
-                            ui.add_space(10.0);
+                            ui.add_space(8.0);
 
                             ui.horizontal_wrapped(|ui| {
                                 pill_badge(ui, &format!("WiFi {lan_ip}:{port}"), TEXT_PRIMARY, CARD_INSET);
@@ -216,9 +217,10 @@ impl eframe::App for PokePadHostApp {
                             });
                         });
                     });
+                };
 
-                    // Right column: Controls, Live Input Telemetry & Logs
-                    cols[1].vertical(|ui| {
+                let render_controls = |ui: &mut egui::Ui| {
+                    ui.vertical(|ui| {
                         card_frame().show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
@@ -366,6 +368,19 @@ impl eframe::App for PokePadHostApp {
                                 });
                         });
                     });
+                };
+
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    if ui.available_width() >= 640.0 {
+                        ui.columns(2, |cols| {
+                            render_beacon(&mut cols[0]);
+                            render_controls(&mut cols[1]);
+                        });
+                    } else {
+                        render_beacon(ui);
+                        ui.add_space(10.0);
+                        render_controls(ui);
+                    }
                 });
             });
     }
@@ -514,8 +529,8 @@ fn main() -> eframe::Result<()> {
     start_servers(Arc::clone(&shared));
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([780.0, 480.0])
-        .with_min_inner_size([680.0, 430.0])
+        .with_inner_size([820.0, 520.0])
+        .with_min_inner_size([460.0, 380.0])
         .with_resizable(true);
     if let Some(icon) = load_app_icon() {
         viewport = viewport.with_icon(Arc::new(icon));

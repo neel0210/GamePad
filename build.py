@@ -608,6 +608,7 @@ def launch_gui() -> None:
             QProgressBar,
             QPushButton,
             QScrollArea,
+            QSplitter,
             QTableWidget,
             QTableWidgetItem,
             QTabWidget,
@@ -892,8 +893,8 @@ def launch_gui() -> None:
         def __init__(self) -> None:
             super().__init__()
             self.setWindowTitle("PokePad Build & Release Studio")
-            self.resize(1200, 760)
-            self.setMinimumSize(960, 620)
+            self.resize(1160, 720)
+            self.setMinimumSize(720, 480)
             self.setWindowIcon(QIcon(make_pokeball_pixmap(64)))
 
             self.build_thread: QThread | None = None
@@ -979,16 +980,16 @@ def launch_gui() -> None:
             self.progress.setTextVisible(False)
             outer.addWidget(self.progress)
 
-            # Body
-            body = QHBoxLayout()
-            body.setContentsMargins(0, 0, 0, 0)
-            body.setSpacing(0)
-            outer.addLayout(body, 1)
+            # Body (resizable splitter)
+            splitter = QSplitter(Qt.Orientation.Horizontal)
+            splitter.setChildrenCollapsible(False)
+            outer.addWidget(splitter, 1)
 
             # Left Sidebar
             sidebar = QFrame()
             sidebar.setObjectName("Sidebar")
-            sidebar.setFixedWidth(285)
+            sidebar.setMinimumWidth(210)
+            sidebar.setMaximumWidth(340)
             sb_wrap = QVBoxLayout(sidebar)
             sb_wrap.setContentsMargins(12, 12, 12, 12)
 
@@ -1021,7 +1022,7 @@ def launch_gui() -> None:
             sb_lay.addStretch()
             scroll.setWidget(sb_inner)
             sb_wrap.addWidget(scroll)
-            body.addWidget(sidebar)
+            splitter.addWidget(sidebar)
 
             # Right Tabs
             right = QWidget()
@@ -1031,7 +1032,10 @@ def launch_gui() -> None:
 
             self.tabs = QTabWidget()
             right_lay.addWidget(self.tabs)
-            body.addWidget(right, 1)
+            splitter.addWidget(right)
+            splitter.setStretchFactor(0, 0)
+            splitter.setStretchFactor(1, 1)
+            splitter.setSizes([270, 890])
 
             # Tab 1: Build Console
             t_con = QWidget()
