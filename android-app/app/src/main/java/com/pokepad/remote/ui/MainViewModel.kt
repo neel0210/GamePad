@@ -25,6 +25,7 @@ import com.pokepad.remote.gamepad.PhysicalControllerMapper
 import com.pokepad.remote.gamepad.PokemonGameProfile
 import com.pokepad.remote.gamepad.PokemonProfileCatalog
 import com.pokepad.remote.input.HapticFeedbackManager
+import com.pokepad.remote.input.HapticType
 import com.pokepad.remote.security.TrustedHost
 import com.pokepad.remote.security.TrustedHostStore
 import com.pokepad.remote.service.ConnectionState
@@ -243,6 +244,19 @@ class MainViewModel @Inject constructor(
         sessionClient.sendNdsTouch(touch)
     }
 
+    fun sendClipboard(text: String) {
+        sessionClient.sendClipboard(text)
+    }
+
+    fun attemptAutoReconnect() {
+        if (!settings.value.autoReconnect || connectionState.value != ConnectionState.DISCONNECTED) return
+        val trusted = _trustedHosts.value
+        val match = hosts.value.firstOrNull { d ->
+            trusted.any { t -> t.address == d.address && (d.port <= 0 || t.port == d.port) }
+        } ?: return
+        connectToHost(match)
+    }
+
     fun disconnect() {
         sessionClient.stopSession()
         val intent = Intent(context, RemoteSessionService::class.java).apply {
@@ -251,10 +265,10 @@ class MainViewModel @Inject constructor(
         context.startService(intent)
     }
 
-    fun triggerHaptic() {
+    fun triggerHaptic(type: HapticType = HapticType.FACE) {
         val s = settings.value
         if (!s.vibrationDisabled) {
-            haptics.triggerButtonPress(s.hapticStrength)
+            haptics.triggerButtonPress(s.hapticStrength, type)
         }
     }
 

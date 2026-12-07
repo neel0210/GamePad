@@ -54,6 +54,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -112,9 +113,14 @@ fun HomeScreen(
     val connError by viewModel.connectionError.collectAsState()
     val localWifiIp by viewModel.localWifiIp.collectAsState()
     val connState by viewModel.connectionState.collectAsState()
+    val settings by viewModel.settings.collectAsState()
     var manualIp by remember { mutableStateOf("") }
     var manualPort by remember { mutableStateOf("47890") }
     var showOnboarding by remember { mutableStateOf(savedHosts.isEmpty()) }
+
+    LaunchedEffect(hosts, settings.autoReconnect) {
+        viewModel.attemptAutoReconnect()
+    }
 
     DisposableEffect(Unit) {
         viewModel.startDiscovery()
@@ -747,6 +753,16 @@ fun RemoteViewScreen(
                             onValueChange = viewModel::setStickSensitivity,
                             valueRange = 0.5f..2.0f
                         )
+                        OutlinedButton(
+                            onClick = {
+                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                if (clip.isNotBlank()) viewModel.sendClipboard(clip)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Sync Clipboard to Host", maxLines = 1)
+                        }
                         OutlinedButton(
                             onClick = { confirmResetLayout = true },
                             modifier = Modifier.fillMaxWidth()

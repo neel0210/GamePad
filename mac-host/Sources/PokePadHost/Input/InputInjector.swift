@@ -113,9 +113,33 @@ public final class InputInjector {
     public func postMouseMove(dx: Int16, dy: Int16) {
         guard isAuthenticatedSessionActive, isInjectionEnabled, AXIsProcessTrusted() else { return }
         let current = CGEvent(source: eventSource)?.location ?? .zero
-        let target = CGPoint(x: current.x + CGFloat(dx), y: current.y + CGFloat(dy))
-        CGEvent(mouseEventSource: eventSource, mouseType: .mouseMoved, mouseCursorPosition: target, mouseButton: .left)?
+        var rawTarget = CGPoint(x: current.x + CGFloat(dx), y: current.y + CGFloat(dy))
+        let clamped = clampToDisplays(rawTarget)
+        rawTarget = clamped
+        CGEvent(mouseEventSource: eventSource, mouseType: .mouseMoved, mouseCursorPosition: rawTarget, mouseButton: .left)?
             .post(tap: .cghidEventTap)
+    }
+
+    private func clampToDisplays(_ pt: CGPoint) -> CGPoint {
+        var displayCount: UInt32 = 0
+        CGGetActiveDisplayList(0, nil, &displayCount)
+        guard displayCount > 0 else {
+            let bounds = CGDisplayBounds(CGMainDisplayID())
+            return CGPoint(
+                x: min(max(pt.x, bounds.minX), bounds.maxX - 1),
+                y: min(max(pt.y, bounds.minY), bounds.maxY - 1)
+            )
+        }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
+        CGGetActiveDisplayList(displayCount, &displays, &displayCount)
+        let union = displays.prefix(Int(displayCount)).reduce(CGRect.null) { acc, id in
+            acc.union(CGDisplayBounds(id))
+        }
+        guard !union.isNull else { return pt }
+        return CGPoint(
+            x: min(max(pt.x, union.minX), union.maxX - 1),
+            y: min(max(pt.y, union.minY), union.maxY - 1)
+        )
     }
 
     public func postMouseButton(button: UInt8, isDown: Bool) {

@@ -69,6 +69,17 @@ struct PokePadHostApp {
     log_errors_only: bool,
     dark_titlebar_applied: bool,
     nx_cheat_text: String,
+    last_clipboard_seq: u64,
+}
+
+fn save_host_config(st: &SharedHostState) {
+    HostConfig {
+        keymap_label: st.keymap_profile.label().to_string(),
+        injection_enabled: st.injection_enabled,
+        launch_at_login: st.launch_at_login,
+        trusted_devices: st.trusted_devices.clone(),
+    }
+    .save();
 }
 
 impl PokePadHostApp {
@@ -84,6 +95,7 @@ impl PokePadHostApp {
             log_errors_only: false,
             dark_titlebar_applied: false,
             nx_cheat_text: format!("[Game Speed (L3+Up/Down)]\n; Paste v3.0.1/4.0.0 hex for {VIOLET_BID}\n"),
+            last_clipboard_seq: 0,
         }
     }
 
@@ -141,6 +153,10 @@ impl eframe::App for PokePadHostApp {
                 st.decrypt_errors,
                 uptime_secs,
                 recently_active,
+                st.launch_at_login,
+                st.trusted_devices.clone(),
+                st.latest_clipboard.clone(),
+                st.clipboard_seq,
                 st.logs.clone(),
             )
         };
@@ -167,8 +183,19 @@ impl eframe::App for PokePadHostApp {
             decrypt_errs,
             uptime_secs,
             recently_active,
+            launch_at_login,
+            trusted_devices,
+            latest_clipboard,
+            clipboard_seq,
             logs,
         ) = snap;
+
+        if clipboard_seq != self.last_clipboard_seq {
+            self.last_clipboard_seq = clipboard_seq;
+            if let Some(txt) = latest_clipboard {
+                ctx.copy_text(txt);
+            }
+        }
 
         // Battery-friendly adaptive redraw: event-driven wakeup via ui_ctx on Standby (0 Hz),
         // slow 1.5s status tick when idle-connected, 200ms only during live input.
@@ -473,11 +500,7 @@ impl eframe::App for PokePadHostApp {
                                         if ui.checkbox(&mut inj, "Enable Keyboard & Mouse Injection").changed() {
                                             let mut st = self.shared.lock().unwrap();
                                             st.injection_enabled = inj;
-                                            HostConfig {
-                                                keymap_label: st.keymap_profile.label().to_string(),
-                                                injection_enabled: inj,
-                                            }
-                                            .save();
+                                            save_host_config(&st);
                                         }
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                             if ui.add(egui::Button::new("Test Key (2s)").corner_radius(8.0)).clicked() {
@@ -499,17 +522,61 @@ impl eframe::App for PokePadHostApp {
                                                         if ui.selectable_label(keymap == p, p.label()).clicked() {
                                                             let mut st = self.shared.lock().unwrap();
                                                             st.keymap_profile = p;
-                                                            HostConfig {
-                                                                keymap_label: p.label().to_string(),
-                                                                injection_enabled: st.injection_enabled,
-                                                            }
-                                                            .save();
+                                                            save_host_config(&st);
                                                             st.push_log(format!("Keymap switched to {}", p.label()));
                                                         }
                                                     }
                                                 });
                                         });
                                     });
+
+                                    if cfg!(target_os = "windows") {
+                                        ui.add_space(6.0);
+                                        ui.horizontal(|ui| {
+                                            let mut autostart = launch_at_login;
+                                            if ui.checkbox(&mut autostart, "Launch at Windows Startup").changed() {
+                                                match HostConfig::set_windows_autostart(autostart) {
+                                                    Ok(()) => {
+                                                        let mut st = self.shared.lock().unwrap();
+                                                        st.launch_at_login = autostart;
+                                                        save_host_config(&st);
+                                                        st.push_log(format!("Windows startup: {autostart}"));
+                                                    }
+                                                    Err(err) => {
+                                                        self.shared.lock().unwrap().push_log(format!("Startup toggle error: {err}"));
+                                                    }
+                                                }
+                                            }
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if ui.add(egui::Button::new("Minimize").corner_radius(8.0)).clicked() {
+                                                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                                                }
+                                            });
+                                        });
+                                    }
+
+                                    if !trusted_devices.is_empty() {
+                                        ui.add_space(6.0);
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                egui::RichText::new("TRUSTED DEVICES:")
+                                                    .size(10.5)
+                                                    .strong()
+                                                    .color(TEXT_MUTED),
+                                            );
+                                            for dev in &trusted_devices {
+                                                ui.horizontal(|ui| {
+                                                    pill_badge(ui, dev, TEXT_PRIMARY, CARD_INSET);
+                                                    if ui.small_button("Revoke").clicked() {
+                                                        let mut st = self.shared.lock().unwrap();
+                                                        st.trusted_devices.retain(|d| d != dev);
+                                                        save_host_config(&st);
+                                                        st.push_log(format!("Revoked device: {dev}"));
+                                                    }
+                                                });
+                                            }
+                                        });
+                                    }
 
                                     if cfg!(target_os = "macos") {
                                         ui.add_space(8.0);
@@ -1170,6 +1237,8 @@ fn main() -> eframe::Result<()> {
         let cfg = HostConfig::load();
         let mut st = shared.lock().unwrap();
         st.injection_enabled = cfg.injection_enabled;
+        st.launch_at_login = cfg.launch_at_login;
+        st.trusted_devices = cfg.trusted_devices;
         if let Some(&prof) = KeymapProfile::ALL.iter().find(|p| p.label() == cfg.keymap_label) {
             st.keymap_profile = prof;
         }

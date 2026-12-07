@@ -5,6 +5,8 @@ use std::path::PathBuf;
 pub struct HostConfig {
     pub keymap_label: String,
     pub injection_enabled: bool,
+    pub launch_at_login: bool,
+    pub trusted_devices: Vec<String>,
 }
 
 impl Default for HostConfig {
@@ -12,6 +14,8 @@ impl Default for HostConfig {
         Self {
             keymap_label: String::new(),
             injection_enabled: true,
+            launch_at_login: false,
+            trusted_devices: Vec::new(),
         }
     }
 }
@@ -53,6 +57,14 @@ impl HostConfig {
                 match k.trim() {
                     "keymap_label" => cfg.keymap_label = v.trim().to_string(),
                     "injection_enabled" => cfg.injection_enabled = v.trim() != "false",
+                    "launch_at_login" => cfg.launch_at_login = v.trim() == "true",
+                    "trusted_devices" => {
+                        cfg.trusted_devices = v
+                            .split(';')
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                    }
                     _ => {}
                 }
             }
@@ -62,9 +74,40 @@ impl HostConfig {
 
     pub fn serialize(&self) -> String {
         format!(
-            "keymap_label={}\ninjection_enabled={}\n",
-            self.keymap_label, self.injection_enabled
+            "keymap_label={}\ninjection_enabled={}\nlaunch_at_login={}\ntrusted_devices={}\n",
+            self.keymap_label,
+            self.injection_enabled,
+            self.launch_at_login,
+            self.trusted_devices.join(";")
         )
+    }
+
+    pub fn set_windows_autostart(enable: bool) -> Result<(), String> {
+        #[cfg(target_os = "windows")]
+        {
+            let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+            let status = if enable {
+                let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                std::process::Command::new("reg")
+                    .args(["add", key, "/v", "PokePadHost", "/t", "REG_SZ", "/d", &format!("\"{}\"", exe.display()), "/f"])
+                    .status()
+                    .map_err(|e| e.to_string())?
+            } else {
+                std::process::Command::new("reg")
+                    .args(["delete", key, "/v", "PokePadHost", "/f"])
+                    .status()
+                    .map_err(|e| e.to_string())?
+            };
+            if !status.success() && enable {
+                return Err(format!("reg exited with {status}"));
+            }
+            Ok(())
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = enable;
+            Ok(())
+        }
     }
 }
 
@@ -77,6 +120,8 @@ mod tests {
         let cfg = HostConfig {
             keymap_label: "Switch / NX".to_string(),
             injection_enabled: false,
+            launch_at_login: true,
+            trusted_devices: vec!["Pixel (192.168.1.12)".to_string()],
         };
         let parsed = HostConfig::parse(&cfg.serialize());
         assert_eq!(parsed, cfg);

@@ -68,7 +68,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-SIGN_IDENTITY="${DEVELOPER_ID_APP:-}"
+SIGN_IDENTITY="${SIGNING_IDENTITY:-${DEVELOPER_ID_APP:-}}"
 if [[ -z "$SIGN_IDENTITY" ]] && command -v security >/dev/null 2>&1; then
   if security find-identity -v -p codesigning 2>/dev/null | grep -q "PokePad Local Sign"; then
     SIGN_IDENTITY="PokePad Local Sign"
@@ -82,3 +82,8 @@ else
 fi
 
 echo "Built .app: $APP_BUNDLE"
+if [[ "${1:-}" == "--dmg" ]] && command -v hdiutil >/dev/null 2>&1; then
+  DMG_PATH="$DIST_DIR/PokePadHost.dmg"
+  hdiutil create -volname "PokePad Host" -srcfolder "$APP_BUNDLE" -ov -format UDZO "$DMG_PATH"
+  echo "Built .dmg: $DMG_PATH"
+fi

@@ -9,7 +9,6 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     public static let bonjourServiceType = "_pokepad._tcp"
 
     @Published public private(set) var isBonjourAdvertising = false
-    @Published public private(set) var isBleAdvertising = false
     @Published public private(set) var currentPin: String = ""
     @Published public private(set) var qrImage: NSImage?
     @Published public private(set) var qrPayload: String = ""
@@ -20,6 +19,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     public var onGamepadInput: ((GamepadState, UInt64, String, UInt16) -> Void)?
     public var onMouseInput: ((UInt8, UInt8, Int16, Int16, Int16, Int16, String, UInt16) -> Void)?
     public var onClockPing: ((String, UInt16) -> Void)?
+    public var onClipboardSync: ((String) -> Void)?
     public var onDecryptError: ((String) -> Void)?
 
     public override init() {
@@ -353,6 +353,10 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                     let sx = Int16(bitPattern: payload.readBigEndian(at: 6))
                     let sy = Int16(bitPattern: payload.readBigEndian(at: 8))
                     onMouseInput?(action, button, dx, dy, sx, sy, peerIp, peerPort)
+                }
+            } else if hdr.channel == .control && hdr.msgType == ControlMsg.clipboardSync && !payload.isEmpty {
+                if let text = String(data: payload, encoding: .utf8) {
+                    onClipboardSync?(text)
                 }
             } else if hdr.channel == .control && hdr.msgType == ControlMsg.clockSyncPing && payload.count >= 8 {
                 onClockPing?(peerIp, peerPort)

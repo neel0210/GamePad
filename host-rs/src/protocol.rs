@@ -14,6 +14,7 @@ pub const MSG_PAIR_VERIFY: u8 = 0x04;
 pub const MSG_PAIR_RESULT: u8 = 0x05;
 pub const MSG_CLOCK_SYNC_PING: u8 = 0x06;
 pub const MSG_CLOCK_SYNC_PONG: u8 = 0x07;
+pub const MSG_CLIPBOARD_SYNC: u8 = 0x0E;
 
 pub const INPUT_GAMEPAD_STATE: u8 = 0x01;
 pub const INPUT_MOUSE_EVENT: u8 = 0x03;

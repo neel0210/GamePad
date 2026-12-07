@@ -234,6 +234,22 @@ class RemoteSessionClient @Inject constructor(
         }
     }
 
+    fun sendClipboard(text: String) {
+        val sock = udpSocket ?: return
+        val addr = hostAddress ?: return
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        if (bytes.isEmpty() || bytes.size > 1200) return
+        scope.launch(inputDispatcher) {
+            val seq = ++controlSeq
+            val nowUs = System.nanoTime() / 1000L
+            val hdr = PacketHeader(Channel.CONTROL, ControlMsg.CLIPBOARD_SYNC, 0, seq, nowUs, bytes.size)
+            val bb = ByteBuffer.allocate(ProtocolConstants.HEADER_SIZE + bytes.size).order(ByteOrder.BIG_ENDIAN)
+            hdr.writeTo(bb)
+            bb.put(bytes)
+            sendProtectedUdp(sock, addr, hostPort, bb.array())
+        }
+    }
+
     private fun sendClockSyncPing() {
         val sock = udpSocket ?: return
         val addr = hostAddress ?: return

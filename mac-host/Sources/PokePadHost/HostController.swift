@@ -48,12 +48,22 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     }
     @Published public var resolution720p: Bool = true
     @Published public var audioEnabled: Bool = true
+    @Published public var inputOnlyMode: Bool = true {
+        didSet {
+            if inputOnlyMode {
+                Task { await captureService.stopCapture() }
+            }
+        }
+    }
     @Published public var selectedEmulator: EmulatorId = .nxplay {
         didSet {
-            inputInjector.activeProfile = .defaultProfile(for: selectedEmulator)
+            let loaded = KeyMapProfile.loadSaved(for: selectedEmulator)
+            activeKeyMap = loaded
+            inputInjector.activeProfile = loaded
             HostLogger.shared.log("Keymap switched to \(selectedEmulator.rawValue)")
         }
     }
+    @Published public var activeKeyMap: KeyMapProfile = .loadSaved(for: .nxplay)
 
     public let advertiser = HostDiscoveryAdvertiser()
     public let captureService = ScreenCaptureService()
@@ -76,6 +86,7 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
 
     public init() {
         captureService.delegate = self
+        inputInjector.activeProfile = activeKeyMap
         refreshPairedDevices()
         installEmergencyHotkey()
         startHealthTimer()
@@ -173,6 +184,13 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
                 }
             }
         }
+        advertiser.onClipboardSync = { text in
+            DispatchQueue.main.async {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                HostLogger.shared.log("Synced \(text.count) chars to Mac clipboard")
+            }
+        }
         advertiser.onDecryptError = { [weak self] peerIp in
             guard let self else { return }
             DispatchQueue.main.async {
@@ -231,6 +249,21 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
         }
         HostLogger.shared.log("Authenticated session started for \(deviceName)")
         return true
+    }
+
+    public func updateKeyBinding(button: GamepadButton, keyCode: UInt16) {
+        var next = activeKeyMap
+        next.bindings[button.rawValue] = keyCode
+        activeKeyMap = next
+        inputInjector.activeProfile = next
+        KeyMapProfile.save(next)
+    }
+
+    public func resetKeyMap() {
+        let reset = KeyMapProfile.reset(for: selectedEmulator)
+        activeKeyMap = reset
+        inputInjector.activeProfile = reset
+        HostLogger.shared.log("Reset keymap for \(selectedEmulator.rawValue)")
     }
 
     public func revokeDevice(id: String) {

@@ -34,6 +34,7 @@ public enum ControlMsg {
     public static let heartbeat: UInt8 = 0x0B
     public static let disconnect: UInt8 = 0x0C
     public static let keyframeRequest: UInt8 = 0x0D
+    public static let clipboardSync: UInt8 = 0x0E
 }
 
 public enum InputMsg {

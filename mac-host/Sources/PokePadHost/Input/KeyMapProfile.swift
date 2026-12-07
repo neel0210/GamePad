@@ -30,6 +30,37 @@ public enum GamepadButton: Int, CaseIterable, Codable, Sendable {
     case saveState = 17, loadState = 18, screenshot = 19, menu = 20
 
     public var bitMask: UInt32 { UInt32(1) << UInt32(rawValue) }
+
+    public var label: String {
+        switch self {
+        case .a: return "A"
+        case .b: return "B"
+        case .x: return "X"
+        case .y: return "Y"
+        case .l: return "L"
+        case .r: return "R"
+        case .zl: return "ZL"
+        case .zr: return "ZR"
+        case .start: return "Start (+)"
+        case .select: return "Select (-)"
+        case .home: return "Home"
+        case .dpadUp: return "D-Pad Up"
+        case .dpadDown: return "D-Pad Down"
+        case .dpadLeft: return "D-Pad Left"
+        case .dpadRight: return "D-Pad Right"
+        case .l3: return "L3"
+        case .r3: return "R3"
+        case .saveState: return "Save State"
+        case .loadState: return "Load State"
+        case .screenshot: return "Screenshot"
+        case .menu: return "Menu"
+        }
+    }
+
+    public static let editableButtons: [GamepadButton] = [
+        .a, .b, .x, .y, .l, .r, .zl, .zr, .start, .select,
+        .dpadUp, .dpadDown, .dpadLeft, .dpadRight
+    ]
 }
 
 public struct KeyMapProfile: Codable, Equatable, Sendable {
@@ -85,4 +116,47 @@ public struct KeyMapProfile: Codable, Equatable, Sendable {
         }
         return KeyMapProfile(emulator: emulator, bindings: map)
     }
+
+    private static func storageKey(for emulator: EmulatorId) -> String {
+        "pokepad.keymap.\(emulator.rawValue)"
+    }
+
+    public static func loadSaved(for emulator: EmulatorId) -> KeyMapProfile {
+        if let data = UserDefaults.standard.data(forKey: storageKey(for: emulator)),
+           let decoded = try? JSONDecoder().decode(KeyMapProfile.self, from: data),
+           decoded.emulator == emulator {
+            return decoded
+        }
+        return defaultProfile(for: emulator)
+    }
+
+    public static func save(_ profile: KeyMapProfile) {
+        if let data = try? JSONEncoder().encode(profile) {
+            UserDefaults.standard.set(data, forKey: storageKey(for: profile.emulator))
+        }
+    }
+
+    public static func reset(for emulator: EmulatorId) -> KeyMapProfile {
+        UserDefaults.standard.removeObject(forKey: storageKey(for: emulator))
+        return defaultProfile(for: emulator)
+    }
+
+    public static let selectableKeys: [(label: String, code: UInt16)] = [
+        ("A", UInt16(kVK_ANSI_A)), ("B", UInt16(kVK_ANSI_B)), ("C", UInt16(kVK_ANSI_C)),
+        ("D", UInt16(kVK_ANSI_D)), ("E", UInt16(kVK_ANSI_E)), ("F", UInt16(kVK_ANSI_F)),
+        ("G", UInt16(kVK_ANSI_G)), ("H", UInt16(kVK_ANSI_H)), ("I", UInt16(kVK_ANSI_I)),
+        ("J", UInt16(kVK_ANSI_J)), ("K", UInt16(kVK_ANSI_K)), ("L", UInt16(kVK_ANSI_L)),
+        ("M", UInt16(kVK_ANSI_M)), ("N", UInt16(kVK_ANSI_N)), ("O", UInt16(kVK_ANSI_O)),
+        ("P", UInt16(kVK_ANSI_P)), ("Q", UInt16(kVK_ANSI_Q)), ("R", UInt16(kVK_ANSI_R)),
+        ("S", UInt16(kVK_ANSI_S)), ("T", UInt16(kVK_ANSI_T)), ("U", UInt16(kVK_ANSI_U)),
+        ("V", UInt16(kVK_ANSI_V)), ("W", UInt16(kVK_ANSI_W)), ("X", UInt16(kVK_ANSI_X)),
+        ("Y", UInt16(kVK_ANSI_Y)), ("Z", UInt16(kVK_ANSI_Z)),
+        ("1", UInt16(kVK_ANSI_1)), ("2", UInt16(kVK_ANSI_2)), ("3", UInt16(kVK_ANSI_3)),
+        ("4", UInt16(kVK_ANSI_4)),
+        ("Up", UInt16(kVK_UpArrow)), ("Down", UInt16(kVK_DownArrow)),
+        ("Left", UInt16(kVK_LeftArrow)), ("Right", UInt16(kVK_RightArrow)),
+        ("Return", UInt16(kVK_Return)), ("Tab", UInt16(kVK_Tab)),
+        ("Shift", UInt16(kVK_Shift)), ("Space", UInt16(kVK_Space)),
+        ("F1", UInt16(kVK_F1)), ("F2", UInt16(kVK_F2)), ("F12", UInt16(kVK_F12))
+    ]
 }

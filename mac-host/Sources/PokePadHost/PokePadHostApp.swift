@@ -1015,8 +1015,32 @@ struct SettingsTabView: View {
                         Text(mode.rawValue).tag(mode)
                     }
                 }
+                if captureService.selectedMode == .window {
+                    HStack(spacing: 8) {
+                        Picker("Target Window", selection: $captureService.selectedWindowID) {
+                            Text("Auto (First Emulator)").tag(Optional<CGWindowID>.none)
+                            ForEach(captureService.availableWindows) { win in
+                                Text("\(win.appName) — \(win.title) (\(win.width)x\(win.height))")
+                                    .tag(Optional(win.id))
+                            }
+                        }
+                        Button("Refresh") {
+                            Task { await captureService.refreshAvailableWindows() }
+                        }
+                        .font(.caption)
+                    }
+                }
+                Toggle("Input-Only Mode (0% Capture CPU/GPU)", isOn: $controller.inputOnlyMode)
                 Toggle("720p (Off = 1080p)", isOn: $controller.resolution720p)
-                Toggle("Stream Audio (Opus)", isOn: $controller.audioEnabled)
+                HStack(spacing: 8) {
+                    Toggle("Stream Audio (Opus)", isOn: $controller.audioEnabled)
+                    Spacer()
+                    PillBadge(
+                        text: controller.audioEncoder.isOpusAvailable ? "Opus Ready" : "Opus Missing (brew install opus)",
+                        fg: controller.audioEncoder.isOpusAvailable ? PokeTheme.statusGreen : PokeTheme.pokeGold,
+                        bg: PokeTheme.cardInset
+                    )
+                }
                 HStack {
                     Text("Bitrate: \(Int(controller.bitrateMbps)) Mbps")
                     Slider(value: $controller.bitrateMbps, in: 2...20, step: 1)
@@ -1025,9 +1049,14 @@ struct SettingsTabView: View {
                 Toggle("Launch at login", isOn: $powerLogin.launchAtLogin)
 
                 Divider()
-                Text("KEYMAP PRESET")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(PokeTheme.pokeGold)
+                HStack {
+                    Text("KEYMAP PRESET & CUSTOM BINDINGS")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(PokeTheme.pokeGold)
+                    Spacer()
+                    Button("Reset Defaults") { controller.resetKeyMap() }
+                        .font(.caption)
+                }
                 Picker("Emulator", selection: $controller.selectedEmulator) {
                     ForEach(EmulatorId.allCases) { emu in
                         Text(emu.rawValue).tag(emu)
@@ -1036,6 +1065,59 @@ struct SettingsTabView: View {
                 Text(controller.selectedEmulator.hint)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundColor(PokeTheme.textMuted)
+
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+                    ForEach(GamepadButton.editableButtons, id: \.rawValue) { btn in
+                        let currentCode = controller.activeKeyMap.bindings[btn.rawValue] ?? KeyMapProfile.selectableKeys[0].code
+                        HStack {
+                            Text(btn.label)
+                                .font(.caption.bold())
+                                .frame(width: 78, alignment: .leading)
+                            Picker("", selection: Binding(
+                                get: { currentCode },
+                                set: { controller.updateKeyBinding(button: btn, keyCode: $0) }
+                            )) {
+                                ForEach(KeyMapProfile.selectableKeys, id: \.code) { key in
+                                    Text(key.label).tag(key.code)
+                                }
+                            }
+                            .labelsHidden()
+                        }
+                        .padding(6)
+                        .background(PokeTheme.cardInset)
+                        .cornerRadius(6)
+                    }
+                }
+
+                Divider()
+                HStack {
+                    Text("TRUSTED DEVICES (\(controller.pairedDevices.count))")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(PokeTheme.pokeGold)
+                    Spacer()
+                    Button("Refresh") { controller.refreshPairedDevices() }
+                        .font(.caption)
+                }
+                if controller.pairedDevices.isEmpty {
+                    Text("No paired phones saved in Keychain.")
+                        .font(.caption)
+                        .foregroundColor(PokeTheme.textMuted)
+                } else {
+                    ForEach(controller.pairedDevices) { dev in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(dev.name).font(.caption.bold()).foregroundColor(PokeTheme.textPrimary)
+                                Text(dev.id).font(.system(size: 10, design: .monospaced)).foregroundColor(PokeTheme.textMuted)
+                            }
+                            Spacer()
+                            Button("Revoke") { controller.revokeDevice(id: dev.id) }
+                                .font(.caption)
+                        }
+                        .padding(6)
+                        .background(PokeTheme.cardInset)
+                        .cornerRadius(6)
+                    }
+                }
 
                 Divider()
                 Text("MACOS PERMISSIONS")
@@ -1056,6 +1138,9 @@ struct SettingsTabView: View {
                 }
                 Spacer(minLength: 4)
             }
+        }
+        .task {
+            await captureService.refreshAvailableWindows()
         }
     }
 }

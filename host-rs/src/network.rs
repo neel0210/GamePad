@@ -11,8 +11,8 @@ use crate::crypto::{build_nonce, decrypt, derive_session_key, encrypt, generate_
 use crate::input::{compose_effective_buttons, InputInjector, KeymapProfile, MouseInput};
 use crate::protocol::{
     GamepadState, PacketHeader, CH_CONTROL, CH_INPUT, FLAG_ENCRYPTED, HEADER_SIZE,
-    INPUT_GAMEPAD_STATE, INPUT_MOUSE_EVENT, MSG_CLOCK_SYNC_PING, MSG_CLOCK_SYNC_PONG,
-    MSG_PAIR_CHALLENGE, MSG_PAIR_REQUEST, MSG_PAIR_RESULT,
+    INPUT_GAMEPAD_STATE, INPUT_MOUSE_EVENT, MSG_CLIPBOARD_SYNC, MSG_CLOCK_SYNC_PING,
+    MSG_CLOCK_SYNC_PONG, MSG_PAIR_CHALLENGE, MSG_PAIR_REQUEST, MSG_PAIR_RESULT,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +55,10 @@ pub struct SharedHostState {
     pub ping_packets: u64,
     pub bytes_received: u64,
     pub decrypt_errors: u64,
+    pub launch_at_login: bool,
+    pub trusted_devices: Vec<String>,
+    pub latest_clipboard: Option<String>,
+    pub clipboard_seq: u64,
     pub logs: Vec<String>,
 }
 
@@ -101,6 +105,10 @@ impl SharedHostState {
             ping_packets: 0,
             bytes_received: 0,
             decrypt_errors: 0,
+            launch_at_login: false,
+            trusted_devices: Vec::new(),
+            latest_clipboard: None,
+            clipboard_seq: 0,
             logs: vec![init_log],
         }
     }
@@ -473,6 +481,13 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
                 st.last_mouse_dy = dy;
                 st.last_mouse_at = Some(Instant::now());
                 st.record_packet(peer_ip, peer_port, len);
+            }
+        } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_CLIPBOARD_SYNC && !payload.is_empty() {
+            if let Ok(text) = std::str::from_utf8(&payload) {
+                let mut st = shared.lock().unwrap();
+                st.clipboard_seq += 1;
+                st.latest_clipboard = Some(text.to_string());
+                st.push_log(format!("Synced {} chars to clipboard", text.len()));
             }
         } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_CLOCK_SYNC_PING && payload.len() >= 8 {
             {
