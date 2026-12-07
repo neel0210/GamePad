@@ -17,6 +17,7 @@ import platform
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -54,6 +55,50 @@ def default_log(level: str, msg: str) -> None:
     print(f"{prefix}{msg}", file=stream, flush=True)
 
 
+class TaskCancelledError(Exception):
+    """Raised when the user stops a running build task."""
+
+
+def _terminate_proc_tree(proc: subprocess.Popen[str]) -> None:
+    """Terminate a subprocess and all of its children (process group on POSIX)."""
+    try:
+        if proc.poll() is not None:
+            return
+        if SYSTEM == "Windows":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            if proc.poll() is None:
+                proc.kill()
+        else:
+            try:
+                pgid = os.getpgid(proc.pid)
+                os.killpg(pgid, signal.SIGTERM)
+            except ProcessLookupError:
+                return
+            try:
+                proc.wait(timeout=0.6)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    finally:
+        if proc.stdout is not None:
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass
+
+
 def run_stream(
     cmd: list[str],
     cwd: Path | None = None,
@@ -75,15 +120,21 @@ def run_stream(
         encoding="utf-8",
         errors="replace",
         bufsize=1,
+        start_new_session=(SYSTEM != "Windows"),
     )
-    if proc_cb:
-        proc_cb(proc)
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        log("OUT", line.rstrip("\r\n"))
-    rc = proc.wait()
-    if proc_cb:
-        proc_cb(None)
+    try:
+        if proc_cb:
+            proc_cb(proc)
+        assert proc.stdout is not None
+        try:
+            for line in proc.stdout:
+                log("OUT", line.rstrip("\r\n"))
+        except ValueError:
+            pass
+        rc = proc.wait()
+    finally:
+        if proc_cb:
+            proc_cb(None)
     if check and rc != 0:
         raise subprocess.CalledProcessError(rc, cmd)
     return rc
@@ -824,6 +875,8 @@ def launch_gui() -> None:
             self.name = name
             self.fn = fn
             self.proc: subprocess.Popen[str] | None = None
+            self._proc_lock = threading.Lock()
+            self._cancelled = threading.Event()
 
         def run(self) -> None:
             t0 = time.monotonic()
@@ -834,18 +887,38 @@ def launch_gui() -> None:
                     self._set_proc,
                 )
                 dt = int(time.monotonic() - t0)
-                self.log_sig.emit("OK", f"=== Finished: {self.name} ({dt}s) ===")
-                self.finished_sig.emit(True, f"Done ({dt}s)")
+                if self._cancelled.is_set():
+                    self.log_sig.emit("WARN", f"=== Stopped: {self.name} ({dt}s) ===")
+                    self.finished_sig.emit(False, "Stopped")
+                else:
+                    self.log_sig.emit("OK", f"=== Finished: {self.name} ({dt}s) ===")
+                    self.finished_sig.emit(True, f"Done ({dt}s)")
+            except TaskCancelledError:
+                dt = int(time.monotonic() - t0)
+                self.log_sig.emit("WARN", f"=== Stopped: {self.name} ({dt}s) ===")
+                self.finished_sig.emit(False, "Stopped")
             except Exception as exc:
-                self.log_sig.emit("ERR", f"Failed: {exc}")
-                self.finished_sig.emit(False, "Failed")
+                dt = int(time.monotonic() - t0)
+                if self._cancelled.is_set():
+                    self.log_sig.emit("WARN", f"=== Stopped: {self.name} ({dt}s) ===")
+                    self.finished_sig.emit(False, "Stopped")
+                else:
+                    self.log_sig.emit("ERR", f"Failed: {exc}")
+                    self.finished_sig.emit(False, "Failed")
 
         def _set_proc(self, proc: subprocess.Popen[str] | None) -> None:
-            self.proc = proc
+            if proc is not None and self._cancelled.is_set():
+                _terminate_proc_tree(proc)
+                raise TaskCancelledError("Task stopped by user")
+            with self._proc_lock:
+                self.proc = proc
 
         def stop(self) -> None:
-            if self.proc and self.proc.poll() is None:
-                self.proc.terminate()
+            self._cancelled.set()
+            with self._proc_lock:
+                proc = self.proc
+            if proc is not None:
+                threading.Thread(target=_terminate_proc_tree, args=(proc,), daemon=True).start()
 
     class LogcatWorker(QObject):
         line_sig = Signal(str, str)
@@ -1277,8 +1350,11 @@ def launch_gui() -> None:
 
         def _stop_build(self) -> None:
             if self.build_worker:
+                self.stop_btn.setEnabled(False)
+                self.status_pill.setText("● Stopping...")
+                self.status_pill.setStyleSheet("color: #FFCA28;")
                 self.build_worker.stop()
-                self._append_log(self.build_console, True, "WARN", "Terminated active process.")
+                self._append_log(self.build_console, True, "WARN", "Stopping task and child processes...")
 
         def _refresh_devices(self) -> None:
             adb = resolve_adb()
