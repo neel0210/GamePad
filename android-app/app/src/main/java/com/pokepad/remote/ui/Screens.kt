@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,6 +65,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -618,110 +621,191 @@ fun RemoteViewScreen(
         if (showCheatDialog) {
             var cheatName by remember { mutableStateOf("") }
             var cheatValue by remember { mutableStateOf("") }
-            AlertDialog(
+            var cheatTab by remember { mutableStateOf(0) } // 0 = Saved, 1 = Add
+            Dialog(
                 onDismissRequest = { showCheatDialog = false },
-                containerColor = PokePalette.CardSurface,
-                title = {
-                    Text(
-                        "Cheat Codes",
-                        color = PokePalette.PokeGold,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                text = {
-                    Column(
-                        modifier = Modifier.verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .fillMaxHeight(0.88f)
+                        .background(PokePalette.CardSurface, RoundedCornerShape(16.dp))
+                        .border(1.dp, PokePalette.CardBorder, RoundedCornerShape(16.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Header + Tab Switcher
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedTextField(
-                            value = cheatName,
-                            onValueChange = { cheatName = it },
-                            label = { Text("Cheat Name (e.g. Rare Candy)", maxLines = 1) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = cheatValue,
-                            onValueChange = { cheatValue = it },
-                            label = { Text("Cheat Code / Value", maxLines = 1) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PokeballBadge(size = 20.dp)
+                            Text(
+                                text = "Cheat Codes",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = PokePalette.PokeGold,
+                                fontWeight = FontWeight.Bold
+                            )
+                            FilterChip(
+                                selected = cheatTab == 0,
+                                onClick = { cheatTab = 0 },
+                                label = { Text("Saved (${cheatCodes.size} • ${cheatCodes.count { it.active }} on)", maxLines = 1) }
+                            )
+                            FilterChip(
+                                selected = cheatTab == 1,
+                                onClick = { cheatTab = 1 },
+                                label = { Text("+ Add New", maxLines = 1) }
+                            )
+                        }
                         Button(
-                            enabled = cheatName.isNotBlank() && cheatValue.isNotBlank(),
-                            onClick = {
-                                viewModel.addCheatCode(cheatName, cheatValue)
-                                cheatName = ""
-                                cheatValue = ""
-                            },
+                            onClick = { showCheatDialog = false },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = PokePalette.PokeRedBtn,
                                 contentColor = Color.White
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Add & Activate")
-                        }
-                        if (cheatCodes.isNotEmpty()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "Saved Cheats (${cheatCodes.count { it.active }} active)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = PokePalette.PokeGold
                             )
-                            cheatCodes.forEach { cheat ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(PokePalette.CardInset, RoundedCornerShape(8.dp))
-                                        .border(
-                                            1.dp,
-                                            if (cheat.active) PokePalette.PokeEmerald else PokePalette.CardBorder,
-                                            RoundedCornerShape(8.dp)
-                                        )
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = cheat.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = PokePalette.TextPrimary,
-                                            maxLines = 1
-                                        )
-                                        Text(
-                                            text = cheat.code,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (cheat.active) PokePalette.PokeEmeraldBright else PokePalette.TextMuted,
-                                            maxLines = 1
-                                        )
-                                    }
+                        ) {
+                            Text("Done", maxLines = 1)
+                        }
+                    }
+
+                    if (cheatTab == 0) {
+                        // Full-width Saved Cheats Page
+                        if (cheatCodes.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .background(PokePalette.CardInset, RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "No saved cheats yet — tap + Add New",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = PokePalette.TextMuted
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(cheatCodes, key = { it.id }) { cheat ->
                                     Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(PokePalette.CardInset, RoundedCornerShape(10.dp))
+                                            .border(
+                                                1.dp,
+                                                if (cheat.active) PokePalette.PokeEmerald else PokePalette.CardBorder,
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        OutlinedButton(onClick = { clipboard.setText(AnnotatedString(cheat.code)) }) {
-                                            Text("Copy", maxLines = 1)
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = cheat.name,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = PokePalette.TextPrimary,
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = if (cheat.active) "ENABLED" else "OFF",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (cheat.active) PokePalette.PokeEmeraldBright else PokePalette.TextMuted
+                                                )
+                                            }
+                                            Text(
+                                                text = cheat.code,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (cheat.active) PokePalette.PokeEmeraldBright else PokePalette.TextMuted,
+                                                maxLines = 1
+                                            )
                                         }
-                                        Switch(
-                                            checked = cheat.active,
-                                            onCheckedChange = { viewModel.toggleCheatCode(cheat.id) }
-                                        )
-                                        OutlinedButton(onClick = { viewModel.removeCheatCode(cheat.id) }) {
-                                            Text("Del", maxLines = 1)
+                                        Spacer(Modifier.width(10.dp))
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            OutlinedButton(onClick = { clipboard.setText(AnnotatedString(cheat.code)) }) {
+                                                Text("Copy", maxLines = 1)
+                                            }
+                                            OutlinedButton(onClick = { viewModel.removeCheatCode(cheat.id) }) {
+                                                Text("Del", maxLines = 1)
+                                            }
+                                            Switch(
+                                                checked = cheat.active,
+                                                onCheckedChange = { viewModel.toggleCheatCode(cheat.id) }
+                                            )
                                         }
                                     }
                                 }
                             }
                         }
+                    } else {
+                        // Add Cheat Page
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .background(PokePalette.CardInset, RoundedCornerShape(12.dp))
+                                .border(1.dp, PokePalette.CardBorder, RoundedCornerShape(12.dp))
+                                .padding(14.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = cheatName,
+                                onValueChange = { cheatName = it },
+                                label = { Text("Cheat Name (e.g. Rare Candy)", maxLines = 1) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = cheatValue,
+                                onValueChange = { cheatValue = it },
+                                label = { Text("Cheat Code / Value", maxLines = 1) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                enabled = cheatName.isNotBlank() && cheatValue.isNotBlank(),
+                                onClick = {
+                                    viewModel.addCheatCode(cheatName, cheatValue)
+                                    cheatName = ""
+                                    cheatValue = ""
+                                    cheatTab = 0
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PokePalette.PokeRedBtn,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Add & Activate", maxLines = 1)
+                            }
+                        }
                     }
-                },
-                confirmButton = {
-                    Button(onClick = { showCheatDialog = false }) { Text("Done") }
                 }
-            )
+            }
         }
 
         if (showRemoteSettings) {
