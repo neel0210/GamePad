@@ -7,15 +7,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +45,7 @@ import com.pokepad.remote.ui.RemoteViewScreen
 import com.pokepad.remote.ui.SettingsScreen
 import com.pokepad.remote.ui.TroubleshootingScreen
 import com.pokepad.remote.ui.theme.PokePadTheme
+import com.pokepad.remote.ui.theme.PokePalette
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
@@ -90,21 +94,32 @@ fun PokePadApp(viewModel: MainViewModel = hiltViewModel()) {
         currentRoute?.startsWith("pairing") != true
 
     Scaffold(
+        containerColor = PokePalette.BgDeep,
         bottomBar = {
             if (showBottomBar) {
-                NavigationBar {
-                    topTabs.forEach { (tab, icon) ->
-                        NavigationBarItem(
-                            selected = currentRoute == tab.route,
-                            onClick = {
-                                navController.navigate(tab.route) {
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = { Icon(icon, contentDescription = tab.label) },
-                            label = { Text(tab.label, maxLines = 1) }
-                        )
+                Column {
+                    HorizontalDivider(color = PokePalette.CardBorder)
+                    NavigationBar(containerColor = PokePalette.HeaderBg) {
+                        topTabs.forEach { (tab, icon) ->
+                            NavigationBarItem(
+                                selected = currentRoute == tab.route,
+                                onClick = {
+                                    navController.navigate(tab.route) {
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = PokePalette.PokeRed,
+                                    selectedTextColor = PokePalette.PokeGold,
+                                    indicatorColor = PokePalette.PokeRed.copy(alpha = 0.16f),
+                                    unselectedIconColor = PokePalette.TextMuted,
+                                    unselectedTextColor = PokePalette.TextMuted
+                                ),
+                                icon = { Icon(icon, contentDescription = tab.label) },
+                                label = { Text(tab.label, maxLines = 1) }
+                            )
+                        }
                     }
                 }
             }
