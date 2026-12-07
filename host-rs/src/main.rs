@@ -124,7 +124,7 @@ impl eframe::App for PokePadHostApp {
                     .inner_margin(16.0),
             )
             .show(ctx, |ui| {
-                if !crate::input::is_accessibility_trusted() {
+                if cfg!(target_os = "macos") && !crate::input::is_accessibility_trusted() {
                     egui::Frame::NONE
                         .fill(CARD_SURFACE)
                         .stroke(egui::Stroke::new(1.0_f32, POKE_GOLD))
@@ -133,12 +133,32 @@ impl eframe::App for PokePadHostApp {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    egui::RichText::new("Accessibility permission required for key injection on macOS.")
+                                    egui::RichText::new("Accessibility permission required for key & click injection.")
                                         .size(12.0)
                                         .strong()
                                         .color(POKE_GOLD),
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.add(egui::Button::new("Reset Old Entries").corner_radius(8.0)).clicked() {
+                                        let ok = crate::input::reset_old_accessibility_entries();
+                                        let mut st = self.shared.lock().unwrap();
+                                        st.reinit_injector = true;
+                                        st.push_log(if ok {
+                                            "Reset old Accessibility TCC entries; re-enable in Settings".to_string()
+                                        } else {
+                                            "tccutil reset failed; remove old entries manually in Settings".to_string()
+                                        });
+                                    }
+                                    if ui.add(egui::Button::new("↻ Refresh").corner_radius(8.0)).clicked() {
+                                        let granted = crate::input::is_accessibility_trusted();
+                                        let mut st = self.shared.lock().unwrap();
+                                        st.reinit_injector = true;
+                                        st.push_log(if granted {
+                                            "Accessibility verified: GRANTED".to_string()
+                                        } else {
+                                            "Accessibility verified: NOT GRANTED".to_string()
+                                        });
+                                    }
                                     if ui.add(egui::Button::new("Grant Accessibility").corner_radius(8.0)).clicked() {
                                         crate::input::request_accessibility_prompt();
                                     }
@@ -253,6 +273,38 @@ impl eframe::App for PokePadHostApp {
                                 st.connected_peer = None;
                                 st.last_buttons = 0;
                                 st.push_log("Session disconnected".to_string());
+                            }
+                            if cfg!(target_os = "macos") {
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    let granted = crate::input::is_accessibility_trusted();
+                                    let (lbl, col) = if granted {
+                                        ("✓ Accessibility OK", STATUS_GREEN)
+                                    } else {
+                                        ("⚠ Accessibility Off", POKE_RED)
+                                    };
+                                    pill_badge(ui, lbl, col, CARD_INSET);
+                                    if ui.add(egui::Button::new("↻ Refresh").corner_radius(8.0)).clicked() {
+                                        let ok = crate::input::is_accessibility_trusted();
+                                        let mut st = self.shared.lock().unwrap();
+                                        st.reinit_injector = true;
+                                        st.push_log(if ok {
+                                            "Accessibility verified: GRANTED".to_string()
+                                        } else {
+                                            "Accessibility verified: NOT GRANTED".to_string()
+                                        });
+                                    }
+                                    if ui.add(egui::Button::new("Reset Old Entries").corner_radius(8.0)).clicked() {
+                                        let ok = crate::input::reset_old_accessibility_entries();
+                                        let mut st = self.shared.lock().unwrap();
+                                        st.reinit_injector = true;
+                                        st.push_log(if ok {
+                                            "Reset old Accessibility TCC entries".to_string()
+                                        } else {
+                                            "tccutil reset failed".to_string()
+                                        });
+                                    }
+                                });
                             }
                         });
 

@@ -162,7 +162,8 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
         }
     }
 
-    public func recordMouseInput(dx: Int16, dy: Int16) {
+    public func recordMouseInput(action: UInt8 = 0, button: UInt8 = 1, dx: Int16, dy: Int16, scrollX: Int16 = 0, scrollY: Int16 = 0) {
+        inputInjector.postMouseEvent(action: action, button: button, dx: dx, dy: dy, scrollX: scrollX, scrollY: scrollY)
         DispatchQueue.main.async {
             let now = Date()
             self.mouseEventCount &+= 1

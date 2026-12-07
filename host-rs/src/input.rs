@@ -79,6 +79,29 @@ pub fn request_accessibility_prompt() {
     }
 }
 
+pub fn reset_old_accessibility_entries() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let mut ok = true;
+        for bundle_id in ["com.pokepad.host.rs", "com.pokepad.host"] {
+            let status = std::process::Command::new("tccutil")
+                .args(["reset", "Accessibility", bundle_id])
+                .status();
+            if !status.map(|s| s.success()).unwrap_or(false) {
+                ok = false;
+            }
+        }
+        let _ = std::process::Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+            .spawn();
+        ok
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
 impl InputInjector {
     pub fn new() -> Self {
         let enigo = if is_accessibility_trusted() {
@@ -102,6 +125,10 @@ impl InputInjector {
         self.enigo.as_mut()
     }
 
+    pub fn reset_injector(&mut self) {
+        self.enigo = None;
+    }
+
     pub fn apply_gamepad(&mut self, buttons: u32, enabled: bool) {
         if !enabled {
             self.release_all();
@@ -117,6 +144,7 @@ impl InputInjector {
         self.prev_buttons = buttons;
         let Some(enigo) = self.enigo.as_mut() else { return };
 
+        let mut failed = false;
         for bit in 0..=20 {
             let mask = 1u32 << bit;
             if (changed & mask) != 0 {
@@ -126,31 +154,71 @@ impl InputInjector {
                     } else {
                         Direction::Release
                     };
-                    let _ = enigo.key(key, dir);
+                    if enigo.key(key, dir).is_err() {
+                        failed = true;
+                    }
                 }
             }
         }
+        if failed {
+            self.enigo = None;
+        }
     }
 
-    pub fn apply_mouse(&mut self, action: u8, button: u8, dx: i16, dy: i16, enabled: bool) {
+    pub fn apply_mouse(
+        &mut self,
+        action: u8,
+        button: u8,
+        dx: i16,
+        dy: i16,
+        scroll_x: i16,
+        scroll_y: i16,
+        enabled: bool,
+    ) {
         if !enabled {
             return;
         }
         let Some(enigo) = self.ensure_enigo() else { return };
-        match action {
-            0 => {
-                let _ = enigo.move_mouse(dx as i32, dy as i32, Coordinate::Rel);
+        let mut failed = false;
+        if dx != 0 || dy != 0 {
+            if enigo.move_mouse(dx as i32, dy as i32, Coordinate::Rel).is_err() {
+                failed = true;
             }
-            1 | 2 => {
-                let btn = match button {
-                    2 => Button::Right,
-                    3 => Button::Middle,
-                    _ => Button::Left,
-                };
-                let dir = if action == 1 { Direction::Press } else { Direction::Release };
-                let _ = enigo.button(btn, dir);
+        }
+        let btn = match button {
+            2 => Button::Right,
+            3 => Button::Middle,
+            _ => Button::Left,
+        };
+        match action {
+            0 => {}
+            1 => {
+                if enigo.button(btn, Direction::Press).is_err() {
+                    failed = true;
+                }
+            }
+            2 => {
+                if enigo.button(btn, Direction::Release).is_err() {
+                    failed = true;
+                }
+            }
+            3 => {
+                if enigo.button(btn, Direction::Click).is_err() {
+                    failed = true;
+                }
+            }
+            4 => {
+                if scroll_y != 0 && enigo.scroll(scroll_y as i32, enigo::Axis::Vertical).is_err() {
+                    failed = true;
+                }
+                if scroll_x != 0 && enigo.scroll(scroll_x as i32, enigo::Axis::Horizontal).is_err() {
+                    failed = true;
+                }
             }
             _ => {}
+        }
+        if failed {
+            self.enigo = None;
         }
     }
 

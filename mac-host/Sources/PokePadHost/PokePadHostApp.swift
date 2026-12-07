@@ -300,6 +300,18 @@ struct DashboardTwoColumnView: View {
                         }
                         .disabled(controller.connectedDeviceName == nil)
                     }
+
+                    HStack(spacing: 6) {
+                        PillBadge(
+                            text: controller.permissions.hasAccessibility ? "✓ Accessibility OK" : "⚠ Accessibility Off",
+                            fg: controller.permissions.hasAccessibility ? PokeTheme.statusGreen : PokeTheme.pokeRed,
+                            bg: PokeTheme.cardInset
+                        )
+                        Button("↻ Refresh") { controller.permissions.refresh(logResult: true) }
+                            .font(.caption)
+                        Button("Reset Old Entries") { controller.permissions.resetOldAccessibilityEntries() }
+                            .font(.caption)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
@@ -700,7 +712,9 @@ struct PermissionsBannerView: View {
                     .font(.caption)
             }
             Spacer()
-            Button("Refresh") { permissions.refresh() }
+            Button("Reset Old Entries") { permissions.resetOldAccessibilityEntries() }
+                .font(.caption)
+            Button("↻ Refresh") { permissions.refresh(logResult: true) }
                 .font(.caption)
         }
         .padding(8)

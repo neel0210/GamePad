@@ -92,7 +92,31 @@ public final class InputInjector {
         case 3: (isDown ? .otherMouseDown : .otherMouseUp, .center)
         default: (isDown ? .leftMouseDown : .leftMouseUp, .left)
         }
-        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: pos, mouseButton: btn)?
+        CGEvent(mouseEventSource: eventSource, mouseType: type, mouseCursorPosition: pos, mouseButton: btn)?
             .post(tap: .cghidEventTap)
+    }
+
+    public func postMouseEvent(action: UInt8, button: UInt8, dx: Int16, dy: Int16, scrollX: Int16 = 0, scrollY: Int16 = 0) {
+        guard isAuthenticatedSessionActive, isInjectionEnabled, AXIsProcessTrusted() else { return }
+        if dx != 0 || dy != 0 {
+            postMouseMove(dx: dx, dy: dy)
+        }
+        switch action {
+        case 1:
+            postMouseButton(button: button, isDown: true)
+        case 2:
+            postMouseButton(button: button, isDown: false)
+        case 3:
+            postMouseButton(button: button, isDown: true)
+            usleep(12_000)
+            postMouseButton(button: button, isDown: false)
+        case 4:
+            if scrollX != 0 || scrollY != 0 {
+                CGEvent(scrollWheelEvent2Source: eventSource, units: .pixel, wheelCount: 2, wheel1: Int32(scrollY), wheel2: Int32(scrollX), wheel3: 0)?
+                    .post(tap: .cghidEventTap)
+            }
+        default:
+            break
+        }
     }
 }

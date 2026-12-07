@@ -28,6 +28,7 @@ pub struct SharedHostState {
     pub lan_ip: String,
     pub host_name: String,
     pub injection_enabled: bool,
+    pub reinit_injector: bool,
     pub session_key: Option<[u8; 32]>,
     pub connected_peer: Option<String>,
     pub paired_at: Option<Instant>,
@@ -66,6 +67,7 @@ impl SharedHostState {
             lan_ip,
             host_name,
             injection_enabled: true,
+            reinit_injector: false,
             session_key: None,
             connected_peer: None,
             paired_at: None,
@@ -286,10 +288,17 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
             continue;
         }
         let Ok(hdr) = PacketHeader::decode(&buf[..len]) else { continue };
-        let (session_key, inj_enabled) = {
-            let st = shared.lock().unwrap();
-            (st.session_key, st.injection_enabled)
+        let (session_key, inj_enabled, reinit) = {
+            let mut st = shared.lock().unwrap();
+            let r = st.reinit_injector;
+            if r {
+                st.reinit_injector = false;
+            }
+            (st.session_key, st.injection_enabled, r)
         };
+        if reinit {
+            injector.reset_injector();
+        }
 
         let payload = if (hdr.flags & FLAG_ENCRYPTED) != 0 {
             let Some(key) = session_key else { continue };
@@ -327,7 +336,9 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
             } else if hdr.msg_type == INPUT_MOUSE_EVENT && payload.len() >= 10 {
                 let dx = i16::from_be_bytes([payload[2], payload[3]]);
                 let dy = i16::from_be_bytes([payload[4], payload[5]]);
-                injector.apply_mouse(payload[0], payload[1], dx, dy, inj_enabled);
+                let scroll_x = i16::from_be_bytes([payload[6], payload[7]]);
+                let scroll_y = i16::from_be_bytes([payload[8], payload[9]]);
+                injector.apply_mouse(payload[0], payload[1], dx, dy, scroll_x, scroll_y, inj_enabled);
                 let mut st = shared.lock().unwrap();
                 st.mouse_packets += 1;
                 st.input_packets += 1;
