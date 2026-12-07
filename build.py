@@ -191,22 +191,65 @@ def resolve_adb(env: dict[str, str] | None = None) -> str | None:
     return None
 
 
-def clean_all(log: LogFn = default_log) -> None:
-    log("INFO", "Cleaning build caches and artifacts...")
-    targets = [
-        ROOT_DIR / "android-app" / "build",
-        ROOT_DIR / "android-app" / "app" / "build",
-        ROOT_DIR / "android-app" / ".gradle",
-        ROOT_DIR / "host-rs" / "target",
-        ROOT_DIR / "host-rs" / "dist",
-        ROOT_DIR / "mac-host" / ".build",
-        ROOT_DIR / "mac-host" / "dist",
-    ]
+def _clean_dirs(targets: list[Path], label: str, log: LogFn = default_log) -> None:
+    log("INFO", f"Cleaning {label}...")
     for path in targets:
         if path.exists():
             shutil.rmtree(path, ignore_errors=True)
             log("INFO", f"Removed {path.relative_to(ROOT_DIR)}")
-    log("OK", "Clean complete.")
+    log("OK", f"Clean {label} complete.")
+
+
+def clean_android(log: LogFn = default_log) -> None:
+    _clean_dirs(
+        [
+            ROOT_DIR / "android-app" / "build",
+            ROOT_DIR / "android-app" / "app" / "build",
+            ROOT_DIR / "android-app" / ".gradle",
+        ],
+        "Android APK & Gradle caches",
+        log,
+    )
+
+
+def clean_windows_exe(log: LogFn = default_log) -> None:
+    _clean_dirs(
+        [
+            ROOT_DIR / "host-rs" / "target",
+            ROOT_DIR / "host-rs" / "dist",
+        ],
+        "Windows/Rust host caches",
+        log,
+    )
+
+
+def clean_macos_app(log: LogFn = default_log) -> None:
+    _clean_dirs(
+        [
+            ROOT_DIR / "mac-host" / ".build",
+            ROOT_DIR / "mac-host" / "dist",
+            ROOT_DIR / "host-rs" / "target",
+            ROOT_DIR / "host-rs" / "dist",
+        ],
+        "macOS .app & host caches",
+        log,
+    )
+
+
+def clean_all(log: LogFn = default_log) -> None:
+    _clean_dirs(
+        [
+            ROOT_DIR / "android-app" / "build",
+            ROOT_DIR / "android-app" / "app" / "build",
+            ROOT_DIR / "android-app" / ".gradle",
+            ROOT_DIR / "host-rs" / "target",
+            ROOT_DIR / "host-rs" / "dist",
+            ROOT_DIR / "mac-host" / ".build",
+            ROOT_DIR / "mac-host" / "dist",
+        ],
+        "all build caches and artifacts",
+        log,
+    )
 
 
 def install_apk_on_device(
@@ -1149,25 +1192,53 @@ def launch_gui() -> None:
             sb_lay.setContentsMargins(0, 0, 4, 0)
             sb_lay.setSpacing(10)
 
-            self._add_action_card(sb_lay, "ANDROID (GRADLE + ADB)", [
-                ("Build & Test Debug APK", lambda: self._start_task("Android Debug", lambda lg, p: build_android(False, False, False, False, lg, p))),
-                ("Build Debug + Release APK", lambda: self._start_task("Android Release", lambda lg, p: build_android(True, False, False, False, lg, p))),
-                ("Clean Install & ADB Test (Debug)", lambda: self._start_task("ADB Test Debug", lambda lg, p: build_android(False, True, True, True, lg, p))),
-                ("Clean Install & ADB Test (Release)", lambda: self._start_task("ADB Test Release", lambda lg, p: build_android(True, True, True, True, lg, p))),
-                ("Uninstall & Install Latest APK", lambda: self._start_task("Reinstall Latest APK", lambda lg, p: reinstall_latest_android(True, lg, p))),
-            ])
-            self._add_action_card(sb_lay, "DESKTOP HOSTS (RUST + SWIFT)", [
-                ("Build Windows .exe", lambda: self._start_task("Windows .exe", lambda lg, p: build_windows_exe(False, True, lg, p))),
-                ("Build & Launch Windows .exe", lambda: self._start_task("Launch .exe", lambda lg, p: build_windows_exe(True, True, lg, p))),
-                ("Build macOS .app", lambda: self._start_task("macOS .app", lambda lg, p: build_macos_app(False, lg, p))),
-                ("Build & Install macOS .app", lambda: self._start_task("Install .app", lambda lg, p: build_macos_app(True, lg, p))),
-                ("Build Linux Host (host-rs)", lambda: self._start_task("Linux Host", lambda lg, p: build_linux_host(False, lg, p))),
-            ])
-            self._add_action_card(sb_lay, "WORKSPACE", [
-                ("Build All Supported Targets", lambda: self._start_task("Build All", self._task_build_all)),
-                ("Clean & Build All", lambda: self._start_task("Clean + Build All", self._task_clean_build_all)),
-                ("Clean All Build Caches", lambda: self._start_task("Clean Caches", lambda lg, _p: clean_all(lg))),
-            ])
+            if SYSTEM == "Darwin":
+                self._add_action_card(sb_lay, "MACOS APP (.APP / .DMG)", [
+                    ("Build macOS .app", lambda: self._start_task("macOS .app", lambda lg, p: build_macos_app(False, lg, p))),
+                    ("Build & Install macOS .app", lambda: self._start_task("Install .app", lambda lg, p: build_macos_app(True, lg, p))),
+                ])
+                self._add_action_card(sb_lay, "CLEAN & WORKSPACE", [
+                    ("Clean & Build macOS .app", lambda: self._start_task("Clean + Build macOS", self._task_clean_build_all)),
+                    ("Clean macOS (.build / dist / target)", lambda: self._start_task("Clean macOS", lambda lg, _p: clean_macos_app(lg))),
+                    ("Clean All Build Caches", lambda: self._start_task("Clean All", lambda lg, _p: clean_all(lg))),
+                ])
+            elif SYSTEM == "Windows":
+                self._add_action_card(sb_lay, "ANDROID (GRADLE + ADB)", [
+                    ("Build & Test Debug APK", lambda: self._start_task("Android Debug", lambda lg, p: build_android(False, False, False, False, lg, p))),
+                    ("Build Debug + Release APK", lambda: self._start_task("Android Release", lambda lg, p: build_android(True, False, False, False, lg, p))),
+                    ("Clean Install & ADB Test (Debug)", lambda: self._start_task("ADB Test Debug", lambda lg, p: build_android(False, True, True, True, lg, p))),
+                    ("Clean Install & ADB Test (Release)", lambda: self._start_task("ADB Test Release", lambda lg, p: build_android(True, True, True, True, lg, p))),
+                    ("Uninstall & Install Latest APK", lambda: self._start_task("Reinstall Latest APK", lambda lg, p: reinstall_latest_android(True, lg, p))),
+                ])
+                self._add_action_card(sb_lay, "WINDOWS HOST (.EXE)", [
+                    ("Build Windows .exe", lambda: self._start_task("Windows .exe", lambda lg, p: build_windows_exe(False, True, lg, p))),
+                    ("Build & Launch Windows .exe", lambda: self._start_task("Launch .exe", lambda lg, p: build_windows_exe(True, True, lg, p))),
+                ])
+                self._add_action_card(sb_lay, "CLEAN & WORKSPACE", [
+                    ("Build APK + Windows .exe", lambda: self._start_task("Build All", self._task_build_all)),
+                    ("Clean & Build All", lambda: self._start_task("Clean + Build All", self._task_clean_build_all)),
+                    ("Clean Android (APK / Gradle)", lambda: self._start_task("Clean Android", lambda lg, _p: clean_android(lg))),
+                    ("Clean Windows .exe (target / dist)", lambda: self._start_task("Clean Windows .exe", lambda lg, _p: clean_windows_exe(lg))),
+                    ("Clean All Build Caches", lambda: self._start_task("Clean All", lambda lg, _p: clean_all(lg))),
+                ])
+            else:
+                self._add_action_card(sb_lay, "ANDROID (GRADLE + ADB)", [
+                    ("Build & Test Debug APK", lambda: self._start_task("Android Debug", lambda lg, p: build_android(False, False, False, False, lg, p))),
+                    ("Build Debug + Release APK", lambda: self._start_task("Android Release", lambda lg, p: build_android(True, False, False, False, lg, p))),
+                    ("Clean Install & ADB Test (Debug)", lambda: self._start_task("ADB Test Debug", lambda lg, p: build_android(False, True, True, True, lg, p))),
+                    ("Clean Install & ADB Test (Release)", lambda: self._start_task("ADB Test Release", lambda lg, p: build_android(True, True, True, True, lg, p))),
+                    ("Uninstall & Install Latest APK", lambda: self._start_task("Reinstall Latest APK", lambda lg, p: reinstall_latest_android(True, lg, p))),
+                ])
+                self._add_action_card(sb_lay, "LINUX HOST (RUST)", [
+                    ("Build Linux Host (host-rs)", lambda: self._start_task("Linux Host", lambda lg, p: build_linux_host(False, lg, p))),
+                ])
+                self._add_action_card(sb_lay, "CLEAN & WORKSPACE", [
+                    ("Build All Supported Targets", lambda: self._start_task("Build All", self._task_build_all)),
+                    ("Clean & Build All", lambda: self._start_task("Clean + Build All", self._task_clean_build_all)),
+                    ("Clean Android (APK / Gradle)", lambda: self._start_task("Clean Android", lambda lg, _p: clean_android(lg))),
+                    ("Clean Linux Host (target / dist)", lambda: self._start_task("Clean Linux Host", lambda lg, _p: clean_windows_exe(lg))),
+                    ("Clean All Build Caches", lambda: self._start_task("Clean All", lambda lg, _p: clean_all(lg))),
+                ])
             sb_lay.addStretch()
             scroll.setWidget(sb_inner)
             sb_wrap.addWidget(scroll)
@@ -1379,16 +1450,24 @@ def launch_gui() -> None:
                 editor.ensureCursorVisible()
 
         def _task_build_all(self, log: LogFn, proc_cb: Callable[[subprocess.Popen[str] | None], None]) -> None:
-            build_android(False, False, False, False, log, proc_cb)
-            if SYSTEM == "Windows":
-                build_windows_exe(False, True, log, proc_cb)
-            elif SYSTEM == "Darwin":
+            if SYSTEM == "Darwin":
                 build_macos_app(False, log, proc_cb)
-            elif SYSTEM == "Linux":
-                build_linux_host(False, log, proc_cb)
+            elif SYSTEM == "Windows":
+                build_android(False, False, False, False, log, proc_cb)
+                build_windows_exe(False, True, log, proc_cb)
+            else:
+                build_android(False, False, False, False, log, proc_cb)
+                if SYSTEM == "Linux":
+                    build_linux_host(False, log, proc_cb)
 
         def _task_clean_build_all(self, log: LogFn, proc_cb: Callable[[subprocess.Popen[str] | None], None]) -> None:
-            clean_all(log)
+            if SYSTEM == "Darwin":
+                clean_macos_app(log)
+            elif SYSTEM == "Windows":
+                clean_android(log)
+                clean_windows_exe(log)
+            else:
+                clean_all(log)
             self._task_build_all(log, proc_cb)
 
         def _start_task(self, name: str, fn: Callable[[LogFn, Callable[[subprocess.Popen[str] | None], None]], None]) -> None:
