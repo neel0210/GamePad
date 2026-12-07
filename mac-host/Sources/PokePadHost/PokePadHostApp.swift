@@ -74,7 +74,11 @@ struct MainHostWindowView: View {
                     logger: HostLogger.shared
                 )
             case .settings:
-                SettingsTabView(controller: controller)
+                SettingsTabView(
+                    controller: controller,
+                    captureService: controller.captureService,
+                    powerLogin: controller.powerLogin
+                )
                     .padding(14)
                     .background(PokeTheme.cardSurface)
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(PokeTheme.cardBorder, lineWidth: 1))
@@ -265,7 +269,7 @@ struct DashboardTwoColumnView: View {
         }
     }
 
-    private func logColor(_ entry: HostLogEntry) -> Color {
+    private func logColor(_ entry: LogEntry) -> Color {
         let lower = entry.message.lowercased()
         if lower.contains("started") || lower.contains("authenticated") {
             return PokeTheme.statusGreen
@@ -497,13 +501,15 @@ struct MenuBarQuickView: View {
 
 struct SettingsTabView: View {
     @ObservedObject var controller: HostController
+    @ObservedObject var captureService: ScreenCaptureService
+    @ObservedObject var powerLogin: PowerAndLoginManager
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("CAPTURE & STREAMING")
                 .font(.system(size: 11, weight: .bold))
                 .foregroundColor(PokeTheme.pokeGold)
-            Picker("Capture", selection: $controller.captureService.selectedMode) {
+            Picker("Capture", selection: $captureService.selectedMode) {
                 ForEach(CaptureMode.allCases) { mode in
                     Text(mode.rawValue).tag(mode)
                 }
@@ -514,8 +520,8 @@ struct SettingsTabView: View {
                 Text("Bitrate: \(Int(controller.bitrateMbps)) Mbps")
                 Slider(value: $controller.bitrateMbps, in: 2...20, step: 1)
             }
-            Toggle("Keep Mac awake while connected", isOn: $controller.powerLogin.keepAwakeWhileConnected)
-            Toggle("Launch at login", isOn: $controller.powerLogin.launchAtLogin)
+            Toggle("Keep Mac awake while connected", isOn: $powerLogin.keepAwakeWhileConnected)
+            Toggle("Launch at login", isOn: $powerLogin.launchAtLogin)
             Spacer()
         }
     }

@@ -582,7 +582,7 @@ def _bootstrap_venv_and_reexec() -> bool:
 
 def launch_gui() -> None:
     try:
-        from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, Signal
+        from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, Signal, Slot
         from PySide6.QtGui import (
             QColor,
             QFont,
@@ -1200,6 +1200,14 @@ def launch_gui() -> None:
             ed.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
             return ed
 
+        @Slot(str, str)
+        def _on_build_log(self, lvl: str, msg: str) -> None:
+            self._append_log(self.build_console, self.con_autoscroll.isChecked(), lvl, msg)
+
+        @Slot(str, str)
+        def _on_dev_log(self, lvl: str, msg: str) -> None:
+            self._append_log(self.dev_console, self.dev_autoscroll.isChecked(), lvl, msg)
+
         def _append_log(self, editor: QPlainTextEdit, autoscroll: bool, level: str, msg: str) -> None:
             palette = {
                 "INFO": "#60A5FA",
@@ -1246,8 +1254,8 @@ def launch_gui() -> None:
             self.build_worker = BuildWorker(name, fn)
             self.build_worker.moveToThread(self.build_thread)
             self.build_thread.started.connect(self.build_worker.run)
-            self.build_worker.log_sig.connect(lambda lvl, m: self._append_log(self.build_console, self.con_autoscroll.isChecked(), lvl, m))
-            self.build_worker.finished_sig.connect(self._on_task_done)
+            self.build_worker.log_sig.connect(self._on_build_log, Qt.ConnectionType.QueuedConnection)
+            self.build_worker.finished_sig.connect(self._on_task_done, Qt.ConnectionType.QueuedConnection)
             self.build_worker.finished_sig.connect(self.build_thread.quit)
             self.build_thread.start()
 
@@ -1325,7 +1333,7 @@ def launch_gui() -> None:
             self.logcat_worker = LogcatWorker(adb, self.filter_combo.currentText().strip())
             self.logcat_worker.moveToThread(self.logcat_thread)
             self.logcat_thread.started.connect(self.logcat_worker.run)
-            self.logcat_worker.line_sig.connect(lambda lvl, m: self._append_log(self.dev_console, self.dev_autoscroll.isChecked(), lvl, m))
+            self.logcat_worker.line_sig.connect(self._on_dev_log, Qt.ConnectionType.QueuedConnection)
             self.logcat_worker.stopped_sig.connect(self.logcat_thread.quit)
             self.logcat_thread.start()
 
