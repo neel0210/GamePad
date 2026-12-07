@@ -23,8 +23,12 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavType
@@ -81,6 +85,38 @@ fun PokePadApp(viewModel: MainViewModel = hiltViewModel()) {
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
     val connState by viewModel.connectionState.collectAsState()
+    var pendingOpenRemote by remember { mutableStateOf(false) }
+    var sawConnecting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(connState, currentRoute, pendingOpenRemote) {
+        if (currentRoute == NavRoute.Remote.route && connState != ConnectionState.CONNECTED) {
+            pendingOpenRemote = false
+            sawConnecting = false
+            if (!navController.popBackStack(NavRoute.Home.route, inclusive = false)) {
+                navController.navigate(NavRoute.Home.route) { launchSingleTop = true }
+            }
+        } else if (pendingOpenRemote) {
+            when (connState) {
+                ConnectionState.CONNECTED -> {
+                    pendingOpenRemote = false
+                    sawConnecting = false
+                    navController.navigate(NavRoute.Remote.route) {
+                        launchSingleTop = true
+                        popUpTo(NavRoute.Home.route)
+                    }
+                }
+                ConnectionState.CONNECTING, ConnectionState.RECONNECTING -> {
+                    sawConnecting = true
+                }
+                ConnectionState.DISCONNECTED -> {
+                    if (sawConnecting) {
+                        pendingOpenRemote = false
+                        sawConnecting = false
+                    }
+                }
+            }
+        }
+    }
 
     val topTabs = buildList {
         add(NavRoute.Home to Icons.Default.Home)
@@ -137,7 +173,14 @@ fun PokePadApp(viewModel: MainViewModel = hiltViewModel()) {
                     viewModel = viewModel,
                     onPairHost = { host -> navController.navigate(NavRoute.Pairing.create(host)) },
                     onOpenQrScanner = { navController.navigate(NavRoute.QrScanner.route) },
-                    onOpenRemote = { navController.navigate(NavRoute.Remote.route) },
+                    onOpenRemote = {
+                        if (connState == ConnectionState.CONNECTED) {
+                            navController.navigate(NavRoute.Remote.route) { launchSingleTop = true }
+                        } else {
+                            pendingOpenRemote = true
+                            sawConnecting = false
+                        }
+                    },
                     onOpenHelp = { navController.navigate(NavRoute.Troubleshooting.route) }
                 )
             }
@@ -157,9 +200,9 @@ fun PokePadApp(viewModel: MainViewModel = hiltViewModel()) {
                                             transport = TransportType.WIFI
                                         )
                                     )
-                                    navController.navigate(NavRoute.Remote.route) {
-                                        popUpTo(NavRoute.Home.route)
-                                    }
+                                    pendingOpenRemote = true
+                                    sawConnecting = false
+                                    navController.popBackStack(NavRoute.Home.route, inclusive = false)
                                 }
                             }
                         } else {
@@ -186,10 +229,12 @@ fun PokePadApp(viewModel: MainViewModel = hiltViewModel()) {
                 )
             }
             composable(NavRoute.Remote.route) {
-                RemoteViewScreen(
-                    viewModel = viewModel,
-                    onExit = { navController.popBackStack() }
-                )
+                if (connState == ConnectionState.CONNECTED) {
+                    RemoteViewScreen(
+                        viewModel = viewModel,
+                        onExit = { navController.popBackStack() }
+                    )
+                }
             }
             composable(NavRoute.Settings.route) { SettingsScreen(viewModel) }
             composable(NavRoute.About.route) {

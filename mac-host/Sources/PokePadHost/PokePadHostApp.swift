@@ -1005,37 +1005,57 @@ struct SettingsTabView: View {
     @ObservedObject var powerLogin: PowerAndLoginManager
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("CAPTURE & STREAMING")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundColor(PokeTheme.pokeGold)
-            Picker("Capture", selection: $captureService.selectedMode) {
-                ForEach(CaptureMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("CAPTURE & STREAMING")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(PokeTheme.pokeGold)
+                Picker("Capture", selection: $captureService.selectedMode) {
+                    ForEach(CaptureMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
                 }
-            }
-            Toggle("720p (Off = 1080p)", isOn: $controller.resolution720p)
-            Toggle("Stream Audio (Opus)", isOn: $controller.audioEnabled)
-            HStack {
-                Text("Bitrate: \(Int(controller.bitrateMbps)) Mbps")
-                Slider(value: $controller.bitrateMbps, in: 2...20, step: 1)
-            }
-            Toggle("Keep Mac awake while connected", isOn: $powerLogin.keepAwakeWhileConnected)
-            Toggle("Launch at login", isOn: $powerLogin.launchAtLogin)
+                Toggle("720p (Off = 1080p)", isOn: $controller.resolution720p)
+                Toggle("Stream Audio (Opus)", isOn: $controller.audioEnabled)
+                HStack {
+                    Text("Bitrate: \(Int(controller.bitrateMbps)) Mbps")
+                    Slider(value: $controller.bitrateMbps, in: 2...20, step: 1)
+                }
+                Toggle("Keep Mac awake while connected", isOn: $powerLogin.keepAwakeWhileConnected)
+                Toggle("Launch at login", isOn: $powerLogin.launchAtLogin)
 
-            Divider()
-            Text("KEYMAP PRESET")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundColor(PokeTheme.pokeGold)
-            Picker("Emulator", selection: $controller.selectedEmulator) {
-                ForEach(EmulatorId.allCases) { emu in
-                    Text(emu.rawValue).tag(emu)
+                Divider()
+                Text("KEYMAP PRESET")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(PokeTheme.pokeGold)
+                Picker("Emulator", selection: $controller.selectedEmulator) {
+                    ForEach(EmulatorId.allCases) { emu in
+                        Text(emu.rawValue).tag(emu)
+                    }
                 }
+                Text(controller.selectedEmulator.hint)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(PokeTheme.textMuted)
+
+                Divider()
+                Text("MACOS PERMISSIONS")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(PokeTheme.pokeGold)
+                HStack(spacing: 8) {
+                    PillBadge(
+                        text: controller.permissions.hasAccessibility ? "Accessibility: Granted" : "Accessibility: Required",
+                        fg: controller.permissions.hasAccessibility ? PokeTheme.statusGreen : PokeTheme.pokeRed,
+                        bg: PokeTheme.cardInset
+                    )
+                    Button("Request") { controller.permissions.requestAccessibility() }
+                        .font(.caption)
+                    Button("Verify") { controller.permissions.refresh(logResult: true) }
+                        .font(.caption)
+                    Button("Local Network") { controller.permissions.openLocalNetworkPane() }
+                        .font(.caption)
+                }
+                Spacer(minLength: 4)
             }
-            Text(controller.selectedEmulator.hint)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundColor(PokeTheme.textMuted)
-            Spacer()
         }
     }
 }
@@ -1045,6 +1065,7 @@ struct LauncherTabView: View {
     @State private var nxTitleId: String = "01008F6008C5E000" // Pokemon Violet (NX)
     @State private var nxBuildId: String = "709BFD6611529864" // v3.0.1 / v4.0.0
     @State private var nxCheatText: String = "[Game Speed (L3+Up/Down)]\n; Paste v3.0.1/4.0.0 hex for 709BFD6611529864\n"
+    @State private var gameSearch: String = ""
 
     private let violetVerifiedCheats: [(String, String)] = [
         ("Game Speed (L3+Up/Down)", "v3.0.1/4.0.0 • Speed up/slow down via L3 + Up/Down"),
@@ -1054,6 +1075,12 @@ struct LauncherTabView: View {
         ("Max BP / LP", "v3.0.1/4.0.0 • Max Blueberry Points & League Points"),
     ]
 
+    private var filteredGames: [LocalGameFile] {
+        let query = gameSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return launcher.games }
+        return launcher.games.filter { $0.title.localizedCaseInsensitiveContains(query) || $0.ext.localizedCaseInsensitiveContains(query) }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -1061,7 +1088,16 @@ struct LauncherTabView: View {
                     Text("Installed Emulators (\(launcher.installedEmulators.count))")
                         .font(.subheadline.bold())
                     Spacer()
+                    Button("Refresh") { launcher.scanEmulators() }
+                        .font(.caption)
                     Button("Pick Games Folder") { launcher.pickGamesFolder() }
+                }
+                if let folder = launcher.gamesFolderURL {
+                    Text("Games Dir: \(folder.path)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(PokeTheme.textMuted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
                 if launcher.installedEmulators.isEmpty {
                     Text("No supported emulators found in /Applications.")
@@ -1078,9 +1114,16 @@ struct LauncherTabView: View {
                 }
                 if !launcher.games.isEmpty {
                     Divider()
-                    Text("Games (\(launcher.games.count))").font(.caption.bold())
+                    HStack {
+                        Text("Games (\(filteredGames.count)/\(launcher.games.count))").font(.caption.bold())
+                        Spacer()
+                        TextField("Search games...", text: $gameSearch)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.caption)
+                            .frame(width: 180)
+                    }
                     VStack(alignment: .leading, spacing: 4) {
-                        ForEach(launcher.games.prefix(15)) { game in
+                        ForEach(filteredGames.prefix(50)) { game in
                             HStack {
                                 Text("\(game.title) [\(game.ext)]").lineLimit(1)
                                 Spacer()
@@ -1094,9 +1137,17 @@ struct LauncherTabView: View {
                 }
 
                 Divider()
-                Text("NX POKÉMON VIOLET CHEATS & PATCH INSTALLER")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(PokeTheme.pokeGold)
+                HStack {
+                    Text("NX POKÉMON VIOLET CHEATS & PATCH INSTALLER")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(PokeTheme.pokeGold)
+                    Spacer()
+                    if let url = URL(string: "https://www.cheatslips.com/game/pokemon-violet") {
+                        Link("CheatSlips", destination: url)
+                            .font(.caption)
+                            .foregroundColor(PokeTheme.pokeGold)
+                    }
+                }
 
                 HStack(spacing: 8) {
                     PillBadge(text: "TID: 01008F6008C5E000", fg: PokeTheme.textPrimary, bg: PokeTheme.cardInset)
@@ -1108,21 +1159,31 @@ struct LauncherTabView: View {
                         .font(.caption)
                 }
 
+                if let modsRoot = launcher.nxModsRootURL {
+                    Text("NX Mods: \(modsRoot.path)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(PokeTheme.textMuted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
                 VStack(alignment: .leading, spacing: 5) {
                     Text("VERIFIED AVAILABLE CHEATS (POKÉMON VIOLET NX)")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundColor(PokeTheme.textMuted)
                     ForEach(violetVerifiedCheats, id: \.0) { name, desc in
+                        let alreadyAdded = nxCheatText.contains("[\(name)]")
                         HStack {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(name).font(.caption.bold()).foregroundColor(PokeTheme.textPrimary)
                                 Text(desc).font(.system(size: 10)).foregroundColor(PokeTheme.textMuted)
                             }
                             Spacer()
-                            Button("Insert") {
+                            Button(alreadyAdded ? "Added" : "Insert") {
                                 nxCheatText += "\n[\(name)]\n; paste hex for \(nxBuildId)\n"
                             }
                             .font(.caption)
+                            .disabled(alreadyAdded)
                         }
                         .padding(6)
                         .background(PokeTheme.cardInset)
@@ -1151,15 +1212,27 @@ struct LauncherTabView: View {
                     Button("Write Cheat .txt to NX") {
                         launcher.installNxCheatFile(titleId: nxTitleId, buildId: nxBuildId, content: nxCheatText)
                     }
+                    Button("Load Existing") {
+                        if let loaded = launcher.loadNxCheatFile(titleId: nxTitleId, buildId: nxBuildId) {
+                            nxCheatText = loaded
+                        }
+                    }
                     Button("Install .txt / Patch Folder...") {
                         launcher.installNxPatchFromPicker(titleId: nxTitleId)
                     }
+                    Spacer()
+                    Button("Clear") { nxCheatText = "" }
+                        .font(.caption)
+                    Button("Delete .txt") {
+                        launcher.deleteNxCheatFile(titleId: nxTitleId, buildId: nxBuildId)
+                    }
+                    .font(.caption)
                 }
 
                 if !launcher.nxPatchStatus.isEmpty {
                     Text(launcher.nxPatchStatus)
                         .font(.caption)
-                        .foregroundColor(PokeTheme.statusGreen)
+                        .foregroundColor(launcher.nxPatchIsError ? PokeTheme.pokeRed : PokeTheme.statusGreen)
                 }
             }
         }

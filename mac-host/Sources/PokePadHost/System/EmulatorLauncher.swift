@@ -20,13 +20,27 @@ public final class EmulatorLauncher: ObservableObject {
     @Published public var gamesFolderURL: URL?
     @Published public var nxModsRootURL: URL?
     @Published public private(set) var nxPatchStatus: String = ""
+    @Published public private(set) var nxPatchIsError: Bool = false
 
+    private let gamesFolderKey = "pokepad.gamesFolderPath"
+    private let nxModsRootKey = "pokepad.nxModsRootPath"
     private let supportedApps = ["NX", "Ryujinx", "Sudachi", "Yuzu", "mGBA", "melonDS", "OpenEmu", "Citra", "Azahar", "Lime3DS"]
     private let supportedExtensions: Set<String> = ["gb", "gbc", "gba", "nds", "3ds", "cia", "nsp", "xci"]
 
     public init() {
         scanEmulators()
-        nxModsRootURL = detectNxModsRoot()
+        if let savedMods = UserDefaults.standard.string(forKey: nxModsRootKey),
+           FileManager.default.fileExists(atPath: savedMods) {
+            nxModsRootURL = URL(fileURLWithPath: savedMods)
+        } else {
+            nxModsRootURL = detectNxModsRoot()
+        }
+        if let savedGames = UserDefaults.standard.string(forKey: gamesFolderKey),
+           FileManager.default.fileExists(atPath: savedGames) {
+            let url = URL(fileURLWithPath: savedGames)
+            gamesFolderURL = url
+            scanGames(in: url)
+        }
     }
 
     public func detectNxModsRoot() -> URL {
@@ -52,34 +66,91 @@ public final class EmulatorLauncher: ObservableObject {
         panel.prompt = "Select NX Mods / Contents Folder"
         if panel.runModal() == .OK, let url = panel.url {
             nxModsRootURL = url
+            UserDefaults.standard.set(url.path, forKey: nxModsRootKey)
+            nxPatchIsError = false
             nxPatchStatus = "NX Mods: \(url.path)"
         }
     }
 
-    public func openNxModsFolder(titleId: String) {
+    public func nxCheatFileURL(titleId: String, buildId: String) -> URL? {
+        let cleanTid = titleId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let cleanBid = buildId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !cleanTid.isEmpty, !cleanBid.isEmpty else { return nil }
         let base = nxModsRootURL ?? detectNxModsRoot()
-        let target = base.appendingPathComponent(titleId.trimmingCharacters(in: .whitespacesAndNewlines))
+        let cheatsDir = base.appendingPathComponent(cleanTid).appendingPathComponent("cheats")
+        let fileName = cleanBid.hasSuffix(".TXT") ? String(cleanBid.dropLast(4)) + ".txt" : "\(cleanBid).txt"
+        return cheatsDir.appendingPathComponent(fileName)
+    }
+
+    public func openNxModsFolder(titleId: String) {
+        let cleanTid = titleId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let base = nxModsRootURL ?? detectNxModsRoot()
+        let target = cleanTid.isEmpty ? base : base.appendingPathComponent(cleanTid)
         try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
         NSWorkspace.shared.open(target)
     }
 
+    public func loadNxCheatFile(titleId: String, buildId: String) -> String? {
+        guard let src = nxCheatFileURL(titleId: titleId, buildId: buildId) else {
+            nxPatchIsError = true
+            nxPatchStatus = "Enter Title ID and Build ID first."
+            return nil
+        }
+        guard FileManager.default.fileExists(atPath: src.path) else {
+            nxPatchIsError = true
+            nxPatchStatus = "No existing cheat file at \(src.lastPathComponent)"
+            return nil
+        }
+        do {
+            let text = try String(contentsOf: src, encoding: .utf8)
+            nxPatchIsError = false
+            nxPatchStatus = "Loaded \(src.lastPathComponent)"
+            return text
+        } catch {
+            nxPatchIsError = true
+            nxPatchStatus = "Load failed: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    public func deleteNxCheatFile(titleId: String, buildId: String) {
+        guard let target = nxCheatFileURL(titleId: titleId, buildId: buildId) else {
+            nxPatchIsError = true
+            nxPatchStatus = "Enter Title ID and Build ID first."
+            return
+        }
+        guard FileManager.default.fileExists(atPath: target.path) else {
+            nxPatchIsError = true
+            nxPatchStatus = "Nothing to delete: \(target.lastPathComponent) not found."
+            return
+        }
+        do {
+            try FileManager.default.removeItem(at: target)
+            nxPatchIsError = false
+            nxPatchStatus = "Removed \(target.lastPathComponent)"
+            HostLogger.shared.log("Removed NX cheat file \(target.path)")
+        } catch {
+            nxPatchIsError = true
+            nxPatchStatus = "Delete failed: \(error.localizedDescription)"
+            HostLogger.shared.log("NX cheat delete failed: \(error.localizedDescription)", level: .error)
+        }
+    }
+
     public func installNxCheatFile(titleId: String, buildId: String, content: String) {
-        let cleanTid = titleId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let cleanBid = buildId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        guard !cleanTid.isEmpty, !cleanBid.isEmpty, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard let dst = nxCheatFileURL(titleId: titleId, buildId: buildId),
+              !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            nxPatchIsError = true
             nxPatchStatus = "Enter Title ID, Build ID, and cheat text."
             return
         }
-        let base = nxModsRootURL ?? detectNxModsRoot()
-        let cheatsDir = base.appendingPathComponent(cleanTid).appendingPathComponent("cheats")
-        let fileName = cleanBid.hasSuffix(".TXT") ? cleanBid : "\(cleanBid).txt"
-        let dst = cheatsDir.appendingPathComponent(fileName)
         do {
-            try FileManager.default.createDirectory(at: cheatsDir, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
             try content.write(to: dst, atomically: true, encoding: .utf8)
+            nxPatchIsError = false
             nxPatchStatus = "Installed cheat: \(dst.path)"
             HostLogger.shared.log("Installed NX cheat to \(dst.path)")
         } catch {
+            nxPatchIsError = true
             nxPatchStatus = "Failed: \(error.localizedDescription)"
             HostLogger.shared.log("NX cheat install failed: \(error.localizedDescription)", level: .error)
         }
@@ -88,6 +159,7 @@ public final class EmulatorLauncher: ObservableObject {
     public func installNxPatchFromPicker(titleId: String) {
         let cleanTid = titleId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard !cleanTid.isEmpty else {
+            nxPatchIsError = true
             nxPatchStatus = "Select or enter a Title ID first."
             return
         }
@@ -119,9 +191,11 @@ public final class EmulatorLauncher: ObservableObject {
                 }
                 try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try fm.copyItem(at: src, to: dst)
+                nxPatchIsError = false
                 nxPatchStatus = "Installed patch: \(dst.path)"
                 HostLogger.shared.log("Installed NX patch: \(dst.path)")
             } catch {
+                nxPatchIsError = true
                 nxPatchStatus = "Install failed: \(error.localizedDescription)"
                 HostLogger.shared.log("NX patch install failed: \(error.localizedDescription)", level: .error)
             }
@@ -133,15 +207,17 @@ public final class EmulatorLauncher: ObservableObject {
             URL(fileURLWithPath: "/Applications"),
             FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
         ]
+        var seen = Set<String>()
         var found: [InstalledEmulator] = []
         for root in roots {
             for name in supportedApps {
-                let appURL = root.appendingPathComponent("\(name).app")
-                if FileManager.default.fileExists(atPath: appURL.path) {
+                let appURL = root.appendingPathComponent("\(name).app").standardizedFileURL
+                if FileManager.default.fileExists(atPath: appURL.path), seen.insert(appURL.path).inserted {
                     found.append(InstalledEmulator(id: appURL.path, name: name, appURL: appURL))
                 }
             }
         }
+        found.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         DispatchQueue.main.async {
             self.installedEmulators = found
         }
@@ -155,6 +231,7 @@ public final class EmulatorLauncher: ObservableObject {
         panel.prompt = "Select Games Folder"
         if panel.runModal() == .OK, let url = panel.url {
             gamesFolderURL = url
+            UserDefaults.standard.set(url.path, forKey: gamesFolderKey)
             scanGames(in: url)
         }
     }
