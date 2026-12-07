@@ -168,12 +168,12 @@ impl eframe::App for PokePadHostApp {
                             );
                             ui.add_space(8.0);
 
-                            let outer_side = (ui.available_width() * 0.78).clamp(170.0, 268.0);
+                            let outer_side = (ui.available_width() * 0.72).clamp(170.0, 250.0);
                             let (outer_rect, _) = ui.allocate_exact_size(
                                 egui::vec2(outer_side, outer_side),
                                 egui::Sense::hover(),
                             );
-                            let qr_side = outer_side * 0.73;
+                            let qr_side = outer_side * 0.68;
                             let qr_rect = egui::Rect::from_center_size(
                                 outer_rect.center(),
                                 egui::vec2(qr_side, qr_side),
@@ -190,9 +190,9 @@ impl eframe::App for PokePadHostApp {
                                 );
                             }
 
-                            ui.add_space(8.0);
+                            ui.add_space(14.0);
                             render_pin_tiles(ui, &pin);
-                            ui.add_space(8.0);
+                            ui.add_space(10.0);
 
                             ui.horizontal_wrapped(|ui| {
                                 pill_badge(ui, &format!("WiFi {lan_ip}:{port}"), TEXT_PRIMARY, CARD_INSET);
@@ -426,12 +426,12 @@ fn render_header(
             pill_badge(ui, &format!("{pkt_count} pkts · {pps:.0}/s"), TEXT_PRIMARY, CARD_SURFACE);
             let ip_lbl = peer.unwrap_or("peer");
             let (label, col) = match status {
-                ConnectionStatus::Connected => (format!("● {ip_lbl}"), STATUS_GREEN),
-                ConnectionStatus::Stale => (format!("● {ip_lbl} (Idle)"), POKE_GOLD),
-                ConnectionStatus::Disconnected => (format!("● {ip_lbl} (Lost)"), POKE_RED),
-                ConnectionStatus::Waiting => ("● Standby".to_string(), POKE_GOLD),
+                ConnectionStatus::Connected => (ip_lbl.to_string(), STATUS_GREEN),
+                ConnectionStatus::Stale => (format!("{ip_lbl} (Idle)"), POKE_GOLD),
+                ConnectionStatus::Disconnected => (format!("{ip_lbl} (Lost)"), POKE_RED),
+                ConnectionStatus::Waiting => ("Standby".to_string(), POKE_GOLD),
             };
-            pill_badge(ui, &label, col, CARD_SURFACE);
+            status_pill_badge(ui, &label, col, CARD_SURFACE);
         });
     });
 }
@@ -476,17 +476,39 @@ fn render_pin_tiles(ui: &mut egui::Ui, pin: &str) {
 }
 
 fn render_button_pills(ui: &mut egui::Ui, mask: u32) {
-    ui.horizontal_wrapped(|ui| {
-        for &(bit, label) in BUTTON_LABELS {
-            let active = (mask & (1u32 << bit)) != 0;
-            let (fg, bg) = if active {
-                (BG_DEEP, POKE_GOLD)
-            } else {
-                (TEXT_MUTED, CARD_INSET)
-            };
-            pill_badge(ui, label, fg, bg);
-        }
-    });
+    let cols = ((ui.available_width() / 64.0).floor() as usize).clamp(4, 6);
+    egui::Grid::new("live_btn_grid")
+        .spacing([6.0, 6.0])
+        .show(ui, |ui| {
+            for (idx, &(bit, label)) in BUTTON_LABELS.iter().enumerate() {
+                let active = (mask & (1u32 << bit)) != 0;
+                let (fg, bg) = if active {
+                    (BG_DEEP, POKE_GOLD)
+                } else {
+                    (TEXT_MUTED, CARD_INSET)
+                };
+                pill_badge(ui, label, fg, bg);
+                if (idx + 1) % cols == 0 {
+                    ui.end_row();
+                }
+            }
+        });
+}
+
+fn status_pill_badge(ui: &mut egui::Ui, text: &str, fg: egui::Color32, bg: egui::Color32) {
+    egui::Frame::NONE
+        .fill(bg)
+        .stroke(egui::Stroke::new(1.0_f32, CARD_BORDER))
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot_rect.center(), 3.5, fg);
+                ui.add(egui::Label::new(egui::RichText::new(text).size(11.5).strong().color(fg)).extend());
+            });
+        });
 }
 
 fn pill_badge(ui: &mut egui::Ui, text: &str, fg: egui::Color32, bg: egui::Color32) {
@@ -496,7 +518,7 @@ fn pill_badge(ui: &mut egui::Ui, text: &str, fg: egui::Color32, bg: egui::Color3
         .corner_radius(10.0)
         .inner_margin(egui::Margin::symmetric(8, 3))
         .show(ui, |ui| {
-            ui.label(egui::RichText::new(text).size(11.5).strong().color(fg));
+            ui.add(egui::Label::new(egui::RichText::new(text).size(11.5).strong().color(fg)).extend());
         });
 }
 
@@ -529,7 +551,7 @@ fn main() -> eframe::Result<()> {
     start_servers(Arc::clone(&shared));
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([820.0, 520.0])
+        .with_inner_size([860.0, 560.0])
         .with_min_inner_size([460.0, 380.0])
         .with_resizable(true);
     if let Some(icon) = load_app_icon() {

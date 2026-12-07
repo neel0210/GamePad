@@ -38,7 +38,7 @@ struct PokePadHostApp: App {
                 .frame(minWidth: 480, minHeight: 380)
                 .preferredColorScheme(.dark)
         }
-        .defaultSize(width: 820, height: 520)
+        .defaultSize(width: 860, height: 560)
 
         MenuBarExtra(
             "PokePad Host",
@@ -455,7 +455,7 @@ struct PinTilesView: View {
 struct LiveButtonPillsView: View {
     let mask: UInt32
 
-    private let columns = [GridItem(.adaptive(minimum: 52), spacing: 5)]
+    private let columns = [GridItem(.adaptive(minimum: 60), spacing: 5)]
 
     var body: some View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: 5) {
@@ -479,6 +479,8 @@ struct PillBadge: View {
     var body: some View {
         Text(text)
             .font(.system(size: 11, weight: .semibold))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundColor(fg)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)

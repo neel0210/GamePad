@@ -1514,8 +1514,14 @@ def launch_gui() -> None:
         def closeEvent(self, event) -> None:  # type: ignore[override]
             if self.logcat_worker:
                 self.logcat_worker.stop()
+            if self.logcat_thread and self.logcat_thread.isRunning():
+                self.logcat_thread.quit()
+                self.logcat_thread.wait(1500)
             if self.build_worker:
                 self.build_worker.stop()
+            if self.build_thread and self.build_thread.isRunning():
+                self.build_thread.quit()
+                self.build_thread.wait(1500)
             super().closeEvent(event)
 
     app = QApplication(sys.argv)
