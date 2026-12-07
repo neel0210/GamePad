@@ -14,6 +14,7 @@ import com.pokepad.remote.net.RemoteSessionClient
 import com.pokepad.remote.net.TransportLatencyTracker
 import com.pokepad.remote.net.TransportStats
 import com.pokepad.remote.protocol.GamepadState
+import com.pokepad.remote.protocol.MouseEventPayload
 import com.pokepad.remote.protocol.TouchEventPayload
 import com.pokepad.remote.gamepad.CheatCode
 import com.pokepad.remote.gamepad.ConsoleLayoutType
@@ -63,13 +64,15 @@ class MainViewModel @Inject constructor(
     val macroEngine = MacroEngine()
     val physicalMapper = PhysicalControllerMapper()
 
-    private val _controllerProfile = MutableStateFlow(
-        ControllerProfileConfig(
-            consoleType = ConsoleLayoutType.SWITCH,
-            placements = ControllerLayoutEngine.defaultPlacements(ConsoleLayoutType.SWITCH)
-        )
-    )
+    private val layoutPrefs = context.getSharedPreferences("pokepad_layout", Context.MODE_PRIVATE)
+    private val _controllerProfile = MutableStateFlow(loadLayoutConfig())
     val controllerProfile: StateFlow<ControllerProfileConfig> = _controllerProfile.asStateFlow()
+
+    private var latestButtonsMask: Int = 0
+    private var latestLx: Short = 0
+    private var latestLy: Short = 0
+    private var latestRx: Short = 0
+    private var latestRy: Short = 0
 
     private val _activePokemonProfile = MutableStateFlow<PokemonGameProfile?>(
         PokemonProfileCatalog.allProfiles.first() // Default: Scarlet / Violet
@@ -106,7 +109,16 @@ class MainViewModel @Inject constructor(
         val updated = _controllerProfile.value.placements.map {
             if (it.id == id) it.copy(xNorm = xNorm, yNorm = yNorm) else it
         }
-        _controllerProfile.value = _controllerProfile.value.copy(placements = updated)
+        val next = _controllerProfile.value.copy(placements = updated)
+        _controllerProfile.value = next
+        saveLayoutConfig(next)
+    }
+
+    fun resetLayout() {
+        val type = _controllerProfile.value.consoleType
+        val next = _controllerProfile.value.copy(placements = ControllerLayoutEngine.defaultPlacements(type))
+        _controllerProfile.value = next
+        layoutPrefs.edit().remove("placements").apply()
     }
 
     fun updateControlScaleAndOpacity(id: ControlElementId, scale: Float, opacity: Float) {
@@ -167,7 +179,40 @@ class MainViewModel @Inject constructor(
     }
 
     fun sendButtonMask(mask: Int) {
-        sessionClient.sendGamepad(GamepadState(buttons = mask))
+        latestButtonsMask = mask
+        sessionClient.sendGamepad(
+            GamepadState(
+                buttons = mask,
+                leftStickX = latestLx,
+                leftStickY = latestLy,
+                rightStickX = latestRx,
+                rightStickY = latestRy
+            )
+        )
+    }
+
+    fun sendStickAxes(lx: Short, ly: Short, rx: Short, ry: Short) {
+        latestLx = lx
+        latestLy = ly
+        latestRx = rx
+        latestRy = ry
+        sessionClient.sendGamepad(
+            GamepadState(
+                buttons = latestButtonsMask,
+                leftStickX = lx,
+                leftStickY = ly,
+                rightStickX = rx,
+                rightStickY = ry
+            )
+        )
+    }
+
+    fun sendMouseMove(dx: Short, dy: Short) {
+        sessionClient.sendMouse(MouseEventPayload(action = 0, button = 1, dx = dx, dy = dy, scrollX = 0, scrollY = 0))
+    }
+
+    fun sendMouseClick() {
+        sessionClient.sendMouse(MouseEventPayload(action = 3, button = 1, dx = 0, dy = 0, scrollX = 0, scrollY = 0))
     }
 
     fun sendNdsTouch(touch: TouchEventPayload) {
@@ -238,6 +283,37 @@ class MainViewModel @Inject constructor(
         val updated = _cheatCodes.value.filterNot { it.id == id }
         _cheatCodes.value = updated
         saveCheats(updated)
+    }
+
+    private fun loadLayoutConfig(): ControllerProfileConfig {
+        val defaults = ControllerLayoutEngine.defaultPlacements(ConsoleLayoutType.SWITCH)
+        val raw = layoutPrefs.getString("placements", null)
+            ?: return ControllerProfileConfig(consoleType = ConsoleLayoutType.SWITCH, placements = defaults)
+        val parsed = runCatching {
+            val arr = JSONArray(raw)
+            val map = mutableMapOf<ControlElementId, Pair<Float, Float>>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = ControlElementId.entries.firstOrNull { it.name == obj.optString("id") } ?: continue
+                map[id] = obj.optDouble("x", 0.5).toFloat() to obj.optDouble("y", 0.5).toFloat()
+            }
+            defaults.map { p -> map[p.id]?.let { (x, y) -> p.copy(xNorm = x, yNorm = y) } ?: p }
+        }.getOrDefault(defaults)
+        return ControllerProfileConfig(consoleType = ConsoleLayoutType.SWITCH, placements = parsed)
+    }
+
+    private fun saveLayoutConfig(cfg: ControllerProfileConfig) {
+        val arr = JSONArray()
+        cfg.placements.forEach { p ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", p.id.name)
+                    put("x", p.xNorm.toDouble())
+                    put("y", p.yNorm.toDouble())
+                }
+            )
+        }
+        layoutPrefs.edit().putString("placements", arr.toString()).apply()
     }
 
     private fun loadCheats(): List<CheatCode> {

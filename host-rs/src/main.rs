@@ -53,6 +53,11 @@ struct PokePadHostApp {
     qr_texture: Option<egui::TextureHandle>,
     rendered_qr_uri: String,
     copied_until: Option<std::time::Instant>,
+    logs_copied_until: Option<std::time::Instant>,
+    qr_zoom_open: bool,
+    always_on_top: bool,
+    log_errors_only: bool,
+    dark_titlebar_applied: bool,
 }
 
 impl PokePadHostApp {
@@ -62,6 +67,11 @@ impl PokePadHostApp {
             qr_texture: None,
             rendered_qr_uri: String::new(),
             copied_until: None,
+            logs_copied_until: None,
+            qr_zoom_open: false,
+            always_on_top: false,
+            log_errors_only: false,
+            dark_titlebar_applied: false,
         }
     }
 
@@ -78,6 +88,10 @@ impl PokePadHostApp {
 
 impl eframe::App for PokePadHostApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !self.dark_titlebar_applied {
+            self.dark_titlebar_applied = true;
+            apply_win_dark_titlebar();
+        }
         let snap = {
             let st = self.shared.lock().unwrap();
             let recently_active = st
@@ -164,6 +178,7 @@ impl eframe::App for PokePadHostApp {
             .show(ctx, |ui| {
                 render_header(
                     ui,
+                    &mut self.always_on_top,
                     &host_name,
                     device_name.as_deref(),
                     peer.as_deref(),
@@ -273,6 +288,12 @@ impl eframe::App for PokePadHostApp {
                                                 qr_rect,
                                                 egui::Image::new((tex.id(), egui::vec2(qr_side, qr_side))).corner_radius(10.0),
                                             );
+                                            let resp = ui
+                                                .interact(qr_rect, ui.id().with("qr_zoom_click"), egui::Sense::click())
+                                                .on_hover_text("Click QR to enlarge");
+                                            if resp.clicked() {
+                                                self.qr_zoom_open = true;
+                                            }
                                         }
 
                                         ui.add_space(12.0);
@@ -615,6 +636,8 @@ impl eframe::App for PokePadHostApp {
                                         });
                                     });
                                     ui.add_space(8.0);
+                                    draw_visual_controller(ui, last_buttons, last_gamepad);
+                                    ui.add_space(8.0);
                                     render_button_pills(ui, last_buttons);
                                     ui.add_space(6.0);
                                     ui.horizontal(|ui| {
@@ -649,10 +672,42 @@ impl eframe::App for PokePadHostApp {
                                                 .strong()
                                                 .color(POKE_GOLD),
                                         );
-                                        pill_badge(ui, &format!("{}", logs.len()), TEXT_MUTED, CARD_INSET);
+                                        let filtered: Vec<&String> = logs
+                                            .iter()
+                                            .rev()
+                                            .filter(|l| {
+                                                if !self.log_errors_only {
+                                                    return true;
+                                                }
+                                                let low = l.to_ascii_lowercase();
+                                                low.contains("err")
+                                                    || low.contains("fail")
+                                                    || low.contains("warn")
+                                                    || low.contains("disconnect")
+                                                    || low.contains("timeout")
+                                                    || low.contains("unpaired")
+                                            })
+                                            .collect();
+                                        pill_badge(ui, &format!("{}", filtered.len()), TEXT_MUTED, CARD_INSET);
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                             if ui.add(egui::Button::new("Clear").corner_radius(7.0)).clicked() {
                                                 self.shared.lock().unwrap().logs.clear();
+                                            }
+                                            let copied_logs = self
+                                                .logs_copied_until
+                                                .is_some_and(|t| t > std::time::Instant::now());
+                                            if ui
+                                                .add(egui::Button::new(if copied_logs { "Copied!" } else { "Copy" }).corner_radius(7.0))
+                                                .clicked()
+                                            {
+                                                ctx.copy_text(logs.join("\n"));
+                                                self.logs_copied_until = Some(
+                                                    std::time::Instant::now() + Duration::from_secs(2),
+                                                );
+                                            }
+                                            let flt_lbl = if self.log_errors_only { "Warn/Err" } else { "All" };
+                                            if ui.selectable_label(self.log_errors_only, flt_lbl).clicked() {
+                                                self.log_errors_only = !self.log_errors_only;
                                             }
                                         });
                                     });
@@ -668,15 +723,31 @@ impl eframe::App for PokePadHostApp {
                                                 .min_scrolled_height(120.0)
                                                 .max_height(160.0)
                                                 .show(ui, |ui| {
-                                                    if logs.is_empty() {
+                                                    let visible: Vec<&String> = logs
+                                                        .iter()
+                                                        .rev()
+                                                        .filter(|l| {
+                                                            if !self.log_errors_only {
+                                                                return true;
+                                                            }
+                                                            let low = l.to_ascii_lowercase();
+                                                            low.contains("err")
+                                                                || low.contains("fail")
+                                                                || low.contains("warn")
+                                                                || low.contains("disconnect")
+                                                                || low.contains("timeout")
+                                                                || low.contains("unpaired")
+                                                        })
+                                                        .collect();
+                                                    if visible.is_empty() {
                                                         ui.label(
-                                                            egui::RichText::new("No logs yet")
+                                                            egui::RichText::new("No matching logs")
                                                                 .monospace()
                                                                 .size(11.0)
                                                                 .color(TEXT_MUTED),
                                                         );
                                                     } else {
-                                                        for line in logs.iter().rev() {
+                                                        for line in visible {
                                                             let col = log_line_color(line);
                                                             ui.label(
                                                                 egui::RichText::new(line)
@@ -694,6 +765,36 @@ impl eframe::App for PokePadHostApp {
                     });
                 });
             });
+
+        if self.qr_zoom_open {
+            egui::Window::new("Pairing QR Zoom")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    ui.vertical_centered(|ui| {
+                        let zoom_size = egui::vec2(330.0, 330.0);
+                        let (outer_rect, _) = ui.allocate_exact_size(zoom_size, egui::Sense::hover());
+                        let qr_rect = egui::Rect::from_center_size(
+                            outer_rect.center(),
+                            egui::vec2(256.0, 256.0),
+                        );
+                        qr_art::paint_outer_pokeball_frame(ui.painter(), qr_rect, peer.is_some());
+                        if let Some(tex) = &self.qr_texture {
+                            ui.put(
+                                qr_rect,
+                                egui::Image::new((tex.id(), egui::vec2(256.0, 256.0))).corner_radius(12.0),
+                            );
+                        }
+                        ui.add_space(10.0);
+                        render_pin_tiles(ui, &pin);
+                        ui.add_space(10.0);
+                        if ui.button("Close").clicked() {
+                            self.qr_zoom_open = false;
+                        }
+                    });
+                });
+        }
     }
 }
 
@@ -716,12 +817,14 @@ fn card_frame() -> egui::Frame {
 
 fn render_header(
     ui: &mut egui::Ui,
+    always_on_top: &mut bool,
     host_name: &str,
     device_name: Option<&str>,
     peer: Option<&str>,
     status: ConnectionStatus,
     pkt_count: u64,
 ) {
+    let ctx = ui.ctx().clone();
     ui.horizontal(|ui| {
         let (badge_rect, _) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
         paint_mini_pokeball(ui.painter(), badge_rect.center(), 12.0);
@@ -739,6 +842,19 @@ fn render_header(
         pill_badge(ui, host_name, TEXT_MUTED, CARD_SURFACE);
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.add(egui::Button::new("Min").corner_radius(8.0)).clicked() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+            let pin_lbl = if *always_on_top { "Pinned" } else { "Pin" };
+            if ui.selectable_label(*always_on_top, pin_lbl).clicked() {
+                *always_on_top = !*always_on_top;
+                let lvl = if *always_on_top {
+                    egui::WindowLevel::AlwaysOnTop
+                } else {
+                    egui::WindowLevel::Normal
+                };
+                ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(lvl));
+            }
             pill_badge(ui, &format!("{pkt_count} pkts"), TEXT_PRIMARY, CARD_SURFACE);
             let name = device_name.or(peer).unwrap_or("Device");
             let (label, col) = match status {
@@ -750,6 +866,71 @@ fn render_header(
             status_pill_badge(ui, &label, col, CARD_SURFACE);
         });
     });
+}
+
+fn draw_visual_controller(ui: &mut egui::Ui, mask: u32, gp: crate::protocol::GamepadState) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(250.0, 74.0), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 14.0, CARD_INSET);
+    p.rect_stroke(rect, 14.0, egui::Stroke::new(1.0_f32, CARD_BORDER), egui::StrokeKind::Inside);
+
+    let on = |bit: u32| (mask & (1u32 << bit)) != 0;
+    let col = |active: bool| if active { POKE_GOLD } else { CARD_BORDER };
+
+    // L / R shoulders
+    p.rect_filled(egui::Rect::from_min_size(rect.min + egui::vec2(14.0, 6.0), egui::vec2(38.0, 8.0)), 4.0, col(on(4) || on(6)));
+    p.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.max.x - 52.0, rect.min.y + 6.0), egui::vec2(38.0, 8.0)), 4.0, col(on(5) || on(7)));
+
+    // D-Pad cross (UP=11, DOWN=12, LEFT=13, RIGHT=14)
+    let dc = rect.min + egui::vec2(42.0, 38.0);
+    p.rect_filled(egui::Rect::from_center_size(dc + egui::vec2(0.0, -10.0), egui::vec2(9.0, 9.0)), 2.0, col(on(11)));
+    p.rect_filled(egui::Rect::from_center_size(dc + egui::vec2(0.0, 10.0), egui::vec2(9.0, 9.0)), 2.0, col(on(12)));
+    p.rect_filled(egui::Rect::from_center_size(dc + egui::vec2(-10.0, 0.0), egui::vec2(9.0, 9.0)), 2.0, col(on(13)));
+    p.rect_filled(egui::Rect::from_center_size(dc + egui::vec2(10.0, 0.0), egui::vec2(9.0, 9.0)), 2.0, col(on(14)));
+
+    // SELECT=9 / START=8
+    p.rect_filled(egui::Rect::from_center_size(rect.center() + egui::vec2(-16.0, 10.0), egui::vec2(18.0, 6.0)), 3.0, col(on(9)));
+    p.rect_filled(egui::Rect::from_center_size(rect.center() + egui::vec2(16.0, 10.0), egui::vec2(18.0, 6.0)), 3.0, col(on(8)));
+
+    // L-Stick & R-Stick
+    let ls = rect.center() + egui::vec2(-32.0, -6.0);
+    let rs = rect.center() + egui::vec2(32.0, -6.0);
+    p.circle_stroke(ls, 10.0, egui::Stroke::new(1.2_f32, CARD_BORDER));
+    p.circle_stroke(rs, 10.0, egui::Stroke::new(1.2_f32, CARD_BORDER));
+    let lx = (gp.left_stick_x as f32 / 32767.0).clamp(-1.0, 1.0) * 6.0;
+    let ly = (gp.left_stick_y as f32 / 32767.0).clamp(-1.0, 1.0) * 6.0;
+    let rx = (gp.right_stick_x as f32 / 32767.0).clamp(-1.0, 1.0) * 6.0;
+    let ry = (gp.right_stick_y as f32 / 32767.0).clamp(-1.0, 1.0) * 6.0;
+    p.circle_filled(ls + egui::vec2(lx, ly), 4.0, if lx.abs() > 0.5 || ly.abs() > 0.5 { POKE_GOLD } else { TEXT_MUTED });
+    p.circle_filled(rs + egui::vec2(rx, ry), 4.0, if rx.abs() > 0.5 || ry.abs() > 0.5 { POKE_GOLD } else { TEXT_MUTED });
+
+    // A=0, B=1, X=2, Y=3 diamond
+    let fc = egui::pos2(rect.max.x - 42.0, rect.min.y + 38.0);
+    p.circle_filled(fc + egui::vec2(11.0, 0.0), 5.0, col(on(0)));
+    p.circle_filled(fc + egui::vec2(0.0, 11.0), 5.0, col(on(1)));
+    p.circle_filled(fc + egui::vec2(0.0, -11.0), 5.0, col(on(2)));
+    p.circle_filled(fc + egui::vec2(-11.0, 0.0), 5.0, col(on(3)));
+}
+
+fn apply_win_dark_titlebar() {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetActiveWindow() -> isize;
+        }
+        #[link(name = "dwmapi")]
+        extern "system" {
+            fn DwmSetWindowAttribute(hwnd: isize, attr: u32, val: *const i32, size: u32) -> i32;
+        }
+        unsafe {
+            let hwnd = GetActiveWindow();
+            if hwnd != 0 {
+                let dark: i32 = 1;
+                let _ = DwmSetWindowAttribute(hwnd, 20, &dark as *const i32, 4);
+            }
+        }
+    }
 }
 
 fn render_footer(ui: &mut egui::Ui) {

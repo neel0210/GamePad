@@ -58,8 +58,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -200,9 +202,9 @@ fun HomeScreen(
                                 Column {
                                     Text(saved.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
                                     Text(
-                                        "WIFI • ${saved.address}:${saved.port}",
+                                        "Trusted • WIFI • ${saved.address}:${saved.port}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = PokePalette.TextMuted,
+                                        color = PokePalette.PokeEmeraldBright,
                                         maxLines = 1
                                     )
                                 }
@@ -466,18 +468,36 @@ fun RemoteViewScreen(
         val controllerProfile by viewModel.controllerProfile.collectAsState()
         val pokemonProfile by viewModel.activePokemonProfile.collectAsState()
         val cheatCodes by viewModel.cheatCodes.collectAsState()
+        val clipboard = LocalClipboardManager.current
         var showCheatDialog by remember { mutableStateOf(false) }
+        var editLayoutMode by remember { mutableStateOf(false) }
         GamepadOverlay(
             profile = controllerProfile,
             macroEngine = viewModel.macroEngine,
             activeGameProfile = pokemonProfile,
             activeCheatCount = cheatCodes.count { it.active },
-            editMode = false,
+            editMode = editLayoutMode,
             onOpenCheats = { showCheatDialog = true },
+            onPlacementMoved = viewModel::moveControlPlacement,
             onButtonMaskChanged = viewModel::sendButtonMask,
+            onStickChanged = viewModel::sendStickAxes,
+            onMouseMove = viewModel::sendMouseMove,
+            onMouseClick = viewModel::sendMouseClick,
             onNdsTouch = viewModel::sendNdsTouch,
             onHaptic = { viewModel.triggerHaptic() }
         )
+
+        if (editLayoutMode) {
+            Button(
+                onClick = { editLayoutMode = false },
+                colors = ButtonDefaults.buttonColors(containerColor = PokePalette.PokeGold, contentColor = Color(0xFF1F1600)),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+            ) {
+                Text("Done Editing", fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        }
 
         val stats by viewModel.transportStats.collectAsState()
         val discoveredHosts by viewModel.hosts.collectAsState()
@@ -682,6 +702,9 @@ fun RemoteViewScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
+                                        OutlinedButton(onClick = { clipboard.setText(AnnotatedString(cheat.code)) }) {
+                                            Text("Copy", maxLines = 1)
+                                        }
                                         Switch(
                                             checked = cheat.active,
                                             onCheckedChange = { viewModel.toggleCheatCode(cheat.id) }
@@ -757,6 +780,26 @@ fun RemoteViewScreen(
                                 checked = settings.showFpsBadge,
                                 onCheckedChange = viewModel::setShowFpsBadge
                             )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Edit button layout")
+                            Switch(
+                                checked = editLayoutMode,
+                                onCheckedChange = {
+                                    editLayoutMode = it
+                                    if (it) showRemoteSettings = false
+                                }
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.resetLayout() },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Reset Default Layout", maxLines = 1)
                         }
                         Text("Game Profile", style = MaterialTheme.typography.titleSmall)
                         FlowRow(

@@ -11,6 +11,7 @@ import com.pokepad.remote.protocol.ClockSyncPong
 import com.pokepad.remote.protocol.ControlMsg
 import com.pokepad.remote.protocol.GamepadState
 import com.pokepad.remote.protocol.InputMsg
+import com.pokepad.remote.protocol.MouseEventPayload
 import com.pokepad.remote.protocol.PacketHeader
 import com.pokepad.remote.protocol.ProtocolConstants
 import com.pokepad.remote.protocol.TouchEventPayload
@@ -214,6 +215,21 @@ class RemoteSessionClient @Inject constructor(
             val bb = ByteBuffer.allocate(ProtocolConstants.HEADER_SIZE + TouchEventPayload.SIZE).order(ByteOrder.BIG_ENDIAN)
             hdr.writeTo(bb)
             touch.writeTo(bb)
+            sendProtectedUdp(sock, addr, hostPort, bb.array())
+        }
+    }
+
+    fun sendMouse(mouse: MouseEventPayload) {
+        val sock = udpSocket ?: return
+        val addr = hostAddress ?: return
+        scope.launch(inputDispatcher) {
+            val seq = ++inputSeq
+            val nowUs = System.nanoTime() / 1000L
+            val hdr = PacketHeader(Channel.INPUT, InputMsg.MOUSE_EVENT, 0, seq, nowUs, MouseEventPayload.SIZE)
+            val bb = ByteBuffer.allocate(ProtocolConstants.HEADER_SIZE + MouseEventPayload.SIZE).order(ByteOrder.BIG_ENDIAN)
+            hdr.writeTo(bb)
+            mouse.writeTo(bb)
+            lastInputSentMs = System.currentTimeMillis()
             sendProtectedUdp(sock, addr, hostPort, bb.array())
         }
     }

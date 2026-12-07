@@ -462,14 +462,12 @@ impl InputInjector {
                 return;
             };
             self.prev_buttons = buttons;
-            let shift_held = (buttons & (1u32 << 9)) != 0
-                && matches!(profile, KeymapProfile::Mgba | KeymapProfile::MelonDs);
             for bit in 0..=20 {
                 let mask = 1u32 << bit;
                 if (changed & mask) != 0 {
                     if let Some(code) = map_button_to_mac_keycode(bit, profile) {
                         let down = (buttons & mask) != 0;
-                        poster.post_key(code, down, shift_held);
+                        poster.post_key(code, down, false);
                     }
                 }
             }
@@ -641,6 +639,7 @@ fn map_button_to_mac_keycode(bit: u32, profile: KeymapProfile) -> Option<u16> {
     const KVK_S: u16 = 0x01;
     const KVK_D: u16 = 0x02;
     const KVK_F: u16 = 0x03;
+    const KVK_H: u16 = 0x04;
     const KVK_G: u16 = 0x05;
     const KVK_Z: u16 = 0x06;
     const KVK_X: u16 = 0x07;
@@ -680,6 +679,7 @@ fn map_button_to_mac_keycode(bit: u32, profile: KeymapProfile) -> Option<u16> {
             7 => Some(KVK_C),      // ZR
             8 => Some(KVK_RETURN), // Plus (+)
             9 => Some(KVK_TAB),    // Minus (-)
+            10 => Some(KVK_H),
             11 => Some(KVK_W),     // Left Stick Up (moves character + menus)
             12 => Some(KVK_S),     // Left Stick Down
             13 => Some(KVK_A),     // Left Stick Left
@@ -689,6 +689,7 @@ fn map_button_to_mac_keycode(bit: u32, profile: KeymapProfile) -> Option<u16> {
             17 => Some(KVK_F1),
             18 => Some(KVK_F2),
             19 => Some(KVK_F12),
+            20 => Some(KVK_ESCAPE),
             _ => None,
         },
         KeymapProfile::Mgba => match bit {
@@ -702,13 +703,17 @@ fn map_button_to_mac_keycode(bit: u32, profile: KeymapProfile) -> Option<u16> {
             7 => Some(KVK_2),
             8 => Some(KVK_RETURN),
             9 => Some(KVK_SHIFT),
+            10 => Some(KVK_H),
             11 => Some(KVK_UP),
             12 => Some(KVK_DOWN),
             13 => Some(KVK_LEFT),
             14 => Some(KVK_RIGHT),
+            15 => Some(KVK_F),
+            16 => Some(KVK_G),
             17 => Some(KVK_F1),
             18 => Some(KVK_F2),
             19 => Some(KVK_F12),
+            20 => Some(KVK_ESCAPE),
             _ => None,
         },
         KeymapProfile::OpenEmu => match bit {
@@ -722,13 +727,17 @@ fn map_button_to_mac_keycode(bit: u32, profile: KeymapProfile) -> Option<u16> {
             7 => Some(KVK_2),
             8 => Some(KVK_RETURN),
             9 => Some(KVK_SPACE),
+            10 => Some(KVK_H),
             11 => Some(KVK_UP),
             12 => Some(KVK_DOWN),
             13 => Some(KVK_LEFT),
             14 => Some(KVK_RIGHT),
+            15 => Some(KVK_F),
+            16 => Some(KVK_G),
             17 => Some(KVK_F1),
             18 => Some(KVK_F2),
             19 => Some(KVK_F12),
+            20 => Some(KVK_ESCAPE),
             _ => None,
         },
         KeymapProfile::MelonDs => match bit {
@@ -742,13 +751,17 @@ fn map_button_to_mac_keycode(bit: u32, profile: KeymapProfile) -> Option<u16> {
             7 => Some(KVK_2),
             8 => Some(KVK_RETURN),
             9 => Some(KVK_SHIFT),
+            10 => Some(KVK_H),
             11 => Some(KVK_UP),
             12 => Some(KVK_DOWN),
             13 => Some(KVK_LEFT),
             14 => Some(KVK_RIGHT),
+            15 => Some(KVK_F),
+            16 => Some(KVK_G),
             17 => Some(KVK_F1),
             18 => Some(KVK_F2),
             19 => Some(KVK_F12),
+            20 => Some(KVK_ESCAPE),
             _ => None,
         },
         KeymapProfile::Wasd => match bit {
@@ -762,13 +775,17 @@ fn map_button_to_mac_keycode(bit: u32, profile: KeymapProfile) -> Option<u16> {
             7 => Some(KVK_X),
             8 => Some(KVK_RETURN),
             9 => Some(KVK_TAB),
+            10 => Some(KVK_H),
             11 => Some(KVK_W),
             12 => Some(KVK_S),
             13 => Some(KVK_A),
             14 => Some(KVK_D),
+            15 => Some(KVK_F),
+            16 => Some(KVK_G),
             17 => Some(KVK_F1),
             18 => Some(KVK_F2),
             19 => Some(KVK_F12),
+            20 => Some(KVK_ESCAPE),
             _ => None,
         },
     }
@@ -790,6 +807,7 @@ fn map_button_to_enigo_key(bit: u32, profile: KeymapProfile) -> Option<Key> {
             'e' => win_vk(0x45),
             'f' => win_vk(0x46),
             'g' => win_vk(0x47),
+            'h' => win_vk(0x48),
             'i' => win_vk(0x49),
             'j' => win_vk(0x4A),
             'k' => win_vk(0x4B),
@@ -820,6 +838,7 @@ fn map_button_to_enigo_key(bit: u32, profile: KeymapProfile) -> Option<Key> {
             7 => Some(letter('c')),
             8 => Some(Key::Return),
             9 => Some(Key::Tab),
+            10 => Some(letter('h')),
             11 => Some(letter('w')),
             12 => Some(letter('s')),
             13 => Some(letter('a')),
@@ -829,6 +848,7 @@ fn map_button_to_enigo_key(bit: u32, profile: KeymapProfile) -> Option<Key> {
             17 => Some(Key::F1),
             18 => Some(Key::F2),
             19 => Some(Key::F12),
+            20 => Some(Key::Escape),
             _ => None,
         },
         KeymapProfile::Mgba => match bit {
@@ -842,13 +862,17 @@ fn map_button_to_enigo_key(bit: u32, profile: KeymapProfile) -> Option<Key> {
             7 => Some(letter('2')),
             8 => Some(Key::Return),
             9 => Some(Key::Shift),
+            10 => Some(letter('h')),
             11 => Some(Key::UpArrow),
             12 => Some(Key::DownArrow),
             13 => Some(Key::LeftArrow),
             14 => Some(Key::RightArrow),
+            15 => Some(letter('f')),
+            16 => Some(letter('g')),
             17 => Some(Key::F1),
             18 => Some(Key::F2),
             19 => Some(Key::F12),
+            20 => Some(Key::Escape),
             _ => None,
         },
         KeymapProfile::OpenEmu => match bit {
@@ -862,13 +886,17 @@ fn map_button_to_enigo_key(bit: u32, profile: KeymapProfile) -> Option<Key> {
             7 => Some(letter('2')),
             8 => Some(Key::Return),
             9 => Some(Key::Space),
+            10 => Some(letter('h')),
             11 => Some(Key::UpArrow),
             12 => Some(Key::DownArrow),
             13 => Some(Key::LeftArrow),
             14 => Some(Key::RightArrow),
+            15 => Some(letter('f')),
+            16 => Some(letter('g')),
             17 => Some(Key::F1),
             18 => Some(Key::F2),
             19 => Some(Key::F12),
+            20 => Some(Key::Escape),
             _ => None,
         },
         KeymapProfile::MelonDs => match bit {
@@ -882,13 +910,17 @@ fn map_button_to_enigo_key(bit: u32, profile: KeymapProfile) -> Option<Key> {
             7 => Some(letter('2')),
             8 => Some(Key::Return),
             9 => Some(Key::Shift),
+            10 => Some(letter('h')),
             11 => Some(Key::UpArrow),
             12 => Some(Key::DownArrow),
             13 => Some(Key::LeftArrow),
             14 => Some(Key::RightArrow),
+            15 => Some(letter('f')),
+            16 => Some(letter('g')),
             17 => Some(Key::F1),
             18 => Some(Key::F2),
             19 => Some(Key::F12),
+            20 => Some(Key::Escape),
             _ => None,
         },
         KeymapProfile::Wasd => match bit {
@@ -902,13 +934,17 @@ fn map_button_to_enigo_key(bit: u32, profile: KeymapProfile) -> Option<Key> {
             7 => Some(letter('x')),
             8 => Some(Key::Return),
             9 => Some(Key::Tab),
+            10 => Some(letter('h')),
             11 => Some(letter('w')),
             12 => Some(letter('s')),
             13 => Some(letter('a')),
             14 => Some(letter('d')),
+            15 => Some(letter('f')),
+            16 => Some(letter('g')),
             17 => Some(Key::F1),
             18 => Some(Key::F2),
             19 => Some(Key::F12),
+            20 => Some(Key::Escape),
             _ => None,
         },
     }

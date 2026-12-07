@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -70,6 +71,9 @@ fun GamepadOverlay(
     onPlacementMoved: (ControlElementId, Float, Float) -> Unit = { _, _, _ -> },
     onControlSelected: (ControlElementId) -> Unit = {},
     onButtonMaskChanged: (Int) -> Unit = {},
+    onStickChanged: (Short, Short, Short, Short) -> Unit = { _, _, _, _ -> },
+    onMouseMove: (Short, Short) -> Unit = { _, _ -> },
+    onMouseClick: () -> Unit = {},
     onNdsTouch: (TouchEventPayload) -> Unit = {},
     onHaptic: () -> Unit = {}
 ) {
@@ -84,10 +88,25 @@ fun GamepadOverlay(
     var dpadMask by remember { mutableIntStateOf(0) }
     var buttonsMask by remember { mutableIntStateOf(0) }
     var lastSentMask by remember { mutableIntStateOf(0) }
+    var leftStickX by remember { mutableIntStateOf(0) }
+    var leftStickY by remember { mutableIntStateOf(0) }
+    var rightStickX by remember { mutableIntStateOf(0) }
+    var rightStickY by remember { mutableIntStateOf(0) }
+    var rightStickMoved by remember { mutableStateOf(false) }
     var showShortcutWheel by remember { mutableStateOf(false) }
     var lastTouchMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var isDimmed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    DisposableEffect(Unit) {
+        onDispose {
+            pointerAssignments.clear()
+            if (lastSentMask != 0) {
+                lastSentMask = 0
+                onButtonMaskChanged(0)
+            }
+        }
+    }
 
     LaunchedEffect(lastTouchMs, editMode) {
         if (editMode) {
@@ -117,6 +136,10 @@ fun GamepadOverlay(
                             isDimmed = false
                             var nextDpad = 0
                             var nextButtons = 0
+                            var nextLx = 0
+                            var nextLy = 0
+                            var nextRx = 0
+                            var nextRy = 0
 
                             for (change in event.changes) {
                                 if (change.pressed) {
@@ -124,6 +147,9 @@ fun GamepadOverlay(
                                         val hit = findHitControl(change.position, placements, widthPx, heightPx, density.density)
                                         if (hit != null) {
                                             pointerAssignments[change.id] = hit
+                                            if (hit == ControlElementId.RIGHT_STICK) {
+                                                rightStickMoved = false
+                                            }
                                             if (editMode) onControlSelected(hit) else onHaptic()
                                         }
                                         hit
@@ -144,6 +170,30 @@ fun GamepadOverlay(
                                                 val dx = ((change.position.x - cx) / radius).coerceIn(-1f, 1f)
                                                 val dy = ((change.position.y - cy) / radius).coerceIn(-1f, 1f)
                                                 nextDpad = nextDpad or ControllerLayoutEngine.resolveDpadMask(dx, dy, profile.deadZone)
+                                            } else if (assigned == ControlElementId.LEFT_STICK && placement != null) {
+                                                val cx = placement.xNorm * widthPx
+                                                val cy = placement.yNorm * heightPx
+                                                val radius = 32f * placement.scale * density.density
+                                                val dx = ((change.position.x - cx) / radius).coerceIn(-1f, 1f)
+                                                val dy = ((change.position.y - cy) / radius).coerceIn(-1f, 1f)
+                                                nextLx = (dx * 32767f).roundToInt().coerceIn(-32767, 32767)
+                                                nextLy = (dy * 32767f).roundToInt().coerceIn(-32767, 32767)
+                                            } else if (assigned == ControlElementId.RIGHT_STICK && placement != null) {
+                                                val cx = placement.xNorm * widthPx
+                                                val cy = placement.yNorm * heightPx
+                                                val radius = 32f * placement.scale * density.density
+                                                val dx = ((change.position.x - cx) / radius).coerceIn(-1f, 1f)
+                                                val dy = ((change.position.y - cy) / radius).coerceIn(-1f, 1f)
+                                                nextRx = (dx * 32767f).roundToInt().coerceIn(-32767, 32767)
+                                                nextRy = (dy * 32767f).roundToInt().coerceIn(-32767, 32767)
+                                                if (change.previousPressed) {
+                                                    val mdx = (change.position.x - change.previousPosition.x).roundToInt().coerceIn(-120, 120)
+                                                    val mdy = (change.position.y - change.previousPosition.y).roundToInt().coerceIn(-120, 120)
+                                                    if (mdx != 0 || mdy != 0) {
+                                                        rightStickMoved = true
+                                                        onMouseMove(mdx.toShort(), mdy.toShort())
+                                                    }
+                                                }
                                             } else if (assigned == ControlElementId.NDS_TOUCH && placement != null) {
                                                 val boxW = 220f * placement.scale * density.density
                                                 val boxH = 165f * placement.scale * density.density
@@ -164,6 +214,8 @@ fun GamepadOverlay(
                                     val prev = pointerAssignments.remove(change.id)
                                     if (!editMode && prev == ControlElementId.NDS_TOUCH) {
                                         onNdsTouch(TouchEventPayload(TouchEventPayload.ACTION_UP, change.id.value.toByte(), 0, 0))
+                                    } else if (!editMode && prev == ControlElementId.RIGHT_STICK && !rightStickMoved) {
+                                        onMouseClick()
                                     }
                                 }
                             }
@@ -171,6 +223,13 @@ fun GamepadOverlay(
                             if (!editMode) {
                                 dpadMask = nextDpad
                                 buttonsMask = nextButtons
+                                if (nextLx != leftStickX || nextLy != leftStickY || nextRx != rightStickX || nextRy != rightStickY) {
+                                    leftStickX = nextLx
+                                    leftStickY = nextLy
+                                    rightStickX = nextRx
+                                    rightStickY = nextRy
+                                    onStickChanged(nextLx.toShort(), nextLy.toShort(), nextRx.toShort(), nextRy.toShort())
+                                }
                                 val combined = macroEngine.composeEffectiveMask(dpadMask or buttonsMask)
                                 macroEngine.recordInputSample(dpadMask or buttonsMask)
                                 if (combined != lastSentMask) {
@@ -256,23 +315,58 @@ private fun findHitControl(
     heightPx: Float,
     density: Float
 ): ControlElementId? {
-    for (p in placements.asReversed()) {
+    var bestId: ControlElementId? = null
+    var bestScore = Float.MAX_VALUE
+
+    for (p in placements) {
         val cx = p.xNorm * widthPx
         val cy = p.yNorm * heightPx
-        if (p.id == ControlElementId.NDS_TOUCH) {
-            val halfW = 110f * p.scale * density
-            val halfH = 82.5f * p.scale * density
-            if (pos.x in (cx - halfW)..(cx + halfW) && pos.y in (cy - halfH)..(cy + halfH)) {
-                return p.id
+        val isStick = p.id == ControlElementId.LEFT_STICK || p.id == ControlElementId.RIGHT_STICK
+        val isPill = p.id == ControlElementId.START ||
+            p.id == ControlElementId.SELECT ||
+            p.id == ControlElementId.L ||
+            p.id == ControlElementId.R ||
+            p.id == ControlElementId.ZL ||
+            p.id == ControlElementId.ZR
+
+        val normDist: Float? = when {
+            p.id == ControlElementId.NDS_TOUCH -> {
+                val halfW = 110f * p.scale * density
+                val halfH = 82.5f * p.scale * density
+                if (pos.x in (cx - halfW)..(cx + halfW) && pos.y in (cy - halfH)..(cy + halfH)) {
+                    maxOf(kotlin.math.abs(pos.x - cx) / halfW, kotlin.math.abs(pos.y - cy) / halfH)
+                } else null
             }
-        } else {
-            val radius = (if (p.id == ControlElementId.DPAD) 70f else 36f) * p.scale * density
-            if (hypot(pos.x - cx, pos.y - cy) <= radius) {
-                return p.id
+            isPill -> {
+                val baseDp = if (p.id == ControlElementId.START || p.id == ControlElementId.SELECT) 50f else 60f
+                val halfW = (baseDp * 1.45f * 0.5f + 10f) * p.scale * density
+                val halfH = (baseDp * 0.68f * 0.5f + 12f) * p.scale * density
+                if (pos.x in (cx - halfW)..(cx + halfW) && pos.y in (cy - halfH)..(cy + halfH)) {
+                    hypot((pos.x - cx) / halfW, (pos.y - cy) / halfH)
+                } else null
+            }
+            else -> {
+                val radius = when {
+                    p.id == ControlElementId.DPAD -> 68f
+                    isStick -> 30f
+                    else -> 42f
+                } * p.scale * density
+                val d = hypot(pos.x - cx, pos.y - cy)
+                if (d <= radius) d / radius else null
+            }
+        }
+
+        if (normDist != null) {
+            // Face/action buttons & D-Pad take priority over analog stick visuals
+            val priorityPenalty = if (isStick) 2.0f else 0f
+            val score = normDist + priorityPenalty
+            if (score < bestScore) {
+                bestScore = score
+                bestId = p.id
             }
         }
     }
-    return null
+    return bestId
 }
 
 @Composable

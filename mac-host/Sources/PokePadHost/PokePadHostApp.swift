@@ -165,6 +165,9 @@ struct DashboardTwoColumnView: View {
     @ObservedObject var advertiser: HostDiscoveryAdvertiser
     @ObservedObject var logger: HostLogger
     @State private var copied = false
+    @State private var logsCopied = false
+    @State private var logErrorsOnly = false
+    @State private var showQrZoom = false
 
     var body: some View {
         GeometryReader { geo in
@@ -213,6 +216,26 @@ struct DashboardTwoColumnView: View {
                 qrInnerSide: floor(qrSide * 0.72)
             )
             .frame(width: qrSide, height: qrSide)
+            .onTapGesture { showQrZoom = true }
+            .help("Click QR to enlarge")
+            .sheet(isPresented: $showQrZoom) {
+                VStack(spacing: 14) {
+                    Text("PAIRING QR ZOOM")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(PokeTheme.pokeGold)
+                    OuterPokeballFrameView(
+                        qrImage: advertiser.qrImage,
+                        connected: controller.connectionHealth == .connected,
+                        qrInnerSide: 256
+                    )
+                    .frame(width: 330, height: 330)
+                    PinTilesView(pin: advertiser.currentPin)
+                    Button("Done") { showQrZoom = false }
+                        .keyboardShortcut(.defaultAction)
+                }
+                .padding(20)
+                .background(PokeTheme.bgDeep)
+            }
 
             PinTilesView(pin: advertiser.currentPin)
 
@@ -446,6 +469,12 @@ struct DashboardTwoColumnView: View {
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundColor(PokeTheme.textMuted)
                 }
+                VisualControllerDiagramView(
+                    mask: controller.lastButtons,
+                    gamepad: controller.lastGamepad
+                )
+                .frame(width: 250, height: 74)
+
                 LiveControllerTelemetryView(
                     gamepad: controller.lastGamepad,
                     mouseDx: controller.lastMouseDx,
@@ -461,23 +490,36 @@ struct DashboardTwoColumnView: View {
 
             // 4. DEDICATED LOGS SECTION
             VStack(alignment: .leading, spacing: 8) {
+                let filteredEntries = logger.entries.reversed().filter { entry in
+                    !logErrorsOnly || entry.level == .warn || entry.level == .error
+                }
                 HStack {
                     Text("LOGS")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundColor(PokeTheme.pokeGold)
-                    PillBadge(text: "\(logger.entries.count)", fg: PokeTheme.textMuted, bg: PokeTheme.cardInset)
+                    PillBadge(text: "\(filteredEntries.count)", fg: PokeTheme.textMuted, bg: PokeTheme.cardInset)
                     Spacer()
+                    Button(logErrorsOnly ? "Warn/Err" : "All") { logErrorsOnly.toggle() }
+                        .font(.caption)
+                    Button(logsCopied ? "Copied!" : "Copy") {
+                        let text = logger.entries.map { "[\($0.level.rawValue)] \($0.message)" }.joined(separator: "\n")
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                        logsCopied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { logsCopied = false }
+                    }
+                    .font(.caption)
                     Button("Clear") { logger.clear() }
                         .font(.caption)
                 }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 3) {
-                        if logger.entries.isEmpty {
-                            Text("No logs yet")
+                        if filteredEntries.isEmpty {
+                            Text("No matching logs")
                                 .font(.system(size: 11, design: .monospaced))
                                 .foregroundColor(PokeTheme.textMuted)
                         } else {
-                            ForEach(logger.entries.reversed()) { entry in
+                            ForEach(filteredEntries) { entry in
                                 Text("[\(entry.level.rawValue)] \(entry.message)")
                                     .font(.system(size: 11, design: .monospaced))
                                     .foregroundColor(logColor(entry))
@@ -718,6 +760,60 @@ struct LiveControllerTelemetryView: View {
             .background(PokeTheme.cardInset)
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(PokeTheme.cardBorder, lineWidth: 1))
             .cornerRadius(8)
+        }
+    }
+}
+
+struct VisualControllerDiagramView: View {
+    let mask: UInt32
+    let gamepad: GamepadState
+
+    private func isOn(_ bit: UInt32) -> Bool { (mask & (1 << bit)) != 0 }
+
+    var body: some View {
+        Canvas { ctx, size in
+            let bg = RoundedRectangle(cornerRadius: 14).path(in: CGRect(origin: .zero, size: size))
+            ctx.fill(bg, with: .color(PokeTheme.cardInset))
+            ctx.stroke(bg, with: .color(PokeTheme.cardBorder), lineWidth: 1)
+
+            func fillRect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat, _ active: Bool) {
+                let p = RoundedRectangle(cornerRadius: r).path(in: CGRect(x: x, y: y, width: w, height: h))
+                ctx.fill(p, with: .color(active ? PokeTheme.pokeGold : PokeTheme.cardBorder))
+            }
+            func fillDot(_ cx: CGFloat, _ cy: CGFloat, _ rad: CGFloat, _ active: Bool) {
+                let p = Circle().path(in: CGRect(x: cx - rad, y: cy - rad, width: rad * 2, height: rad * 2))
+                ctx.fill(p, with: .color(active ? PokeTheme.pokeGold : PokeTheme.cardBorder))
+            }
+
+            fillRect(14, 6, 38, 8, 4, isOn(4) || isOn(6))
+            fillRect(size.width - 52, 6, 38, 8, 4, isOn(5) || isOn(7))
+
+            let dc = CGPoint(x: 42, y: 38)
+            fillRect(dc.x - 4.5, dc.y - 14.5, 9, 9, 2, isOn(11))
+            fillRect(dc.x - 4.5, dc.y + 5.5, 9, 9, 2, isOn(12))
+            fillRect(dc.x - 14.5, dc.y - 4.5, 9, 9, 2, isOn(13))
+            fillRect(dc.x + 5.5, dc.y - 4.5, 9, 9, 2, isOn(14))
+
+            let midX = size.width * 0.5
+            fillRect(midX - 25, size.height * 0.5 + 7, 18, 6, 3, isOn(9))
+            fillRect(midX + 7, size.height * 0.5 + 7, 18, 6, 3, isOn(8))
+
+            for (cx, sx, sy) in [(midX - 32, gamepad.leftStickX, gamepad.leftStickY), (midX + 32, gamepad.rightStickX, gamepad.rightStickY)] {
+                let cy = size.height * 0.5 - 6
+                let ring = Circle().path(in: CGRect(x: cx - 10, y: cy - 10, width: 20, height: 20))
+                ctx.stroke(ring, with: .color(PokeTheme.cardBorder), lineWidth: 1.2)
+                let nx = max(-1.0, min(1.0, Double(sx) / 32767.0)) * 6.0
+                let ny = max(-1.0, min(1.0, Double(sy) / 32767.0)) * 6.0
+                let moved = abs(nx) > 0.5 || abs(ny) > 0.5
+                let dot = Circle().path(in: CGRect(x: cx + nx - 4, y: cy + ny - 4, width: 8, height: 8))
+                ctx.fill(dot, with: .color(moved ? PokeTheme.pokeGold : PokeTheme.textMuted))
+            }
+
+            let fc = CGPoint(x: size.width - 42, y: 38)
+            fillDot(fc.x + 11, fc.y, 5, isOn(0))
+            fillDot(fc.x, fc.y + 11, 5, isOn(1))
+            fillDot(fc.x, fc.y - 11, 5, isOn(2))
+            fillDot(fc.x - 11, fc.y, 5, isOn(3))
         }
     }
 }

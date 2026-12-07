@@ -317,13 +317,25 @@ def resolve_cargo_env() -> tuple[str, str, dict[str, str]]:
     if cargo_bin.is_dir():
         path_parts.append(str(cargo_bin))
     if SYSTEM == "Windows":
-        for mingw in [
+        mingw_dirs = [
             Path("C:/msys64/mingw64/bin"),
             Path("C:/mingw64/bin"),
             Path("C:/Strawberry/c/bin"),
-        ]:
+        ]
+        winget_pkgs = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Packages"
+        if winget_pkgs.is_dir():
+            for pkg in winget_pkgs.glob("BrechtSanders.WinLibs*"):
+                cand = pkg / "mingw64" / "bin"
+                if cand.is_dir():
+                    mingw_dirs.insert(0, cand)
+            for pkg in winget_pkgs.glob("MartinStorsjo.LLVM-MinGW*"):
+                for cand in pkg.glob("llvm-mingw-*/bin"):
+                    if cand.is_dir():
+                        mingw_dirs.append(cand)
+        for mingw in mingw_dirs:
             if mingw.is_dir():
                 path_parts.append(str(mingw))
+                break
     env: dict[str, str] = {}
     if path_parts:
         env["PATH"] = f"{os.pathsep.join(path_parts)}{os.pathsep}{os.environ.get('PATH', '')}"
