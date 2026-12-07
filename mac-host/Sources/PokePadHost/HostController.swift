@@ -3,12 +3,26 @@ import Carbon.HIToolbox
 import CoreMedia
 import Foundation
 
+public enum ConnectionHealth: String {
+    case standby = "Standby"
+    case connected = "Connected"
+    case stale = "Idle"
+    case disconnected = "Lost"
+}
+
 @available(macOS 13.0, *)
 public final class HostController: ObservableObject, ScreenCaptureDelegate {
     @Published public private(set) var isRunning = false
     @Published public private(set) var isRemoteControlActive = false
     @Published public private(set) var connectedDeviceId: String?
     @Published public private(set) var connectedDeviceName: String?
+    @Published public private(set) var connectionHealth: ConnectionHealth = .standby
+    @Published public private(set) var sessionStartedAt: Date?
+    @Published public private(set) var lastPacketAt: Date?
+    @Published public private(set) var packetsPerSecond: Double = 0
+    @Published public private(set) var uptimeSeconds: Int = 0
+    @Published public private(set) var videoFramesEncoded: UInt64 = 0
+    @Published public private(set) var audioSamplesEncoded: UInt64 = 0
     @Published public private(set) var pairedDevices: [TrustedDevice] = []
     @Published public private(set) var lastButtons: UInt32 = 0
     @Published public private(set) var packetCount: UInt64 = 0
@@ -39,11 +53,15 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     public let trustedStore = TrustedDeviceStore()
 
     private var hotkeyMonitor: Any?
+    private var healthTimer: Timer?
+    private var prevPacketCount: UInt64 = 0
+    private var timedOutLogged: Bool = false
 
     public init() {
         captureService.delegate = self
         refreshPairedDevices()
         installEmergencyHotkey()
+        startHealthTimer()
     }
 
     public func refreshPairedDevices() {
@@ -58,9 +76,14 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
         }
         inputInjector.isAuthenticatedSessionActive = true
         DispatchQueue.main.async {
+            let now = Date()
             self.connectedDeviceId = deviceId
             self.connectedDeviceName = deviceName
             self.isRemoteControlActive = true
+            self.connectionHealth = .connected
+            self.sessionStartedAt = now
+            self.lastPacketAt = now
+            self.timedOutLogged = false
         }
         HostLogger.shared.log("Authenticated session started for \(deviceName)")
         return true
@@ -82,7 +105,13 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
             self.isRemoteControlActive = false
             self.connectedDeviceId = nil
             self.connectedDeviceName = nil
+            self.connectionHealth = .standby
+            self.sessionStartedAt = nil
+            self.lastPacketAt = nil
+            self.packetsPerSecond = 0
+            self.uptimeSeconds = 0
             self.lastButtons = 0
+            self.timedOutLogged = false
         }
         HostLogger.shared.log("Session disconnected")
     }
@@ -90,8 +119,18 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     public func recordGamepadInput(_ state: GamepadState) {
         inputInjector.applyGamepadState(state)
         DispatchQueue.main.async {
+            let now = Date()
             self.lastButtons = state.buttons
             self.packetCount &+= 1
+            self.lastPacketAt = now
+            if self.sessionStartedAt == nil {
+                self.sessionStartedAt = now
+            }
+            if self.timedOutLogged {
+                self.timedOutLogged = false
+                HostLogger.shared.log("Connection resumed from \(self.connectedDeviceName ?? "device")")
+            }
+            self.connectionHealth = .connected
         }
     }
 
@@ -102,9 +141,46 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
             self.isRemoteControlActive = false
             self.connectedDeviceId = nil
             self.connectedDeviceName = nil
+            self.connectionHealth = .standby
+            self.sessionStartedAt = nil
+            self.lastPacketAt = nil
+            self.packetsPerSecond = 0
+            self.uptimeSeconds = 0
+            self.timedOutLogged = false
         }
         stopHost()
         HostLogger.shared.log("EMERGENCY DISCONNECT triggered", level: .warn)
+    }
+
+    private func startHealthTimer() {
+        healthTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let delta = self.packetCount &- self.prevPacketCount
+            self.prevPacketCount = self.packetCount
+            self.packetsPerSecond = Double(delta)
+            if let started = self.sessionStartedAt, self.connectedDeviceId != nil {
+                self.uptimeSeconds = max(0, Int(Date().timeIntervalSince(started)))
+            } else {
+                self.uptimeSeconds = 0
+            }
+            guard self.connectedDeviceId != nil else {
+                self.connectionHealth = .standby
+                return
+            }
+            let age = self.lastPacketAt.map { Date().timeIntervalSince($0) } ?? 999
+            if age <= 5.0 {
+                self.connectionHealth = .connected
+            } else if age < 20.0 {
+                self.connectionHealth = .stale
+            } else {
+                self.connectionHealth = .disconnected
+                if !self.timedOutLogged {
+                    self.timedOutLogged = true
+                    self.lastButtons = 0
+                    HostLogger.shared.log("Connection timed out (\(self.connectedDeviceName ?? "device") silent >20s)", level: .warn)
+                }
+            }
+        }
     }
 
     private func installEmergencyHotkey() {
@@ -117,6 +193,7 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     }
 
     deinit {
+        healthTimer?.invalidate()
         if let hotkeyMonitor {
             NSEvent.removeMonitor(hotkeyMonitor)
         }
@@ -156,7 +233,13 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
             powerLogin.setConnected(false)
             await MainActor.run {
                 self.isRunning = false
+                self.connectedDeviceId = nil
                 self.connectedDeviceName = nil
+                self.connectionHealth = .standby
+                self.sessionStartedAt = nil
+                self.lastPacketAt = nil
+                self.packetsPerSecond = 0
+                self.uptimeSeconds = 0
             }
             HostLogger.shared.log("PokePad Host stopped")
         }
@@ -164,9 +247,11 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
 
     public func didCaptureVideoFrame(_ sampleBuffer: CMSampleBuffer) {
         videoEncoder.encode(sampleBuffer: sampleBuffer)
+        DispatchQueue.main.async { self.videoFramesEncoded &+= 1 }
     }
 
     public func didCaptureAudioSample(_ sampleBuffer: CMSampleBuffer) {
         audioEncoder.encode(sampleBuffer: sampleBuffer)
+        DispatchQueue.main.async { self.audioSamplesEncoded &+= 1 }
     }
 }

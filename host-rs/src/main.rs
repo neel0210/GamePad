@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use eframe::egui;
 use rand::Rng;
 
-use crate::network::{start_servers, SharedHostState};
+use crate::network::{start_servers, ConnectionStatus, SharedHostState};
 
 const BG_DEEP: egui::Color32 = egui::Color32::from_rgb(13, 15, 20);
 const CARD_SURFACE: egui::Color32 = egui::Color32::from_rgb(22, 26, 35);
@@ -47,6 +47,11 @@ struct PokePadHostApp {
     qr_texture: Option<egui::TextureHandle>,
     rendered_qr_uri: String,
     copied_until: Option<std::time::Instant>,
+    rate_sample_at: std::time::Instant,
+    prev_packets: u64,
+    prev_bytes: u64,
+    pps: f32,
+    kbps: f32,
 }
 
 impl PokePadHostApp {
@@ -56,6 +61,11 @@ impl PokePadHostApp {
             qr_texture: None,
             rendered_qr_uri: String::new(),
             copied_until: None,
+            rate_sample_at: std::time::Instant::now(),
+            prev_packets: 0,
+            prev_bytes: 0,
+            pps: 0.0,
+            kbps: 0.0,
         }
     }
 
@@ -74,8 +84,35 @@ impl eframe::App for PokePadHostApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.request_repaint_after(std::time::Duration::from_millis(120));
 
-        let (uri, pin, lan_ip, port, host_name, peer, inj_enabled, last_buttons, pkt_count, logs) = {
-            let st = self.shared.lock().unwrap();
+        let (
+            uri,
+            pin,
+            lan_ip,
+            port,
+            host_name,
+            peer,
+            status,
+            paired_at,
+            last_seen,
+            encrypted,
+            inj_enabled,
+            last_buttons,
+            pkt_count,
+            input_pkts,
+            mouse_pkts,
+            ping_pkts,
+            bytes_rx,
+            decrypt_errs,
+            logs,
+        ) = {
+            let mut st = self.shared.lock().unwrap();
+            let status = st.connection_status();
+            if status == ConnectionStatus::Disconnected && !st.timed_out_logged {
+                st.timed_out_logged = true;
+                st.last_buttons = 0;
+                let p = st.connected_peer.clone().unwrap_or_else(|| "peer".to_string());
+                st.push_log(format!("Connection timed out ({p} silent >20s)"));
+            }
             (
                 st.qr_uri(),
                 st.pin.clone(),
@@ -83,19 +120,37 @@ impl eframe::App for PokePadHostApp {
                 st.port,
                 st.host_name.clone(),
                 st.connected_peer.clone(),
+                status,
+                st.paired_at,
+                st.last_seen,
+                st.session_key.is_some(),
                 st.injection_enabled,
                 st.last_buttons,
                 st.packet_count,
+                st.input_packets,
+                st.mouse_packets,
+                st.ping_packets,
+                st.bytes_received,
+                st.decrypt_errors,
                 st.logs.clone(),
             )
         };
+
+        let dt = self.rate_sample_at.elapsed().as_secs_f32();
+        if dt >= 1.0 {
+            self.pps = (pkt_count.saturating_sub(self.prev_packets)) as f32 / dt;
+            self.kbps = (bytes_rx.saturating_sub(self.prev_bytes)) as f32 / 1024.0 / dt;
+            self.prev_packets = pkt_count;
+            self.prev_bytes = bytes_rx;
+            self.rate_sample_at = std::time::Instant::now();
+        }
 
         self.ensure_qr_texture(ctx, &uri);
 
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.style()).fill(BG_DEEP).inner_margin(18.0))
             .show(ctx, |ui| {
-                render_header(ui, &host_name, peer.as_deref(), pkt_count);
+                render_header(ui, &host_name, peer.as_deref(), status, pkt_count, self.pps);
                 ui.add_space(12.0);
 
                 ui.columns(2, |cols| {
@@ -118,7 +173,11 @@ impl eframe::App for PokePadHostApp {
                                 outer_rect.center(),
                                 egui::vec2(qr_side, qr_side),
                             );
-                            qr_art::paint_outer_pokeball_frame(ui.painter(), qr_rect, peer.is_some());
+                            qr_art::paint_outer_pokeball_frame(
+                                ui.painter(),
+                                qr_rect,
+                                status == ConnectionStatus::Connected,
+                            );
                             if let Some(tex) = &self.qr_texture {
                                 ui.put(
                                     qr_rect,
@@ -130,8 +189,11 @@ impl eframe::App for PokePadHostApp {
                             render_pin_tiles(ui, &pin);
                             ui.add_space(10.0);
 
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 pill_badge(ui, &format!("WiFi {lan_ip}:{port}"), TEXT_PRIMARY, CARD_INSET);
+                                if ui.button("Refresh IP").clicked() {
+                                    self.shared.lock().unwrap().refresh_lan_ip();
+                                }
                                 let copied_active = self
                                     .copied_until
                                     .is_some_and(|t| t > std::time::Instant::now());
@@ -154,19 +216,64 @@ impl eframe::App for PokePadHostApp {
                     // Right column: Controls, Live Input Telemetry & Logs
                     cols[1].vertical(|ui| {
                         card_frame().show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new("SESSION & INPUT")
-                                    .size(11.0)
-                                    .strong()
-                                    .color(POKE_GOLD),
-                            );
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("SESSION & STATS")
+                                        .size(11.0)
+                                        .strong()
+                                        .color(POKE_GOLD),
+                                );
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let (enc_lbl, enc_col) = if encrypted {
+                                        ("ChaCha20-Poly1305", STATUS_GREEN)
+                                    } else {
+                                        ("Unencrypted", TEXT_MUTED)
+                                    };
+                                    pill_badge(ui, enc_lbl, enc_col, CARD_INSET);
+                                });
+                            });
                             ui.add_space(6.0);
 
-                            let (status_text, status_color) = match &peer {
-                                Some(ip) => (format!("Connected to {ip}"), STATUS_GREEN),
-                                None => ("Waiting for QR scan on same WiFi...".to_string(), POKE_GOLD),
+                            let peer_str = peer.as_deref().unwrap_or("device");
+                            let age_s = last_seen.map(|t| t.elapsed().as_secs_f32());
+                            let (status_text, status_color) = match status {
+                                ConnectionStatus::Connected => (format!("Connected to {peer_str} (live)"), STATUS_GREEN),
+                                ConnectionStatus::Stale => (
+                                    format!("Signal idle ({peer_str}, {:.0}s ago)", age_s.unwrap_or(0.0)),
+                                    POKE_GOLD,
+                                ),
+                                ConnectionStatus::Disconnected => (
+                                    format!("Disconnected ({peer_str} timed out)"),
+                                    POKE_RED,
+                                ),
+                                ConnectionStatus::Waiting => ("Waiting for QR scan on same WiFi...".to_string(), POKE_GOLD),
                             };
                             ui.label(egui::RichText::new(status_text).strong().color(status_color));
+                            ui.add_space(4.0);
+
+                            let uptime = paired_at.map(|t| {
+                                let s = t.elapsed().as_secs();
+                                format!("{:02}:{:02}", s / 60, s % 60)
+                            }).unwrap_or_else(|| "--:--".to_string());
+                            let last_pkt = age_s.map(|a| if a < 1.0 { "live".to_string() } else { format!("{a:.0}s ago") })
+                                .unwrap_or_else(|| "--".to_string());
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Rate: {:.0} pkt/s ({:.1} KB/s)  |  Uptime: {}  |  Last pkt: {}",
+                                    self.pps, self.kbps, uptime, last_pkt
+                                ))
+                                .size(11.0)
+                                .monospace()
+                                .color(TEXT_MUTED),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Input: {input_pkts}  |  Mouse: {mouse_pkts}  |  Ping: {ping_pkts}  |  Auth err: {decrypt_errs}"
+                                ))
+                                .size(11.0)
+                                .monospace()
+                                .color(if decrypt_errs > 0 { POKE_RED } else { TEXT_MUTED }),
+                            );
                             ui.add_space(6.0);
 
                             ui.horizontal(|ui| {
@@ -186,6 +293,9 @@ impl eframe::App for PokePadHostApp {
                                 let mut st = self.shared.lock().unwrap();
                                 st.session_key = None;
                                 st.connected_peer = None;
+                                st.paired_at = None;
+                                st.last_seen = None;
+                                st.timed_out_logged = false;
                                 st.last_buttons = 0;
                                 st.push_log("Session disconnected".to_string());
                             }
@@ -217,12 +327,19 @@ impl eframe::App for PokePadHostApp {
                         ui.add_space(10.0);
 
                         card_frame().show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new("ACTIVITY LOG")
-                                    .size(11.0)
-                                    .strong()
-                                    .color(POKE_GOLD),
-                            );
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("ACTIVITY LOG")
+                                        .size(11.0)
+                                        .strong()
+                                        .color(POKE_GOLD),
+                                );
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.small_button("Clear").clicked() {
+                                        self.shared.lock().unwrap().logs.clear();
+                                    }
+                                });
+                            });
                             ui.add_space(6.0);
                             egui::Frame::NONE
                                 .fill(CARD_INSET)
@@ -256,7 +373,14 @@ fn card_frame() -> egui::Frame {
         .inner_margin(14.0)
 }
 
-fn render_header(ui: &mut egui::Ui, host_name: &str, peer: Option<&str>, pkt_count: u64) {
+fn render_header(
+    ui: &mut egui::Ui,
+    host_name: &str,
+    peer: Option<&str>,
+    status: ConnectionStatus,
+    pkt_count: u64,
+    pps: f32,
+) {
     ui.horizontal(|ui| {
         // Mini Pokéball badge
         let (badge_rect, _) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
@@ -278,10 +402,13 @@ fn render_header(ui: &mut egui::Ui, host_name: &str, peer: Option<&str>, pkt_cou
         });
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            pill_badge(ui, &format!("{pkt_count} pkts"), TEXT_PRIMARY, CARD_SURFACE);
-            let (label, col) = match peer {
-                Some(ip) => (format!("● {ip}"), STATUS_GREEN),
-                None => ("● Standby".to_string(), POKE_GOLD),
+            pill_badge(ui, &format!("{pkt_count} pkts · {pps:.0}/s"), TEXT_PRIMARY, CARD_SURFACE);
+            let ip_lbl = peer.unwrap_or("peer");
+            let (label, col) = match status {
+                ConnectionStatus::Connected => (format!("● {ip_lbl}"), STATUS_GREEN),
+                ConnectionStatus::Stale => (format!("● {ip_lbl} (Idle)"), POKE_GOLD),
+                ConnectionStatus::Disconnected => (format!("● {ip_lbl} (Lost)"), POKE_RED),
+                ConnectionStatus::Waiting => ("● Standby".to_string(), POKE_GOLD),
             };
             pill_badge(ui, &label, col, CARD_SURFACE);
         });

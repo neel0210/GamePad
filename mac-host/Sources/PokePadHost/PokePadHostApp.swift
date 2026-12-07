@@ -126,10 +126,17 @@ struct HeaderBarView: View {
             .pickerStyle(.segmented)
             .frame(width: 220)
 
-            let statusText = controller.connectedDeviceName.map { "● \($0)" } ?? "● Standby"
-            let statusColor = controller.connectedDeviceName != nil ? PokeTheme.statusGreen : PokeTheme.pokeGold
+            let name = controller.connectedDeviceName ?? "Device"
+            let (statusText, statusColor): (String, Color) = {
+                switch controller.connectionHealth {
+                case .connected: return ("● \(name)", PokeTheme.statusGreen)
+                case .stale: return ("● \(name) (Idle)", PokeTheme.pokeGold)
+                case .disconnected: return ("● \(name) (Lost)", PokeTheme.pokeRed)
+                case .standby: return ("● Standby", PokeTheme.pokeGold)
+                }
+            }()
             PillBadge(text: statusText, fg: statusColor, bg: PokeTheme.cardSurface)
-            PillBadge(text: "\(controller.packetCount) pkts", fg: PokeTheme.textPrimary, bg: PokeTheme.cardSurface)
+            PillBadge(text: "\(controller.packetCount) pkts · \(Int(controller.packetsPerSecond))/s", fg: PokeTheme.textPrimary, bg: PokeTheme.cardSurface)
         }
     }
 }
@@ -150,7 +157,7 @@ struct DashboardTwoColumnView: View {
 
                 OuterPokeballFrameView(
                     qrImage: advertiser.qrImage,
-                    connected: controller.connectedDeviceName != nil
+                    connected: controller.connectionHealth == .connected
                 )
                 .frame(width: 268, height: 268)
 
@@ -189,12 +196,37 @@ struct DashboardTwoColumnView: View {
                         .font(.system(size: 11, weight: .bold))
                         .foregroundColor(PokeTheme.pokeGold)
 
-                    let connText = controller.connectedDeviceName.map { "Connected to \($0)" }
-                        ?? (controller.isRunning ? "Waiting for QR scan on same WiFi..." : "Host idle — click Start Host")
-                    let connColor = controller.connectedDeviceName != nil ? PokeTheme.statusGreen : PokeTheme.pokeGold
+                    let devName = controller.connectedDeviceName ?? "device"
+                    let (connText, connColor): (String, Color) = {
+                        switch controller.connectionHealth {
+                        case .connected: return ("Connected to \(devName) (live)", PokeTheme.statusGreen)
+                        case .stale: return ("Signal idle (\(devName))", PokeTheme.pokeGold)
+                        case .disconnected: return ("Disconnected (\(devName) timed out)", PokeTheme.pokeRed)
+                        case .standby:
+                            return (
+                                controller.isRunning ? "Waiting for QR scan on same WiFi..." : "Host idle — click Start Host",
+                                PokeTheme.pokeGold
+                            )
+                        }
+                    }()
                     Text(connText)
                         .font(.subheadline.bold())
                         .foregroundColor(connColor)
+
+                    let upMin = controller.uptimeSeconds / 60
+                    let upSec = controller.uptimeSeconds % 60
+                    let upStr = controller.connectedDeviceId != nil ? String(format: "%02d:%02d", upMin, upSec) : "--:--"
+                    let ageStr: String = {
+                        guard let lp = controller.lastPacketAt else { return "--" }
+                        let s = Date().timeIntervalSince(lp)
+                        return s < 1.0 ? "live" : String(format: "%.0fs ago", s)
+                    }()
+                    Text("Rate: \(Int(controller.packetsPerSecond)) pkt/s  |  Uptime: \(upStr)  |  Last pkt: \(ageStr)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(PokeTheme.textMuted)
+                    Text("Video: \(controller.videoFramesEncoded) frames  |  Audio: \(controller.audioSamplesEncoded) samples")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(PokeTheme.textMuted)
 
                     Toggle("Enable Keyboard / Mouse Input", isOn: $controller.injectionEnabled)
                         .font(.callout)

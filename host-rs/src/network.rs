@@ -14,6 +14,14 @@ use crate::protocol::{
     MSG_PAIR_CHALLENGE, MSG_PAIR_REQUEST, MSG_PAIR_RESULT,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectionStatus {
+    Waiting,
+    Connected,
+    Stale,
+    Disconnected,
+}
+
 pub struct SharedHostState {
     pub pin: String,
     pub port: u16,
@@ -22,8 +30,16 @@ pub struct SharedHostState {
     pub injection_enabled: bool,
     pub session_key: Option<[u8; 32]>,
     pub connected_peer: Option<String>,
+    pub paired_at: Option<Instant>,
+    pub last_seen: Option<Instant>,
+    pub timed_out_logged: bool,
     pub last_buttons: u32,
     pub packet_count: u64,
+    pub input_packets: u64,
+    pub mouse_packets: u64,
+    pub ping_packets: u64,
+    pub bytes_received: u64,
+    pub decrypt_errors: u64,
     pub logs: Vec<String>,
 }
 
@@ -46,9 +62,63 @@ impl SharedHostState {
             injection_enabled: true,
             session_key: None,
             connected_peer: None,
+            paired_at: None,
+            last_seen: None,
+            timed_out_logged: false,
             last_buttons: 0,
             packet_count: 0,
+            input_packets: 0,
+            mouse_packets: 0,
+            ping_packets: 0,
+            bytes_received: 0,
+            decrypt_errors: 0,
             logs: vec![init_log],
+        }
+    }
+
+    pub fn refresh_lan_ip(&mut self) {
+        if let Ok(ip) = local_ip_address::local_ip() {
+            let ip_str = ip.to_string();
+            if ip_str != self.lan_ip {
+                self.lan_ip = ip_str.clone();
+                self.push_log(format!("Updated LAN IP: {ip_str}"));
+            }
+        }
+    }
+
+    pub fn connection_status(&self) -> ConnectionStatus {
+        if self.connected_peer.is_none() && self.session_key.is_none() {
+            return ConnectionStatus::Waiting;
+        }
+        match self.last_seen {
+            Some(t) => {
+                let age = t.elapsed().as_secs_f32();
+                if age <= 5.0 {
+                    ConnectionStatus::Connected
+                } else if age <= 20.0 {
+                    ConnectionStatus::Stale
+                } else {
+                    ConnectionStatus::Disconnected
+                }
+            }
+            None => ConnectionStatus::Stale,
+        }
+    }
+
+    pub fn record_packet(&mut self, peer_ip: String, len: usize) {
+        let now = Instant::now();
+        self.packet_count += 1;
+        self.bytes_received += len as u64;
+        self.last_seen = Some(now);
+        if self.paired_at.is_none() {
+            self.paired_at = Some(now);
+        }
+        if self.connected_peer.is_none() {
+            self.connected_peer = Some(peer_ip.clone());
+            self.push_log(format!("Active stream from {peer_ip}"));
+        } else if self.timed_out_logged {
+            self.timed_out_logged = false;
+            self.push_log(format!("Connection resumed from {peer_ip}"));
         }
     }
 
@@ -145,8 +215,12 @@ fn handle_tcp_client(mut stream: TcpStream, shared: Arc<Mutex<SharedHostState>>)
 
     let mut st = shared.lock().unwrap();
     if ok {
+        let now = Instant::now();
         st.session_key = Some(derived);
         st.connected_peer = Some(peer.clone());
+        st.paired_at = Some(now);
+        st.last_seen = Some(now);
+        st.timed_out_logged = false;
         st.push_log(format!("Paired with {peer}"));
     } else {
         st.push_log(format!("Pairing rejected (bad PIN) from {peer}"));
@@ -203,7 +277,10 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
             let nonce = build_nonce(hdr.channel, 0x01, hdr.sequence);
             match decrypt(&key, &nonce, &buf[HEADER_SIZE..len], &buf[..HEADER_SIZE]) {
                 Ok(pt) => pt,
-                Err(_) => continue,
+                Err(_) => {
+                    shared.lock().unwrap().decrypt_errors += 1;
+                    continue;
+                }
             }
         } else if session_key.is_some() {
             continue;
@@ -211,21 +288,31 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
             buf[HEADER_SIZE..len].to_vec()
         };
 
+        let peer_ip = addr.ip().to_string();
         if hdr.channel == CH_INPUT {
             if hdr.msg_type == INPUT_GAMEPAD_STATE {
                 if let Ok(gp) = GamepadState::decode(&payload) {
                     injector.apply_gamepad(gp.buttons, inj_enabled);
                     let mut st = shared.lock().unwrap();
                     st.last_buttons = gp.buttons;
-                    st.packet_count += 1;
-                    st.connected_peer.get_or_insert_with(|| addr.ip().to_string());
+                    st.input_packets += 1;
+                    st.record_packet(peer_ip, len);
                 }
             } else if hdr.msg_type == INPUT_MOUSE_EVENT && payload.len() >= 10 {
                 let dx = i16::from_be_bytes([payload[2], payload[3]]);
                 let dy = i16::from_be_bytes([payload[4], payload[5]]);
                 injector.apply_mouse(payload[0], payload[1], dx, dy, inj_enabled);
+                let mut st = shared.lock().unwrap();
+                st.mouse_packets += 1;
+                st.input_packets += 1;
+                st.record_packet(peer_ip, len);
             }
         } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_CLOCK_SYNC_PING && payload.len() >= 8 {
+            {
+                let mut st = shared.lock().unwrap();
+                st.ping_packets += 1;
+                st.record_packet(peer_ip, len);
+            }
             let t1 = u64::from_be_bytes(payload[0..8].try_into().unwrap());
             let t2 = start_instant.elapsed().as_micros() as u64;
             let t3 = start_instant.elapsed().as_micros() as u64;
