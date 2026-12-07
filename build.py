@@ -22,6 +22,7 @@ from typing import Callable
 
 ROOT_DIR = Path(__file__).resolve().parent
 SYSTEM = platform.system()  # "Windows", "Darwin", "Linux"
+ARCH = platform.machine()   # e.g. "AMD64", "x86_64", "arm64"
 
 BLUE = "\033[1;34m"
 GREEN = "\033[1;32m"
@@ -206,10 +207,13 @@ def resolve_cargo_env() -> tuple[str, str, dict[str, str]]:
 
 
 def is_win_host_running() -> bool:
-    if SYSTEM != "Windows":
-        return False
-    rc, out, _ = capture(["tasklist", "/FI", "IMAGENAME eq pokepad-host.exe", "/NH"])
-    return rc == 0 and "pokepad-host.exe" in out.lower()
+    if SYSTEM == "Windows":
+        rc, out, _ = capture(["tasklist", "/FI", "IMAGENAME eq pokepad-host.exe", "/NH"])
+        return rc == 0 and "pokepad-host.exe" in out.lower()
+    rc, out, _ = capture(["pgrep", "-x", "PokePadHost|pokepad-host"])
+    if rc != 0:
+        rc, out, _ = capture(["pgrep", "-f", "pokepad-host|PokePadHost"])
+    return rc == 0 and bool(out.strip())
 
 
 def build_windows_exe(
@@ -276,18 +280,56 @@ def build_macos_dmg(
     run_stream([str(dmg_script)], cwd=mac_dir, log=log, proc_cb=proc_cb)
 
     host_dir = ROOT_DIR / "host-rs"
-    if shutil.which("cargo"):
-        log("INFO", "Building Rust host-rs macOS .app & .dmg...")
-        run_stream(["cargo", "test"], cwd=host_dir, log=log, proc_cb=proc_cb)
-        run_stream(["cargo", "build", "--release"], cwd=host_dir, log=log, proc_cb=proc_cb)
-        app_macos = host_dir / "dist" / "PokePadHost-RS.app" / "Contents" / "MacOS"
-        app_res = host_dir / "dist" / "PokePadHost-RS.app" / "Contents" / "Resources"
+    if shutil.which("cargo") or (Path.home() / ".cargo" / "bin" / "cargo").is_file():
+        cargo, _, env = resolve_cargo_env()
+        log("INFO", f"Building Rust host-rs macOS ({ARCH}) .app & .dmg...")
+        run_stream([cargo, "test"], cwd=host_dir, env=env, log=log, proc_cb=proc_cb)
+        run_stream([cargo, "build", "--release"], cwd=host_dir, env=env, log=log, proc_cb=proc_cb)
+        app_bundle = host_dir / "dist" / "PokePadHost-RS.app"
+        app_contents = app_bundle / "Contents"
+        app_macos = app_contents / "MacOS"
+        app_res = app_contents / "Resources"
         app_macos.mkdir(parents=True, exist_ok=True)
         app_res.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(host_dir / "target" / "release" / "pokepad-host", app_macos / "pokepad-host")
+        dst_bin = app_macos / "pokepad-host"
+        shutil.copy2(host_dir / "target" / "release" / "pokepad-host", dst_bin)
+        os.chmod(dst_bin, 0o755)
+
+        icon_png = host_dir / "assets" / "icon.png"
+        if icon_png.is_file() and shutil.which("iconutil") and shutil.which("sips"):
+            iconset = host_dir / "dist" / "AppIcon.iconset"
+            iconset.mkdir(parents=True, exist_ok=True)
+            for sz, name in [
+                (16, "icon_16x16.png"), (32, "icon_16x16@2x.png"),
+                (32, "icon_32x32.png"), (64, "icon_32x32@2x.png"),
+                (128, "icon_128x128.png"), (256, "icon_128x128@2x.png"),
+                (256, "icon_256x256.png"), (512, "icon_256x256@2x.png"),
+            ]:
+                run_stream(["sips", "-z", str(sz), str(sz), str(icon_png), "--out", str(iconset / name)], log=log, check=False)
+            run_stream(["iconutil", "-c", "icns", str(iconset), "-o", str(app_res / "AppIcon.icns")], log=log, check=False)
+            shutil.rmtree(iconset, ignore_errors=True)
+
+        (app_contents / "Info.plist").write_text(
+            """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>pokepad-host</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundleIdentifier</key><string>com.pokepad.host.rs</string>
+    <key>CFBundleName</key><string>PokePad Host RS</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>LSMinimumSystemVersion</key><string>12.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+""",
+            encoding="utf-8",
+        )
         run_stream([
             "hdiutil", "create", "-volname", "PokePad Host RS",
-            "-srcfolder", str(host_dir / "dist" / "PokePadHost-RS.app"),
+            "-srcfolder", str(app_bundle),
             "-ov", "-format", "UDZO",
             str(host_dir / "dist" / "PokePadHost-RS.dmg"),
         ], log=log, proc_cb=proc_cb)
@@ -302,11 +344,31 @@ def build_macos_dmg(
         log("OK", f"Installed {dst_app}")
 
 
+def build_linux_host(
+    launch: bool = False,
+    log: LogFn = default_log,
+    proc_cb: Callable[[subprocess.Popen[str] | None], None] | None = None,
+) -> None:
+    if SYSTEM != "Linux":
+        log("WARN", "Linux host binary build requires a Linux host.")
+        return
+    host_dir = ROOT_DIR / "host-rs"
+    cargo, _, env = resolve_cargo_env()
+    log("INFO", f"Building Rust host-rs for Linux ({ARCH})...")
+    run_stream([cargo, "test"], cwd=host_dir, env=env, log=log, proc_cb=proc_cb)
+    run_stream([cargo, "build", "--release"], cwd=host_dir, env=env, log=log, proc_cb=proc_cb)
+    bin_path = host_dir / "target" / "release" / "pokepad-host"
+    log("OK", f"Linux host built: {bin_path}")
+    if launch and bin_path.is_file():
+        subprocess.Popen([str(bin_path)], cwd=str(host_dir))
+
+
 def collect_artifacts() -> list[Path]:
     candidates = [
         ROOT_DIR / "android-app" / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk",
         ROOT_DIR / "android-app" / "app" / "build" / "outputs" / "apk" / "release" / "app-release-unsigned.apk",
         ROOT_DIR / "host-rs" / "target" / "release" / "pokepad-host.exe",
+        ROOT_DIR / "host-rs" / "target" / "release" / "pokepad-host",
         ROOT_DIR / "mac-host" / "dist" / "PokePadHost.dmg",
         ROOT_DIR / "host-rs" / "dist" / "PokePadHost-RS.dmg",
     ]
@@ -441,385 +503,765 @@ def create_git_release(
 
 
 # ==============================================================================
-# Dark-Mode Poké-Themed Build & Live Device Studio GUI (tkinter)
+# App-Level Dark-Mode Qt6 Studio GUI (PySide6)
 # ==============================================================================
 
 def launch_gui() -> None:
-    import tkinter as tk
-    from tkinter import messagebox, ttk
+    try:
+        from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, Signal
+        from PySide6.QtGui import (
+            QColor,
+            QFont,
+            QIcon,
+            QPainter,
+            QPen,
+            QPixmap,
+            QTextCharFormat,
+            QTextCursor,
+        )
+        from PySide6.QtWidgets import (
+            QApplication,
+            QCheckBox,
+            QComboBox,
+            QFrame,
+            QHBoxLayout,
+            QHeaderView,
+            QLabel,
+            QLineEdit,
+            QMainWindow,
+            QMessageBox,
+            QPlainTextEdit,
+            QProgressBar,
+            QPushButton,
+            QScrollArea,
+            QTableWidget,
+            QTableWidgetItem,
+            QTabWidget,
+            QVBoxLayout,
+            QWidget,
+        )
+    except ImportError:
+        default_log("WARN", "PySide6 not installed; falling back to CLI menu.")
+        interactive_cli_menu()
+        return
 
-    BG_DEEP = "#0D0F14"
-    CARD_BG = "#161A23"
-    INSET_BG = "#0F1219"
-    BORDER = "#2C3242"
-    POKE_RED = "#EF5350"
-    POKE_GOLD = "#FFCA28"
-    GREEN_OK = "#66BB6A"
-    TEXT_PRI = "#ECF0F6"
-    TEXT_MUT = "#96A0B4"
+    STUDIO_QSS = """
+    QMainWindow, QWidget#Root {
+        background-color: #0B0E14;
+        color: #E6EAF2;
+        font-family: "Segoe UI", "SF Pro Text", sans-serif;
+        font-size: 13px;
+    }
+    QFrame#Sidebar {
+        background-color: #111520;
+        border-right: 1px solid #1F2636;
+    }
+    QFrame#HeaderBar {
+        background-color: #111520;
+        border-bottom: 1px solid #1F2636;
+    }
+    QFrame#Card {
+        background-color: #161B26;
+        border: 1px solid #222A3B;
+        border-radius: 10px;
+    }
+    QLabel#SectionTitle {
+        color: #FFCA28;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.8px;
+    }
+    QLabel#Muted {
+        color: #8B95AA;
+        font-size: 12px;
+    }
+    QLabel#Pill {
+        background-color: #1A202E;
+        border: 1px solid #273044;
+        border-radius: 11px;
+        padding: 3px 10px;
+        font-size: 11px;
+        font-weight: 600;
+    }
+    QPushButton {
+        background-color: #1A202E;
+        color: #E6EAF2;
+        border: 1px solid #262F42;
+        border-radius: 7px;
+        padding: 7px 12px;
+        font-weight: 600;
+        text-align: left;
+    }
+    QPushButton:hover {
+        background-color: #232B3D;
+        border-color: #36435E;
+    }
+    QPushButton:pressed {
+        background-color: #141925;
+    }
+    QPushButton:disabled {
+        color: #556078;
+        background-color: #131722;
+        border-color: #1C2230;
+    }
+    QPushButton#PrimaryBtn {
+        background-color: #D32F2F;
+        border: 1px solid #EF5350;
+        color: #FFFFFF;
+        text-align: center;
+    }
+    QPushButton#PrimaryBtn:hover {
+        background-color: #E53935;
+    }
+    QPushButton#SuccessBtn {
+        background-color: #1B4332;
+        border: 1px solid #2D6A4F;
+        color: #6EE7B7;
+        text-align: center;
+    }
+    QPushButton#SuccessBtn:hover {
+        background-color: #235741;
+    }
+    QPushButton#ToolBtn {
+        text-align: center;
+        padding: 5px 11px;
+        font-size: 12px;
+    }
+    QLineEdit, QComboBox, QPlainTextEdit {
+        background-color: #0D1017;
+        color: #E6EAF2;
+        border: 1px solid #232B3D;
+        border-radius: 7px;
+        padding: 6px 9px;
+        selection-background-color: #D32F2F;
+    }
+    QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {
+        border-color: #EF5350;
+    }
+    QTabWidget::pane {
+        border: 1px solid #1F2636;
+        border-radius: 10px;
+        background-color: #111520;
+        top: -1px;
+    }
+    QTabBar::tab {
+        background-color: transparent;
+        color: #8B95AA;
+        padding: 8px 16px;
+        margin-right: 4px;
+        font-weight: 600;
+        border-bottom: 2px solid transparent;
+    }
+    QTabBar::tab:selected {
+        color: #FFCA28;
+        border-bottom: 2px solid #EF5350;
+    }
+    QTabBar::tab:hover:!selected {
+        color: #E6EAF2;
+    }
+    QTableWidget {
+        background-color: #0D1017;
+        alternate-background-color: #121722;
+        color: #E6EAF2;
+        border: 1px solid #222A3B;
+        border-radius: 8px;
+        gridline-color: #1D2433;
+    }
+    QHeaderView::section {
+        background-color: #161B26;
+        color: #8B95AA;
+        padding: 7px;
+        border: none;
+        border-bottom: 1px solid #222A3B;
+        font-weight: 700;
+        font-size: 11px;
+    }
+    QProgressBar {
+        background-color: #0B0E14;
+        border: none;
+        max-height: 3px;
+        min-height: 3px;
+    }
+    QProgressBar::chunk {
+        background-color: #EF5350;
+    }
+    QScrollBar:vertical {
+        background: #0D1017;
+        width: 9px;
+        border-radius: 4px;
+    }
+    QScrollBar::handle:vertical {
+        background: #283145;
+        border-radius: 4px;
+        min-height: 28px;
+    }
+    QScrollBar::handle:vertical:hover {
+        background: #3A4763;
+    }
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+        height: 0px;
+    }
+    QScrollArea {
+        border: none;
+        background: transparent;
+    }
+    """
 
-    class BuildStudioApp:
-        def __init__(self, root: tk.Tk) -> None:
-            self.root = root
-            self.root.title("PokePad Build & Release Studio")
-            self.root.geometry("1120x720")
-            self.root.minsize(920, 600)
-            self.root.configure(bg=BG_DEEP)
+    def make_pokeball_pixmap(size: int = 32) -> QPixmap:
+        pm = QPixmap(size, size)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = size * 0.44
+        c = QPointF(size * 0.5, size * 0.5)
+        rect = QRectF(c.x() - r, c.y() - r, r * 2, r * 2)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#EF5350"))
+        p.drawPie(rect, 0, 180 * 16)
+        p.setBrush(QColor("#F1F5F9"))
+        p.drawPie(rect, 180 * 16, 180 * 16)
+        p.setPen(QPen(QColor("#0B0E14"), max(2.0, size * 0.08)))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(rect)
+        p.drawLine(QPointF(c.x() - r, c.y()), QPointF(c.x() + r, c.y()))
+        br = size * 0.14
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawEllipse(c, br, br)
+        p.end()
+        return pm
 
+    class BuildWorker(QObject):
+        log_sig = Signal(str, str)
+        finished_sig = Signal(bool, str)
+
+        def __init__(self, name: str, fn: Callable[[LogFn, Callable[[subprocess.Popen[str] | None], None]], None]) -> None:
+            super().__init__()
+            self.name = name
+            self.fn = fn
+            self.proc: subprocess.Popen[str] | None = None
+
+        def run(self) -> None:
+            t0 = time.monotonic()
+            self.log_sig.emit("INFO", f"=== Starting: {self.name} ===")
+            try:
+                self.fn(
+                    lambda lvl, msg: self.log_sig.emit(lvl, msg),
+                    self._set_proc,
+                )
+                dt = int(time.monotonic() - t0)
+                self.log_sig.emit("OK", f"=== Finished: {self.name} ({dt}s) ===")
+                self.finished_sig.emit(True, f"Done ({dt}s)")
+            except Exception as exc:
+                self.log_sig.emit("ERR", f"Failed: {exc}")
+                self.finished_sig.emit(False, "Failed")
+
+        def _set_proc(self, proc: subprocess.Popen[str] | None) -> None:
+            self.proc = proc
+
+        def stop(self) -> None:
+            if self.proc and self.proc.poll() is None:
+                self.proc.terminate()
+
+    class LogcatWorker(QObject):
+        line_sig = Signal(str, str)
+        stopped_sig = Signal()
+
+        def __init__(self, adb: str, pattern: str) -> None:
+            super().__init__()
+            self.adb = adb
+            self.pattern = pattern
+            self.proc: subprocess.Popen[str] | None = None
+            self._stop = False
+
+        def run(self) -> None:
+            pat = re.compile(self.pattern, re.IGNORECASE) if self.pattern else None
+            self.line_sig.emit("INFO", f"Live logcat attached (filter: {self.pattern or 'ALL'})")
+            self.proc = subprocess.Popen(
+                [self.adb, "logcat", "-v", "time"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+            )
+            assert self.proc.stdout is not None
+            for raw in self.proc.stdout:
+                if self._stop:
+                    break
+                line = raw.rstrip("\r\n")
+                if pat and not pat.search(line):
+                    continue
+                lvl = "ERR" if (" E/" in line or "FATAL" in line) else (
+                    "WARN" if " W/" in line else ("OK" if "PokePadNet" in line else "OUT")
+                )
+                self.line_sig.emit(lvl, line)
+            self.proc.wait()
+            self.stopped_sig.emit()
+
+        def stop(self) -> None:
+            self._stop = True
+            if self.proc and self.proc.poll() is None:
+                self.proc.terminate()
+
+    class StudioWindow(QMainWindow):
+        def __init__(self) -> None:
+            super().__init__()
+            self.setWindowTitle("PokePad Build & Release Studio")
+            self.resize(1200, 760)
+            self.setMinimumSize(960, 620)
+            self.setWindowIcon(QIcon(make_pokeball_pixmap(64)))
+
+            self.build_thread: QThread | None = None
+            self.build_worker: BuildWorker | None = None
+            self.logcat_thread: QThread | None = None
+            self.logcat_worker: LogcatWorker | None = None
+            self.action_buttons: list[QPushButton] = []
+
+            self._build_ui()
             self._apply_win_dark_titlebar()
-            self._load_icon()
-            self._configure_styles()
-
-            self.build_queue: queue.Queue[tuple[str, str]] = queue.Queue()
-            self.device_queue: queue.Queue[tuple[str, str]] = queue.Queue()
-            self.active_proc: subprocess.Popen[str] | None = None
-            self.logcat_proc: subprocess.Popen[str] | None = None
-            self.worker_running = False
-            self.task_start: float | None = None
-
-            self.status_var = tk.StringVar(value="● Idle")
-            self.device_var = tk.StringVar(value="ADB: scanning...")
-            self.win_proc_var = tk.StringVar(value="Host.exe: checking...")
-            self.filter_var = tk.StringVar(value="PokePadNet|AndroidRuntime|FATAL")
-            self.autoscroll_var = tk.BooleanVar(value=True)
-            self.tag_var = tk.StringVar(value=suggest_next_tag())
-            self.title_var = tk.StringVar(value=f"PokePad {self.tag_var.get()}")
-            self.notes_var = tk.StringVar(value="Automated build release")
-
-            self._build_layout()
-            self._poll_queues()
             self._refresh_devices()
             self._refresh_artifacts()
-            self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+            self._refresh_git_info()
+
+            self.poll_timer = QTimer(self)
+            self.poll_timer.timeout.connect(self._refresh_devices)
+            self.poll_timer.start(4000)
 
         def _apply_win_dark_titlebar(self) -> None:
             if SYSTEM != "Windows":
                 return
             try:
-                self.root.update()
-                hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
+                hwnd = int(self.winId())
                 ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), 4)
             except Exception:
                 pass
 
-        def _load_icon(self) -> None:
-            icon_png = ROOT_DIR / "host-rs" / "assets" / "icon.png"
-            if icon_png.is_file():
-                try:
-                    self._icon_img = tk.PhotoImage(file=str(icon_png))
-                    self.root.iconphoto(True, self._icon_img)
-                except Exception:
-                    pass
+        def _build_ui(self) -> None:
+            root = QWidget()
+            root.setObjectName("Root")
+            self.setCentralWidget(root)
+            outer = QVBoxLayout(root)
+            outer.setContentsMargins(0, 0, 0, 0)
+            outer.setSpacing(0)
 
-        def _configure_styles(self) -> None:
-            style = ttk.Style(self.root)
-            style.theme_use("clam")
-            style.configure(".", background=BG_DEEP, foreground=TEXT_PRI, fieldbackground=INSET_BG)
-            style.configure("Card.TFrame", background=CARD_BG, relief="flat")
-            style.configure("TNotebook", background=BG_DEEP, borderwidth=0)
-            style.configure("TNotebook.Tab", background=CARD_BG, foreground=TEXT_MUT, padding=(12, 6), borderwidth=0)
-            style.map("TNotebook.Tab", background=[("selected", INSET_BG)], foreground=[("selected", POKE_GOLD)])
-            style.configure("Poke.Horizontal.TProgressbar", troughcolor=INSET_BG, background=POKE_RED, borderwidth=0, thickness=6)
-
-        def _make_btn(self, parent: tk.Widget, text: str, cmd: Callable[[], None], accent: str = BORDER, fg: str = TEXT_PRI) -> tk.Button:
-            return tk.Button(
-                parent,
-                text=text,
-                command=cmd,
-                bg="#1E2430" if accent == BORDER else accent,
-                fg=fg,
-                activebackground="#2A3242",
-                activeforeground=TEXT_PRI,
-                relief="flat",
-                bd=0,
-                padx=10,
-                pady=6,
-                font=("Segoe UI", 9, "bold"),
-                cursor="hand2",
-                anchor="w",
-            )
-
-        def _make_card(self, parent: tk.Widget, title: str) -> tk.Frame:
-            outer = tk.Frame(parent, bg=CARD_BG, highlightbackground=BORDER, highlightthickness=1, padx=10, pady=8)
-            tk.Label(outer, text=title, bg=CARD_BG, fg=POKE_GOLD, font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(0, 6))
-            return outer
-
-        def _build_layout(self) -> None:
             # Header
-            hdr = tk.Frame(self.root, bg=BG_DEEP, padx=14, pady=10)
-            hdr.pack(fill="x")
-            tk.Label(hdr, text="◉ PokePad Build & Release Studio", bg=BG_DEEP, fg=TEXT_PRI, font=("Segoe UI", 14, "bold")).pack(side="left")
+            hdr = QFrame()
+            hdr.setObjectName("HeaderBar")
+            hl = QHBoxLayout(hdr)
+            hl.setContentsMargins(16, 10, 16, 10)
+            hl.setSpacing(10)
+
+            logo = QLabel()
+            logo.setPixmap(make_pokeball_pixmap(28))
+            hl.addWidget(logo)
+
+            title = QLabel("PokePad Studio")
+            title.setFont(QFont("Segoe UI" if SYSTEM == "Windows" else ("SF Pro Text" if SYSTEM == "Darwin" else "Sans Serif"), 13, QFont.Weight.Bold))
+            hl.addWidget(title)
 
             _, branch, _ = capture(["git", "rev-parse", "--abbrev-ref", "HEAD"])
-            meta = f"{SYSTEM} · git:{branch or 'none'}"
-            tk.Label(hdr, text=meta, bg=CARD_BG, fg=TEXT_MUT, padx=8, pady=3, font=("Segoe UI", 9)).pack(side="left", padx=10)
+            env_pill = QLabel(f"{SYSTEM} {ARCH} · {branch or 'no-git'}")
+            env_pill.setObjectName("Pill")
+            env_pill.setStyleSheet("color: #96A0B4;")
+            hl.addWidget(env_pill)
 
-            self.stop_btn = self._make_btn(hdr, "■ Stop Task", self._stop_active_task, accent=POKE_RED, fg="#FFFFFF")
-            self.stop_btn.pack(side="right", padx=(6, 0))
-            self.stop_btn.configure(state="disabled")
+            hl.addStretch()
 
-            self.status_lbl = tk.Label(hdr, textvariable=self.status_var, bg=CARD_BG, fg=POKE_GOLD, padx=10, pady=4, font=("Segoe UI", 9, "bold"))
-            self.status_lbl.pack(side="right")
+            self.adb_pill = QLabel("● ADB: scanning")
+            self.adb_pill.setObjectName("Pill")
+            hl.addWidget(self.adb_pill)
 
-            self.pbar = ttk.Progressbar(self.root, style="Poke.Horizontal.TProgressbar", mode="indeterminate")
-            self.pbar.pack(fill="x", padx=14, pady=(0, 8))
+            host_label = "Host.exe" if SYSTEM == "Windows" else ("Mac Host" if SYSTEM == "Darwin" else "Linux Host")
+            self.host_pill = QLabel(f"● {host_label}: checking")
+            self.host_pill.setObjectName("Pill")
+            hl.addWidget(self.host_pill)
 
-            # Body split
-            body = tk.Frame(self.root, bg=BG_DEEP, padx=14, pady=0)
-            body.pack(fill="both", expand=True, pady=(0, 12))
+            self.status_pill = QLabel("● Idle")
+            self.status_pill.setObjectName("Pill")
+            self.status_pill.setStyleSheet("color: #FFCA28;")
+            hl.addWidget(self.status_pill)
 
-            # Left Sidebar (scrollable-friendly compact cards)
-            sidebar = tk.Frame(body, bg=BG_DEEP, width=290)
-            sidebar.pack(side="left", fill="y", padx=(0, 12))
-            sidebar.pack_propagate(False)
+            self.stop_btn = QPushButton("Stop Task")
+            self.stop_btn.setObjectName("PrimaryBtn")
+            self.stop_btn.setEnabled(False)
+            self.stop_btn.clicked.connect(self._stop_build)
+            hl.addWidget(self.stop_btn)
+            outer.addWidget(hdr)
 
-            c_android = self._make_card(sidebar, "ANDROID APK")
-            c_android.pack(fill="x", pady=(0, 8))
-            for label, fn in [
-                ("Build & Test (Debug)", lambda: self._run_task("Android Debug", lambda: build_android(False, False, False, self._q_log, self._set_proc))),
-                ("Build & Test (Debug + Release)", lambda: self._run_task("Android Release", lambda: build_android(True, False, False, self._q_log, self._set_proc))),
-                ("Install & ADB Test (Debug)", lambda: self._run_task("ADB Test Debug", lambda: build_android(False, True, True, self._q_log, self._set_proc))),
-                ("Install & ADB Test (Release)", lambda: self._run_task("ADB Test Release", lambda: build_android(True, True, True, self._q_log, self._set_proc))),
-            ]:
-                self._make_btn(c_android, label, fn).pack(fill="x", pady=2)
+            self.progress = QProgressBar()
+            self.progress.setRange(0, 1)
+            self.progress.setValue(0)
+            self.progress.setTextVisible(False)
+            outer.addWidget(self.progress)
 
-            c_desk = self._make_card(sidebar, "DESKTOP HOSTS")
-            c_desk.pack(fill="x", pady=(0, 8))
-            for label, fn in [
-                ("Build Windows .exe", lambda: self._run_task("Windows .exe", lambda: build_windows_exe(False, True, self._q_log, self._set_proc))),
-                ("Build & Launch Windows .exe", lambda: self._run_task("Launch .exe", lambda: build_windows_exe(True, True, self._q_log, self._set_proc))),
-                ("Build macOS .app / .dmg", lambda: self._run_task("macOS .dmg", lambda: build_macos_dmg(False, self._q_log, self._set_proc))),
-                ("Build & Install macOS .app", lambda: self._run_task("Install .app", lambda: build_macos_dmg(True, self._q_log, self._set_proc))),
-            ]:
-                self._make_btn(c_desk, label, fn).pack(fill="x", pady=2)
+            # Body
+            body = QHBoxLayout()
+            body.setContentsMargins(0, 0, 0, 0)
+            body.setSpacing(0)
+            outer.addLayout(body, 1)
 
-            c_all = self._make_card(sidebar, "ALL & MAINTENANCE")
-            c_all.pack(fill="x", pady=(0, 8))
-            self._make_btn(c_all, "Build All Supported", lambda: self._run_task("Build All", self._build_all_supported)).pack(fill="x", pady=2)
-            self._make_btn(c_all, "Clean & Build All", lambda: self._run_task("Clean + Build All", self._clean_and_build_all)).pack(fill="x", pady=2)
-            self._make_btn(c_all, "Clean All Caches", lambda: self._run_task("Clean All", lambda: clean_all(self._q_log))).pack(fill="x", pady=2)
+            # Left Sidebar
+            sidebar = QFrame()
+            sidebar.setObjectName("Sidebar")
+            sidebar.setFixedWidth(285)
+            sb_wrap = QVBoxLayout(sidebar)
+            sb_wrap.setContentsMargins(12, 12, 12, 12)
 
-            c_rel = self._make_card(sidebar, "GIT & GITHUB RELEASE")
-            c_rel.pack(fill="x")
-            for lbl, var in [("Tag:", self.tag_var), ("Title:", self.title_var), ("Notes:", self.notes_var)]:
-                row = tk.Frame(c_rel, bg=CARD_BG)
-                row.pack(fill="x", pady=2)
-                tk.Label(row, text=lbl, width=6, anchor="w", bg=CARD_BG, fg=TEXT_MUT, font=("Segoe UI", 8)).pack(side="left")
-                tk.Entry(row, textvariable=var, bg=INSET_BG, fg=TEXT_PRI, insertbackground=TEXT_PRI, relief="flat", font=("Consolas", 9)).pack(side="left", fill="x", expand=True, ipady=3)
-            self._make_btn(c_rel, "Create Git Release", self._trigger_git_release, accent=POKE_RED, fg="#FFFFFF").pack(fill="x", pady=(6, 0))
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            sb_inner = QWidget()
+            sb_inner.setStyleSheet("background: transparent;")
+            sb_lay = QVBoxLayout(sb_inner)
+            sb_lay.setContentsMargins(0, 0, 4, 0)
+            sb_lay.setSpacing(10)
 
-            # Right Main Area
-            right = tk.Frame(body, bg=BG_DEEP)
-            right.pack(side="left", fill="both", expand=True)
+            self._add_action_card(sb_lay, "ANDROID (GRADLE + ADB)", [
+                ("Build & Test Debug APK", lambda: self._start_task("Android Debug", lambda l, p: build_android(False, False, False, l, p))),
+                ("Build Debug + Release APK", lambda: self._start_task("Android Release", lambda l, p: build_android(True, False, False, l, p))),
+                ("Install & ADB Test (Debug)", lambda: self._start_task("ADB Test Debug", lambda l, p: build_android(False, True, True, l, p))),
+                ("Install & ADB Test (Release)", lambda: self._start_task("ADB Test Release", lambda l, p: build_android(True, True, True, l, p))),
+            ])
+            self._add_action_card(sb_lay, "DESKTOP HOSTS (RUST + SWIFT)", [
+                ("Build Windows .exe", lambda: self._start_task("Windows .exe", lambda l, p: build_windows_exe(False, True, l, p))),
+                ("Build & Launch Windows .exe", lambda: self._start_task("Launch .exe", lambda l, p: build_windows_exe(True, True, l, p))),
+                ("Build macOS .app / .dmg", lambda: self._start_task("macOS .dmg", lambda l, p: build_macos_dmg(False, l, p))),
+                ("Build & Install macOS .app", lambda: self._start_task("Install .app", lambda l, p: build_macos_dmg(True, l, p))),
+                ("Build Linux Host (host-rs)", lambda: self._start_task("Linux Host", lambda l, p: build_linux_host(False, l, p))),
+            ])
+            self._add_action_card(sb_lay, "WORKSPACE", [
+                ("Build All Supported Targets", lambda: self._start_task("Build All", self._task_build_all)),
+                ("Clean & Build All", lambda: self._start_task("Clean + Build All", self._task_clean_build_all)),
+                ("Clean All Build Caches", lambda: self._start_task("Clean Caches", lambda l, _p: clean_all(l))),
+            ])
+            sb_lay.addStretch()
+            scroll.setWidget(sb_inner)
+            sb_wrap.addWidget(scroll)
+            body.addWidget(sidebar)
 
-            # Live Device & Host Bar
-            dev_bar = self._make_card(right, "CONNECTED DEVICES & LIVE TESTING")
-            dev_bar.pack(fill="x", pady=(0, 8))
-            top_row = tk.Frame(dev_bar, bg=CARD_BG)
-            top_row.pack(fill="x")
-            tk.Label(top_row, textvariable=self.device_var, bg=INSET_BG, fg=GREEN_OK, padx=8, pady=4, font=("Consolas", 9)).pack(side="left")
-            tk.Label(top_row, textvariable=self.win_proc_var, bg=INSET_BG, fg=TEXT_MUT, padx=8, pady=4, font=("Consolas", 9)).pack(side="left", padx=6)
-            self._make_btn(top_row, "Refresh", self._refresh_devices).pack(side="right")
-            self._make_btn(top_row, "Launch App", lambda: self._adb_quick(["shell", "am", "start", "-n", "com.pokepad.remote/.MainActivity"])).pack(side="right", padx=4)
-            self._make_btn(top_row, "Force Stop", lambda: self._adb_quick(["shell", "am", "force-stop", "com.pokepad.remote"])).pack(side="right")
+            # Right Tabs
+            right = QWidget()
+            right_lay = QVBoxLayout(right)
+            right_lay.setContentsMargins(14, 12, 14, 14)
+            right_lay.setSpacing(10)
 
-            flt_row = tk.Frame(dev_bar, bg=CARD_BG)
-            flt_row.pack(fill="x", pady=(6, 0))
-            tk.Label(flt_row, text="Logcat Filter:", bg=CARD_BG, fg=TEXT_MUT, font=("Segoe UI", 8)).pack(side="left")
-            tk.Entry(flt_row, textvariable=self.filter_var, bg=INSET_BG, fg=TEXT_PRI, insertbackground=TEXT_PRI, relief="flat", font=("Consolas", 9), width=32).pack(side="left", padx=6, ipady=3)
-            self.logcat_btn = self._make_btn(flt_row, "▶ Start Live Logcat", self._toggle_logcat, accent="#1F4D36", fg=GREEN_OK)
-            self.logcat_btn.pack(side="left", padx=4)
-            self._make_btn(flt_row, "Clear Logcat", lambda: self._adb_quick(["logcat", "-c"])).pack(side="left")
-            tk.Checkbutton(
-                flt_row, text="Auto-scroll", variable=self.autoscroll_var,
-                bg=CARD_BG, fg=TEXT_MUT, selectcolor=INSET_BG, activebackground=CARD_BG, activeforeground=TEXT_PRI,
-            ).pack(side="right")
-
-            # Tabs
-            self.tabs = ttk.Notebook(right)
-            self.tabs.pack(fill="both", expand=True)
+            self.tabs = QTabWidget()
+            right_lay.addWidget(self.tabs)
+            body.addWidget(right, 1)
 
             # Tab 1: Build Console
-            t_build = tk.Frame(self.tabs, bg=INSET_BG)
-            self.tabs.add(t_build, text="  Build Console  ")
-            self.build_text = self._make_log_widget(t_build)
-            self._make_btn(t_build, "Clear Console", lambda: self.build_text.delete("1.0", "end")).pack(anchor="e", padx=6, pady=4)
+            t_con = QWidget()
+            t_con_l = QVBoxLayout(t_con)
+            t_con_l.setContentsMargins(12, 12, 12, 12)
+            t_con_l.setSpacing(8)
+            con_bar = QHBoxLayout()
+            self.con_autoscroll = QCheckBox("Auto-scroll")
+            self.con_autoscroll.setChecked(True)
+            con_bar.addWidget(self.con_autoscroll)
+            con_bar.addStretch()
+            b_copy = QPushButton("Copy Log")
+            b_copy.setObjectName("ToolBtn")
+            b_copy.clicked.connect(lambda: QApplication.clipboard().setText(self.build_console.toPlainText()))
+            b_clr = QPushButton("Clear")
+            b_clr.setObjectName("ToolBtn")
+            b_clr.clicked.connect(lambda: self.build_console.clear())
+            con_bar.addWidget(b_copy)
+            con_bar.addWidget(b_clr)
+            t_con_l.addLayout(con_bar)
+            self.build_console = self._make_console()
+            t_con_l.addWidget(self.build_console, 1)
+            self.tabs.addTab(t_con, "Build Console")
 
             # Tab 2: Live Device Log
-            t_dev = tk.Frame(self.tabs, bg=INSET_BG)
-            self.tabs.add(t_dev, text="  Live Device Log  ")
-            self.dev_text = self._make_log_widget(t_dev)
-            self._make_btn(t_dev, "Clear Device Log", lambda: self.dev_text.delete("1.0", "end")).pack(anchor="e", padx=6, pady=4)
+            t_dev = QWidget()
+            t_dev_l = QVBoxLayout(t_dev)
+            t_dev_l.setContentsMargins(12, 12, 12, 12)
+            t_dev_l.setSpacing(8)
+            dev_bar = QHBoxLayout()
+            self.logcat_btn = QPushButton("Start Live Logcat")
+            self.logcat_btn.setObjectName("SuccessBtn")
+            self.logcat_btn.clicked.connect(self._toggle_logcat)
+            dev_bar.addWidget(self.logcat_btn)
+
+            self.filter_combo = QComboBox()
+            self.filter_combo.setEditable(True)
+            self.filter_combo.addItems(["PokePadNet|AndroidRuntime|FATAL", "E/|FATAL", ""])
+            self.filter_combo.setMinimumWidth(240)
+            dev_bar.addWidget(QLabel("Filter:"))
+            dev_bar.addWidget(self.filter_combo)
+
+            for lbl, args in [
+                ("Launch App", ["shell", "am", "start", "-n", "com.pokepad.remote/.MainActivity"]),
+                ("Force Stop", ["shell", "am", "force-stop", "com.pokepad.remote"]),
+                ("Clear ADB", ["logcat", "-c"]),
+            ]:
+                btn = QPushButton(lbl)
+                btn.setObjectName("ToolBtn")
+                btn.clicked.connect(lambda _=False, a=args: self._adb_quick(a))
+                dev_bar.addWidget(btn)
+
+            dev_bar.addStretch()
+            self.dev_autoscroll = QCheckBox("Auto-scroll")
+            self.dev_autoscroll.setChecked(True)
+            dev_bar.addWidget(self.dev_autoscroll)
+            b_dclr = QPushButton("Clear View")
+            b_dclr.setObjectName("ToolBtn")
+            b_dclr.clicked.connect(lambda: self.dev_console.clear())
+            dev_bar.addWidget(b_dclr)
+            t_dev_l.addLayout(dev_bar)
+            self.dev_console = self._make_console()
+            t_dev_l.addWidget(self.dev_console, 1)
+            self.tabs.addTab(t_dev, "Live Device Log")
 
             # Tab 3: Artifacts
-            t_art = tk.Frame(self.tabs, bg=INSET_BG, padx=10, pady=10)
-            self.tabs.add(t_art, text="  Artifacts  ")
-            self.art_list = tk.Listbox(t_art, bg=CARD_BG, fg=TEXT_PRI, selectbackground=POKE_RED, relief="flat", font=("Consolas", 10))
-            self.art_list.pack(fill="both", expand=True)
-            art_btns = tk.Frame(t_art, bg=INSET_BG)
-            art_btns.pack(fill="x", pady=(6, 0))
-            self._make_btn(art_btns, "Refresh Artifacts", self._refresh_artifacts).pack(side="left")
-            self._make_btn(art_btns, "Open Folder", self._open_selected_artifact_dir).pack(side="left", padx=6)
+            t_art = QWidget()
+            t_art_l = QVBoxLayout(t_art)
+            t_art_l.setContentsMargins(12, 12, 12, 12)
+            t_art_l.setSpacing(8)
+            self.art_table = QTableWidget(0, 4)
+            self.art_table.setHorizontalHeaderLabels(["Artifact", "Platform", "Size", "Path"])
+            self.art_table.setAlternatingRowColors(True)
+            self.art_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+            self.art_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+            self.art_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+            self.art_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+            self.art_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+            self.art_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+            t_art_l.addWidget(self.art_table, 1)
+            art_bar = QHBoxLayout()
+            b_ref = QPushButton("Refresh")
+            b_ref.setObjectName("ToolBtn")
+            b_ref.clicked.connect(self._refresh_artifacts)
+            b_open = QPushButton("Open Folder")
+            b_open.setObjectName("ToolBtn")
+            b_open.clicked.connect(self._open_artifact_folder)
+            art_bar.addWidget(b_ref)
+            art_bar.addWidget(b_open)
+            art_bar.addStretch()
+            t_art_l.addLayout(art_bar)
+            self.tabs.addTab(t_art, "Artifacts")
 
-        def _make_log_widget(self, parent: tk.Widget) -> tk.Text:
-            frame = tk.Frame(parent, bg=INSET_BG)
-            frame.pack(fill="both", expand=True)
-            txt = tk.Text(
-                frame, bg=INSET_BG, fg=TEXT_PRI, insertbackground=TEXT_PRI,
-                relief="flat", font=("Consolas", 9), wrap="none", padx=8, pady=6,
-            )
-            sb_y = tk.Scrollbar(frame, command=txt.yview)
-            sb_x = tk.Scrollbar(frame, orient="horizontal", command=txt.xview)
-            txt.configure(yscrollcommand=sb_y.set, xscrollcommand=sb_x.set)
-            sb_y.pack(side="right", fill="y")
-            sb_x.pack(side="bottom", fill="x")
-            txt.pack(side="left", fill="both", expand=True)
-            txt.tag_config("INFO", foreground="#64B5F6")
-            txt.tag_config("OK", foreground=GREEN_OK)
-            txt.tag_config("WARN", foreground=POKE_GOLD)
-            txt.tag_config("ERR", foreground=POKE_RED)
-            txt.tag_config("OUT", foreground=TEXT_PRI)
-            return txt
+            # Tab 4: Git & GitHub Release
+            t_rel = QWidget()
+            t_rel_l = QVBoxLayout(t_rel)
+            t_rel_l.setContentsMargins(16, 16, 16, 16)
+            t_rel_l.setSpacing(12)
 
-        def _q_log(self, level: str, msg: str) -> None:
-            self.build_queue.put((level, msg))
+            rel_card = QFrame()
+            rel_card.setObjectName("Card")
+            rc_l = QVBoxLayout(rel_card)
+            rc_l.setContentsMargins(16, 14, 16, 16)
+            rc_l.setSpacing(10)
 
-        def _set_proc(self, proc: subprocess.Popen[str] | None) -> None:
-            self.active_proc = proc
+            self.git_state_lbl = QLabel("Checking git status...")
+            self.git_state_lbl.setObjectName("Muted")
+            rc_l.addWidget(self.git_state_lbl)
 
-        def _build_all_supported(self) -> None:
-            build_android(False, False, False, self._q_log, self._set_proc)
+            row1 = QHBoxLayout()
+            row1.addWidget(QLabel("Tag:"))
+            self.tag_edit = QLineEdit(suggest_next_tag())
+            self.tag_edit.setMaximumWidth(160)
+            row1.addWidget(self.tag_edit)
+            row1.addWidget(QLabel("Title:"))
+            self.title_edit = QLineEdit(f"PokePad {self.tag_edit.text()}")
+            row1.addWidget(self.title_edit, 1)
+            rc_l.addLayout(row1)
+
+            rc_l.addWidget(QLabel("Release Notes:"))
+            self.notes_edit = QPlainTextEdit("Automated build release")
+            self.notes_edit.setMaximumHeight(120)
+            rc_l.addWidget(self.notes_edit)
+
+            self.rel_arts_lbl = QLabel("Artifacts: checking...")
+            self.rel_arts_lbl.setObjectName("Muted")
+            rc_l.addWidget(self.rel_arts_lbl)
+
+            rel_btns = QHBoxLayout()
+            b_rel = QPushButton("Create Git Tag & GitHub Release")
+            b_rel.setObjectName("PrimaryBtn")
+            b_rel.clicked.connect(self._trigger_git_release)
+            self.action_buttons.append(b_rel)
+            b_gref = QPushButton("Refresh Git Info")
+            b_gref.setObjectName("ToolBtn")
+            b_gref.clicked.connect(self._refresh_git_info)
+            rel_btns.addWidget(b_rel)
+            rel_btns.addWidget(b_gref)
+            rel_btns.addStretch()
+            rc_l.addLayout(rel_btns)
+            t_rel_l.addWidget(rel_card)
+            t_rel_l.addStretch()
+            self.tabs.addTab(t_rel, "Git & Release")
+
+        def _add_action_card(self, parent: QVBoxLayout, title: str, actions: list[tuple[str, Callable[[], None]]]) -> None:
+            card = QFrame()
+            card.setObjectName("Card")
+            lay = QVBoxLayout(card)
+            lay.setContentsMargins(10, 10, 10, 10)
+            lay.setSpacing(5)
+            lbl = QLabel(title)
+            lbl.setObjectName("SectionTitle")
+            lay.addWidget(lbl)
+            for text, fn in actions:
+                btn = QPushButton(text)
+                btn.clicked.connect(fn)
+                self.action_buttons.append(btn)
+                lay.addWidget(btn)
+            parent.addWidget(card)
+
+        def _make_console(self) -> QPlainTextEdit:
+            ed = QPlainTextEdit()
+            ed.setReadOnly(True)
+            mono = "Consolas" if SYSTEM == "Windows" else ("Menlo" if SYSTEM == "Darwin" else "Monospace")
+            ed.setFont(QFont(mono, 10 if SYSTEM == "Darwin" else 9))
+            ed.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+            return ed
+
+        def _append_log(self, editor: QPlainTextEdit, autoscroll: bool, level: str, msg: str) -> None:
+            palette = {
+                "INFO": "#60A5FA",
+                "OK": "#4ADE80",
+                "WARN": "#FFCA28",
+                "ERR": "#EF5350",
+                "OUT": "#D8DEE9",
+            }
+            fmt = QTextCharFormat()
+            fmt.setForeground(QColor(palette.get(level, "#D8DEE9")))
+            cur = editor.textCursor()
+            cur.movePosition(QTextCursor.MoveOperation.End)
+            cur.insertText(msg + "\n", fmt)
+            if autoscroll:
+                editor.setTextCursor(cur)
+                editor.ensureCursorVisible()
+
+        def _task_build_all(self, log: LogFn, proc_cb: Callable[[subprocess.Popen[str] | None], None]) -> None:
+            build_android(False, False, False, log, proc_cb)
             if SYSTEM == "Windows":
-                build_windows_exe(False, True, self._q_log, self._set_proc)
+                build_windows_exe(False, True, log, proc_cb)
             elif SYSTEM == "Darwin":
-                build_macos_dmg(False, self._q_log, self._set_proc)
+                build_macos_dmg(False, log, proc_cb)
+            elif SYSTEM == "Linux":
+                build_linux_host(False, log, proc_cb)
 
-        def _clean_and_build_all(self) -> None:
-            clean_all(self._q_log)
-            self._build_all_supported()
+        def _task_clean_build_all(self, log: LogFn, proc_cb: Callable[[subprocess.Popen[str] | None], None]) -> None:
+            clean_all(log)
+            self._task_build_all(log, proc_cb)
 
-        def _trigger_git_release(self) -> None:
-            tag = self.tag_var.get().strip()
-            title = self.title_var.get().strip()
-            notes = self.notes_var.get().strip()
-            if not tag:
-                messagebox.showerror("Missing Tag", "Enter a release tag (e.g. v0.1.0).")
+        def _start_task(self, name: str, fn: Callable[[LogFn, Callable[[subprocess.Popen[str] | None], None]], None]) -> None:
+            if self.build_thread and self.build_thread.isRunning():
+                QMessageBox.warning(self, "Busy", "A build task is already running.")
                 return
-            self._run_task(f"Release {tag}", lambda: create_git_release(tag, title, notes, False, self._q_log))
+            for b in self.action_buttons:
+                b.setEnabled(False)
+            self.stop_btn.setEnabled(True)
+            self.tabs.setCurrentIndex(0)
+            self.status_pill.setText(f"● {name}...")
+            self.status_pill.setStyleSheet("color: #FFCA28;")
+            self.progress.setRange(0, 0)
 
-        def _run_task(self, name: str, fn: Callable[[], None]) -> None:
-            if self.worker_running:
-                messagebox.showwarning("Task Running", "Wait for the current task or click Stop Task.")
-                return
-            self.worker_running = True
-            self.task_start = time.monotonic()
-            self.tabs.select(0)
-            self.status_var.set(f"● {name}...")
-            self.status_lbl.configure(fg=POKE_GOLD)
-            self.stop_btn.configure(state="normal")
-            self.pbar.start(12)
-            self._q_log("INFO", f"=== Starting: {name} ===")
+            self.build_thread = QThread(self)
+            self.build_worker = BuildWorker(name, fn)
+            self.build_worker.moveToThread(self.build_thread)
+            self.build_thread.started.connect(self.build_worker.run)
+            self.build_worker.log_sig.connect(lambda lvl, m: self._append_log(self.build_console, self.con_autoscroll.isChecked(), lvl, m))
+            self.build_worker.finished_sig.connect(self._on_task_done)
+            self.build_worker.finished_sig.connect(self.build_thread.quit)
+            self.build_thread.start()
 
-            def worker() -> None:
-                try:
-                    fn()
-                    elapsed = int(time.monotonic() - (self.task_start or time.monotonic()))
-                    self._q_log("OK", f"=== Finished {name} ({elapsed}s) ===")
-                    self.root.after(0, lambda: self._finish_task(True, f"● Done ({elapsed}s)"))
-                except Exception as exc:
-                    self._q_log("ERR", f"Failed: {exc}")
-                    self.root.after(0, lambda: self._finish_task(False, "● Failed"))
-
-            threading.Thread(target=worker, daemon=True).start()
-
-        def _finish_task(self, ok: bool, status_text: str) -> None:
-            self.worker_running = False
-            self.pbar.stop()
-            self.stop_btn.configure(state="disabled")
-            self.status_var.set(status_text)
-            self.status_lbl.configure(fg=GREEN_OK if ok else POKE_RED)
+        def _on_task_done(self, ok: bool, label: str) -> None:
+            for b in self.action_buttons:
+                b.setEnabled(True)
+            self.stop_btn.setEnabled(False)
+            self.progress.setRange(0, 1)
+            self.progress.setValue(1 if ok else 0)
+            self.status_pill.setText(f"● {label}")
+            self.status_pill.setStyleSheet(f"color: {'#4ADE80' if ok else '#EF5350'};")
             self._refresh_devices()
             self._refresh_artifacts()
+            self._refresh_git_info()
 
-        def _stop_active_task(self) -> None:
-            if self.active_proc and self.active_proc.poll() is None:
-                self.active_proc.terminate()
-                self._q_log("WARN", "Terminated active build process.")
+        def _stop_build(self) -> None:
+            if self.build_worker:
+                self.build_worker.stop()
+                self._append_log(self.build_console, True, "WARN", "Terminated active process.")
 
         def _refresh_devices(self) -> None:
-            def check() -> None:
-                adb = resolve_adb()
-                if not adb:
-                    dev_txt = "ADB: not found"
+            adb = resolve_adb()
+            if not adb:
+                self.adb_pill.setText("● ADB: not found")
+                self.adb_pill.setStyleSheet("color: #8B95AA;")
+            else:
+                rc, out, _ = capture([adb, "devices", "-l"])
+                lines = [ln for ln in out.splitlines()[1:] if ln.strip()] if rc == 0 else []
+                if lines:
+                    self.adb_pill.setText(f"● ADB: {lines[0].split()[0]}")
+                    self.adb_pill.setStyleSheet("color: #4ADE80;")
                 else:
-                    rc, out, _ = capture([adb, "devices", "-l"])
-                    lines = [ln for ln in out.splitlines()[1:] if ln.strip()] if rc == 0 else []
-                    dev_txt = f"ADB: {len(lines)} device(s)" + (f" ({lines[0].split()[0]})" if lines else "")
-                host_txt = "pokepad-host.exe: running" if is_win_host_running() else "pokepad-host.exe: stopped"
-                self.root.after(0, lambda: (self.device_var.set(dev_txt), self.win_proc_var.set(host_txt)))
+                    self.adb_pill.setText("● ADB: 0 devices")
+                    self.adb_pill.setStyleSheet("color: #FFCA28;")
 
-            threading.Thread(target=check, daemon=True).start()
+            host_label = "Host.exe" if SYSTEM == "Windows" else ("Mac Host" if SYSTEM == "Darwin" else "Linux Host")
+            if is_win_host_running():
+                self.host_pill.setText(f"● {host_label}: running")
+                self.host_pill.setStyleSheet("color: #4ADE80;")
+            else:
+                self.host_pill.setText(f"● {host_label}: stopped")
+                self.host_pill.setStyleSheet("color: #8B95AA;")
 
         def _adb_quick(self, args: list[str]) -> None:
             adb = resolve_adb()
             if not adb:
-                self.device_queue.put(("ERR", "adb not found."))
+                self._append_log(self.dev_console, True, "ERR", "adb not found.")
                 return
-            threading.Thread(target=lambda: run_stream([adb, *args], log=lambda lvl, m: self.device_queue.put((lvl, m)), check=False), daemon=True).start()
+            rc, out, err = capture([adb, *args])
+            msg = out or err or f"adb {' '.join(args)} (exit {rc})"
+            self._append_log(self.dev_console, self.dev_autoscroll.isChecked(), "INFO" if rc == 0 else "ERR", msg)
 
         def _toggle_logcat(self) -> None:
-            if self.logcat_proc and self.logcat_proc.poll() is None:
-                self.logcat_proc.terminate()
-                self.logcat_proc = None
-                self.logcat_btn.configure(text="▶ Start Live Logcat", bg="#1F4D36", fg=GREEN_OK)
-                self.device_queue.put(("WARN", "Live logcat stopped."))
+            if self.logcat_thread and self.logcat_thread.isRunning():
+                if self.logcat_worker:
+                    self.logcat_worker.stop()
+                self.logcat_btn.setText("Start Live Logcat")
+                self.logcat_btn.setObjectName("SuccessBtn")
+                self.logcat_btn.style().unpolish(self.logcat_btn)
+                self.logcat_btn.style().polish(self.logcat_btn)
                 return
 
             adb = resolve_adb()
             if not adb:
-                messagebox.showerror("ADB Missing", "adb not found. Set ANDROID_HOME.")
+                QMessageBox.critical(self, "ADB Missing", "adb not found. Set ANDROID_HOME.")
                 return
 
-            self.tabs.select(1)
-            self.logcat_btn.configure(text="■ Stop Logcat", bg=POKE_RED, fg="#FFFFFF")
-            flt = self.filter_var.get().strip()
+            self.tabs.setCurrentIndex(1)
+            self.logcat_btn.setText("Stop Live Logcat")
+            self.logcat_btn.setObjectName("PrimaryBtn")
+            self.logcat_btn.style().unpolish(self.logcat_btn)
+            self.logcat_btn.style().polish(self.logcat_btn)
 
-            def stream() -> None:
-                proc = subprocess.Popen(
-                    [adb, "logcat", "-v", "time"],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    bufsize=1,
-                )
-                self.logcat_proc = proc
-                self.device_queue.put(("INFO", f"Live logcat started (filter: {flt or 'ALL'})"))
-                pat = re.compile(flt, re.IGNORECASE) if flt else None
-                assert proc.stdout is not None
-                for line in proc.stdout:
-                    clean = line.rstrip("\r\n")
-                    if pat and not pat.search(clean):
-                        continue
-                    lvl = "ERR" if (" E/" in clean or "FATAL" in clean) else ("WARN" if " W/" in clean else ("OK" if "PokePadNet" in clean else "OUT"))
-                    self.device_queue.put((lvl, clean))
-                proc.wait()
-
-            threading.Thread(target=stream, daemon=True).start()
+            self.logcat_thread = QThread(self)
+            self.logcat_worker = LogcatWorker(adb, self.filter_combo.currentText().strip())
+            self.logcat_worker.moveToThread(self.logcat_thread)
+            self.logcat_thread.started.connect(self.logcat_worker.run)
+            self.logcat_worker.line_sig.connect(lambda lvl, m: self._append_log(self.dev_console, self.dev_autoscroll.isChecked(), lvl, m))
+            self.logcat_worker.stopped_sig.connect(self.logcat_thread.quit)
+            self.logcat_thread.start()
 
         def _refresh_artifacts(self) -> None:
-            self.art_list.delete(0, "end")
-            for art in collect_artifacts():
-                mb = art.stat().st_size / (1024 * 1024)
-                self.art_list.insert("end", f"{art.relative_to(ROOT_DIR)}  ({mb:.2f} MB)")
+            arts = collect_artifacts()
+            self.art_table.setRowCount(len(arts))
+            for i, art in enumerate(arts):
+                plat = "Android" if art.suffix == ".apk" else ("Windows" if art.suffix == ".exe" else "macOS")
+                mb = f"{art.stat().st_size / (1024 * 1024):.2f} MB"
+                self.art_table.setItem(i, 0, QTableWidgetItem(art.name))
+                self.art_table.setItem(i, 1, QTableWidgetItem(plat))
+                self.art_table.setItem(i, 2, QTableWidgetItem(mb))
+                self.art_table.setItem(i, 3, QTableWidgetItem(str(art.relative_to(ROOT_DIR))))
 
-        def _open_selected_artifact_dir(self) -> None:
+        def _open_artifact_folder(self) -> None:
             arts = collect_artifacts()
             if not arts:
                 return
-            sel = self.art_list.curselection()
-            target = arts[sel[0]] if sel else arts[0]
+            row = self.art_table.currentRow()
+            target = arts[row] if 0 <= row < len(arts) else arts[0]
             if SYSTEM == "Windows":
                 os.startfile(str(target.parent))  # type: ignore[attr-defined]
             elif SYSTEM == "Darwin":
@@ -827,33 +1269,40 @@ def launch_gui() -> None:
             else:
                 subprocess.Popen(["xdg-open", str(target.parent)])
 
-        def _poll_queues(self) -> None:
-            self._drain_queue(self.build_queue, self.build_text)
-            self._drain_queue(self.device_queue, self.dev_text)
-            self.root.after(60, self._poll_queues)
+        def _refresh_git_info(self) -> None:
+            _, branch, _ = capture(["git", "rev-parse", "--abbrev-ref", "HEAD"])
+            _, status, _ = capture(["git", "status", "--porcelain"])
+            _, remote, _ = capture(["git", "remote", "get-url", "origin"])
+            dirty = len(status.splitlines()) if status else 0
+            self.git_state_lbl.setText(
+                f"Branch: {branch or 'none'}  |  Remote: {remote or 'none'}  |  Working tree: {dirty} change(s)"
+            )
+            arts = collect_artifacts()
+            self.rel_arts_lbl.setText(
+                "Attached artifacts: " + (", ".join(a.name for a in arts) if arts else "none built yet")
+            )
 
-        def _drain_queue(self, q: queue.Queue[tuple[str, str]], widget: tk.Text) -> None:
-            updated = False
-            for _ in range(100):
-                try:
-                    lvl, msg = q.get_nowait()
-                except queue.Empty:
-                    break
-                widget.insert("end", msg + "\n", lvl)
-                updated = True
-            if updated and self.autoscroll_var.get():
-                widget.see("end")
+        def _trigger_git_release(self) -> None:
+            tag = self.tag_edit.text().strip()
+            title = self.title_edit.text().strip()
+            notes = self.notes_edit.toPlainText().strip()
+            if not tag:
+                QMessageBox.warning(self, "Missing Tag", "Enter a release tag (e.g. v0.1.0).")
+                return
+            self._start_task(f"Release {tag}", lambda l, _p: create_git_release(tag, title, notes, False, l))
 
-        def _on_close(self) -> None:
-            if self.logcat_proc and self.logcat_proc.poll() is None:
-                self.logcat_proc.terminate()
-            if self.active_proc and self.active_proc.poll() is None:
-                self.active_proc.terminate()
-            self.root.destroy()
+        def closeEvent(self, event) -> None:  # type: ignore[override]
+            if self.logcat_worker:
+                self.logcat_worker.stop()
+            if self.build_worker:
+                self.build_worker.stop()
+            super().closeEvent(event)
 
-    root = tk.Tk()
-    BuildStudioApp(root)
-    root.mainloop()
+    app = QApplication(sys.argv)
+    app.setStyleSheet(STUDIO_QSS)
+    win = StudioWindow()
+    win.show()
+    app.exec()
 
 
 def interactive_cli_menu() -> None:
@@ -928,6 +1377,7 @@ def main() -> None:
     parser.add_argument("--android", action="store_true", help="Build & test Android APK")
     parser.add_argument("--exe", "--win", action="store_true", help="Build Windows .exe")
     parser.add_argument("--dmg", "--mac", action="store_true", help="Build macOS .app + .dmg")
+    parser.add_argument("--linux", action="store_true", help="Build Linux host binary (host-rs)")
     parser.add_argument("--all", action="store_true", help="Build all targets supported on this OS")
     parser.add_argument("--clean", action="store_true", help="Clean caches before building (or alone with no targets)")
     parser.add_argument("--release", action="store_true", help="Include Android release APK")
@@ -946,7 +1396,7 @@ def main() -> None:
     start_ts = time.monotonic()
     if args.clean:
         clean_all()
-        if not any([args.android, args.exe, args.dmg, args.all, args.git_release is not None]):
+        if not any([args.android, args.exe, args.dmg, args.linux, args.all, args.git_release is not None]):
             return
 
     if args.all or args.android:
@@ -955,6 +1405,8 @@ def main() -> None:
         build_windows_exe(launch=args.install)
     if args.all or args.dmg:
         build_macos_dmg(install=args.install)
+    if args.all or args.linux:
+        build_linux_host(launch=args.install)
     if args.git_release is not None:
         create_git_release(tag_arg=args.git_release or None)
 
