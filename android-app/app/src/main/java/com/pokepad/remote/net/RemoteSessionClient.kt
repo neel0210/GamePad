@@ -18,6 +18,7 @@ import com.pokepad.remote.security.TrustedHost
 import com.pokepad.remote.video.FrameReassembler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -45,6 +46,8 @@ class RemoteSessionClient @Inject constructor(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val inputDispatcher = Dispatchers.IO.limitedParallelism(1)
     private var udpSocket: DatagramSocket? = null
     private var hostAddress: InetAddress? = null
     private var hostPort: Int = 47890
@@ -54,6 +57,8 @@ class RemoteSessionClient @Inject constructor(
     private var inputSeq = 0L
     private var controlSeq = 0L
     private val inputSerializer = ZeroAllocInputSerializer()
+    @Volatile private var lastGamepadState = GamepadState()
+    @Volatile private var lastInputSentMs = 0L
 
     suspend fun pairWithHost(
         address: String,
@@ -153,9 +158,17 @@ class RemoteSessionClient @Inject constructor(
                 }
 
                 pingJob = scope.launch {
+                    var tick = 0
                     while (isActive) {
-                        sendClockSyncPing()
-                        delay(1000L)
+                        if (tick % 4 == 0) {
+                            sendClockSyncPing()
+                        }
+                        val nowMs = System.currentTimeMillis()
+                        if (nowMs - lastInputSentMs >= 250L) {
+                            sendGamepad(lastGamepadState)
+                        }
+                        tick++
+                        delay(250L)
                     }
                 }
             }.onFailure {
@@ -165,13 +178,13 @@ class RemoteSessionClient @Inject constructor(
     }
 
     fun sendGamepad(state: GamepadState) {
+        lastGamepadState = state
         val sock = udpSocket ?: return
         val addr = hostAddress ?: return
-        scope.launch {
+        scope.launch(inputDispatcher) {
             val nowUs = System.nanoTime() / 1000L
-            val buf = inputSerializer.serializeGamepad(state, nowUs)
-            val raw = ByteArray(buf.remaining())
-            buf.get(raw)
+            val raw = inputSerializer.serializeGamepadBytes(state, nowUs)
+            lastInputSentMs = System.currentTimeMillis()
             sendProtectedUdp(sock, addr, hostPort, raw)
         }
     }
@@ -179,7 +192,7 @@ class RemoteSessionClient @Inject constructor(
     fun sendNdsTouch(touch: TouchEventPayload) {
         val sock = udpSocket ?: return
         val addr = hostAddress ?: return
-        scope.launch {
+        scope.launch(inputDispatcher) {
             val seq = ++inputSeq
             val nowUs = System.nanoTime() / 1000L
             val hdr = PacketHeader(Channel.INPUT, InputMsg.TOUCH_EVENT, 0, seq, nowUs, TouchEventPayload.SIZE)

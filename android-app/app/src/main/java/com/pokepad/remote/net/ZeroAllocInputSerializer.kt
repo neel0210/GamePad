@@ -35,4 +35,12 @@ class ZeroAllocInputSerializer {
         buffer.flip()
         return buffer
     }
+
+    @Synchronized
+    fun serializeGamepadBytes(state: GamepadState, timestampUs: Long): ByteArray {
+        val buf = serializeGamepad(state, timestampUs)
+        val out = ByteArray(buf.remaining())
+        buf.get(out)
+        return out
+    }
 }

@@ -78,6 +78,7 @@ fun GamepadOverlay(
     val pointerAssignments = remember { mutableStateMapOf<PointerId, ControlElementId>() }
     var dpadMask by remember { mutableIntStateOf(0) }
     var buttonsMask by remember { mutableIntStateOf(0) }
+    var lastSentMask by remember { mutableIntStateOf(0) }
     var showShortcutWheel by remember { mutableStateOf(false) }
     var lastTouchMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var isDimmed by remember { mutableStateOf(false) }
@@ -167,7 +168,10 @@ fun GamepadOverlay(
                                 buttonsMask = nextButtons
                                 val combined = macroEngine.composeEffectiveMask(dpadMask or buttonsMask)
                                 macroEngine.recordInputSample(dpadMask or buttonsMask)
-                                onButtonMaskChanged(combined)
+                                if (combined != lastSentMask) {
+                                    lastSentMask = combined
+                                    onButtonMaskChanged(combined)
+                                }
                             }
                         }
                     }

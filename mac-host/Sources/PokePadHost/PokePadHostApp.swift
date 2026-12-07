@@ -429,18 +429,17 @@ struct PinTilesView: View {
 struct LiveButtonPillsView: View {
     let mask: UInt32
 
+    private let columns = [GridItem(.adaptive(minimum: 52), spacing: 5)]
+
     var body: some View {
-        if mask == 0 {
-            Text("Idle — no active buttons")
-                .font(.caption)
-                .foregroundColor(PokeTheme.textMuted)
-        } else {
-            HStack(spacing: 4) {
-                ForEach(buttonLabels, id: \.0) { bit, label in
-                    if (mask & (1 << bit)) != 0 {
-                        PillBadge(text: label, fg: PokeTheme.bgDeep, bg: PokeTheme.pokeGold)
-                    }
-                }
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 5) {
+            ForEach(buttonLabels, id: \.0) { bit, label in
+                let active = (mask & (1 << bit)) != 0
+                PillBadge(
+                    text: label,
+                    fg: active ? PokeTheme.bgDeep : PokeTheme.textMuted,
+                    bg: active ? PokeTheme.pokeGold : PokeTheme.cardInset
+                )
             }
         }
     }

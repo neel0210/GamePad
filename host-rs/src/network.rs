@@ -32,6 +32,8 @@ pub struct SharedHostState {
     pub connected_peer: Option<String>,
     pub paired_at: Option<Instant>,
     pub last_seen: Option<Instant>,
+    pub last_input_at: Option<Instant>,
+    pub last_input_seq: u64,
     pub timed_out_logged: bool,
     pub last_buttons: u32,
     pub packet_count: u64,
@@ -64,6 +66,8 @@ impl SharedHostState {
             connected_peer: None,
             paired_at: None,
             last_seen: None,
+            last_input_at: None,
+            last_input_seq: 0,
             timed_out_logged: false,
             last_buttons: 0,
             packet_count: 0,
@@ -220,6 +224,9 @@ fn handle_tcp_client(mut stream: TcpStream, shared: Arc<Mutex<SharedHostState>>)
         st.connected_peer = Some(peer.clone());
         st.paired_at = Some(now);
         st.last_seen = Some(now);
+        st.last_input_at = None;
+        st.last_input_seq = 0;
+        st.last_buttons = 0;
         st.timed_out_logged = false;
         st.push_log(format!("Paired with {peer}"));
     } else {
@@ -292,9 +299,15 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
         if hdr.channel == CH_INPUT {
             if hdr.msg_type == INPUT_GAMEPAD_STATE {
                 if let Ok(gp) = GamepadState::decode(&payload) {
-                    injector.apply_gamepad(gp.buttons, inj_enabled);
                     let mut st = shared.lock().unwrap();
-                    st.last_buttons = gp.buttons;
+                    if hdr.sequence == 0 || hdr.sequence == 1 || hdr.sequence > st.last_input_seq {
+                        if hdr.sequence > 0 {
+                            st.last_input_seq = hdr.sequence;
+                        }
+                        injector.apply_gamepad(gp.buttons, inj_enabled);
+                        st.last_buttons = gp.buttons;
+                        st.last_input_at = Some(Instant::now());
+                    }
                     st.input_packets += 1;
                     st.record_packet(peer_ip, len);
                 }

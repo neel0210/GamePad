@@ -112,6 +112,10 @@ impl eframe::App for PokePadHostApp {
                 st.last_buttons = 0;
                 let p = st.connected_peer.clone().unwrap_or_else(|| "peer".to_string());
                 st.push_log(format!("Connection timed out ({p} silent >20s)"));
+            } else if st.last_buttons != 0
+                && st.last_input_at.is_some_and(|t| t.elapsed().as_secs_f32() > 2.0)
+            {
+                st.last_buttons = 0;
             }
             (
                 st.qr_uri(),
@@ -295,6 +299,8 @@ impl eframe::App for PokePadHostApp {
                                 st.connected_peer = None;
                                 st.paired_at = None;
                                 st.last_seen = None;
+                                st.last_input_at = None;
+                                st.last_input_seq = 0;
                                 st.timed_out_logged = false;
                                 st.last_buttons = 0;
                                 st.push_log("Session disconnected".to_string());
@@ -455,19 +461,15 @@ fn render_pin_tiles(ui: &mut egui::Ui, pin: &str) {
 }
 
 fn render_button_pills(ui: &mut egui::Ui, mask: u32) {
-    if mask == 0 {
-        ui.label(
-            egui::RichText::new("Idle — no active buttons")
-                .size(12.0)
-                .color(TEXT_MUTED),
-        );
-        return;
-    }
     ui.horizontal_wrapped(|ui| {
         for &(bit, label) in BUTTON_LABELS {
-            if (mask & (1u32 << bit)) != 0 {
-                pill_badge(ui, label, BG_DEEP, POKE_GOLD);
-            }
+            let active = (mask & (1u32 << bit)) != 0;
+            let (fg, bg) = if active {
+                (BG_DEEP, POKE_GOLD)
+            } else {
+                (TEXT_MUTED, CARD_INSET)
+            };
+            pill_badge(ui, label, fg, bg);
         }
     });
 }

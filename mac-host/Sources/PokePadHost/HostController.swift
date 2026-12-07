@@ -55,6 +55,8 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     private var hotkeyMonitor: Any?
     private var healthTimer: Timer?
     private var prevPacketCount: UInt64 = 0
+    private var lastInputSeq: UInt64 = 0
+    private var lastInputAt: Date?
     private var timedOutLogged: Bool = false
 
     public init() {
@@ -83,6 +85,9 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
             self.connectionHealth = .connected
             self.sessionStartedAt = now
             self.lastPacketAt = now
+            self.lastInputAt = nil
+            self.lastInputSeq = 0
+            self.lastButtons = 0
             self.timedOutLogged = false
         }
         HostLogger.shared.log("Authenticated session started for \(deviceName)")
@@ -108,6 +113,8 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
             self.connectionHealth = .standby
             self.sessionStartedAt = nil
             self.lastPacketAt = nil
+            self.lastInputAt = nil
+            self.lastInputSeq = 0
             self.packetsPerSecond = 0
             self.uptimeSeconds = 0
             self.lastButtons = 0
@@ -116,13 +123,20 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
         HostLogger.shared.log("Session disconnected")
     }
 
-    public func recordGamepadInput(_ state: GamepadState) {
-        inputInjector.applyGamepadState(state)
+    public func recordGamepadInput(_ state: GamepadState, sequence: UInt64 = 0) {
         DispatchQueue.main.async {
+            if sequence > 1 && sequence <= self.lastInputSeq {
+                return
+            }
+            if sequence > 0 {
+                self.lastInputSeq = sequence
+            }
+            self.inputInjector.applyGamepadState(state)
             let now = Date()
             self.lastButtons = state.buttons
             self.packetCount &+= 1
             self.lastPacketAt = now
+            self.lastInputAt = now
             if self.sessionStartedAt == nil {
                 self.sessionStartedAt = now
             }
@@ -177,8 +191,13 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
                 if !self.timedOutLogged {
                     self.timedOutLogged = true
                     self.lastButtons = 0
+                    self.inputInjector.releaseAllKeys()
                     HostLogger.shared.log("Connection timed out (\(self.connectedDeviceName ?? "device") silent >20s)", level: .warn)
                 }
+            }
+            if self.lastButtons != 0, let li = self.lastInputAt, Date().timeIntervalSince(li) > 2.0 {
+                self.lastButtons = 0
+                self.inputInjector.releaseAllKeys()
             }
         }
     }
