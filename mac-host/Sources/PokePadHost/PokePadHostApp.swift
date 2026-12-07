@@ -64,39 +64,52 @@ struct MainHostWindowView: View {
     @Binding var selectedTab: HostTab
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 0) {
             HeaderBarView(controller: controller, selectedTab: $selectedTab)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 11)
+                .background(PokeTheme.cardInset)
+                .overlay(Rectangle().frame(height: 1).foregroundColor(PokeTheme.cardBorder), alignment: .bottom)
 
-            if !controller.permissions.hasAccessibility {
-                PermissionsBannerView(permissions: controller.permissions)
-            }
+            VStack(spacing: 12) {
+                if !controller.permissions.hasAccessibility {
+                    PermissionsBannerView(permissions: controller.permissions)
+                }
 
-            switch selectedTab {
-            case .dashboard:
-                DashboardTwoColumnView(
-                    controller: controller,
-                    advertiser: controller.advertiser,
-                    logger: HostLogger.shared
-                )
-            case .settings:
-                SettingsTabView(
-                    controller: controller,
-                    captureService: controller.captureService,
-                    powerLogin: controller.powerLogin
-                )
-                    .padding(14)
-                    .background(PokeTheme.cardSurface)
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(PokeTheme.cardBorder, lineWidth: 1))
-                    .cornerRadius(14)
-            case .launcher:
-                LauncherTabView(launcher: controller.emulatorLauncher)
-                    .padding(14)
-                    .background(PokeTheme.cardSurface)
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(PokeTheme.cardBorder, lineWidth: 1))
-                    .cornerRadius(14)
+                switch selectedTab {
+                case .dashboard:
+                    DashboardTwoColumnView(
+                        controller: controller,
+                        advertiser: controller.advertiser,
+                        logger: HostLogger.shared
+                    )
+                case .settings:
+                    SettingsTabView(
+                        controller: controller,
+                        captureService: controller.captureService,
+                        powerLogin: controller.powerLogin
+                    )
+                        .padding(14)
+                        .background(PokeTheme.cardSurface)
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(PokeTheme.cardBorder, lineWidth: 1))
+                        .cornerRadius(14)
+                case .launcher:
+                    LauncherTabView(launcher: controller.emulatorLauncher)
+                        .padding(14)
+                        .background(PokeTheme.cardSurface)
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(PokeTheme.cardBorder, lineWidth: 1))
+                        .cornerRadius(14)
+                }
             }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            DeveloperFooterView()
+                .padding(.horizontal, 18)
+                .padding(.vertical, 8)
+                .background(PokeTheme.cardInset)
+                .overlay(Rectangle().frame(height: 1).foregroundColor(PokeTheme.cardBorder), alignment: .top)
         }
-        .padding(18)
         .background(PokeTheme.bgDeep)
     }
 }
@@ -114,6 +127,7 @@ struct HeaderBarView: View {
                 .font(.system(size: 19, weight: .bold))
                 .foregroundColor(PokeTheme.textPrimary)
 
+            PillBadge(text: "v0.1.0", fg: PokeTheme.textMuted, bg: PokeTheme.cardSurface)
             PillBadge(text: "macOS", fg: PokeTheme.pokeGold, bg: PokeTheme.cardSurface)
             PillBadge(
                 text: Host.current().localizedName ?? "Mac",
@@ -554,6 +568,25 @@ struct LiveControllerTelemetryView: View {
             .background(PokeTheme.cardInset)
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(PokeTheme.cardBorder, lineWidth: 1))
             .cornerRadius(8)
+        }
+    }
+}
+
+struct DeveloperFooterView: View {
+    var body: some View {
+        HStack {
+            Text("PokePad Remote Host v0.1.0  •  E2E X25519 + ChaCha20-Poly1305")
+                .font(.system(size: 11))
+                .foregroundColor(PokeTheme.textMuted)
+            Spacer()
+            Text("Made by Neel0210  •")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(PokeTheme.textPrimary)
+            if let url = URL(string: "https://github.com/neel0210/PokePad") {
+                Link("github.com/neel0210/PokePad", destination: url)
+                    .font(.system(size: 11))
+                    .foregroundColor(PokeTheme.pokeGold)
+            }
         }
     }
 }
