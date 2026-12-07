@@ -2,6 +2,7 @@ package com.pokepad.remote.ui
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.os.Build
 import android.view.Choreographer
 import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
@@ -32,19 +33,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,10 +64,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -105,11 +108,13 @@ fun HomeScreen(
     onOpenHelp: () -> Unit = {}
 ) {
     val hosts by viewModel.hosts.collectAsState()
+    val savedHosts by viewModel.trustedHosts.collectAsState()
+    val connError by viewModel.connectionError.collectAsState()
     val localWifiIp by viewModel.localWifiIp.collectAsState()
     val connState by viewModel.connectionState.collectAsState()
     var manualIp by remember { mutableStateOf("") }
     var manualPort by remember { mutableStateOf("47890") }
-    var showOnboarding by remember { mutableStateOf(viewModel.getTrustedHosts().isEmpty()) }
+    var showOnboarding by remember { mutableStateOf(savedHosts.isEmpty()) }
 
     DisposableEffect(Unit) {
         viewModel.startDiscovery()
@@ -140,12 +145,23 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Button(onClick = onOpenQrScanner) { Text("Scan QR", maxLines = 1) }
-                        OutlinedButton(onClick = onOpenHelp) { Text("Help", maxLines = 1) }
+                        Button(onClick = onOpenQrScanner) {
+                            Icon(
+                                imageVector = Icons.Rounded.QrCodeScanner,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Scan QR", maxLines = 1)
+                        }
+                        FilledTonalButton(onClick = onOpenHelp) { Text("Help", maxLines = 1) }
                         if (connState == ConnectionState.CONNECTED) {
                             Button(
                                 onClick = onOpenRemote,
-                                colors = ButtonDefaults.buttonColors(containerColor = PokePalette.PokeEmerald, contentColor = Color(0xFF04261B))
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.tertiary,
+                                    contentColor = MaterialTheme.colorScheme.onTertiary
+                                )
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.SportsEsports,
@@ -154,6 +170,59 @@ fun HomeScreen(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text("Remote", maxLines = 1, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    if (connError != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = connError.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                OutlinedButton(onClick = { viewModel.clearConnectionError() }) {
+                                    Text("Dismiss", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                    if (connState == ConnectionState.CONNECTING || connState == ConnectionState.RECONNECTING) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (connState == ConnectionState.CONNECTING) {
+                                        "Connecting to host... Remote opens automatically once linked."
+                                    } else {
+                                        "Reconnecting to host..."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                                )
                             }
                         }
                     }
@@ -177,7 +246,6 @@ fun HomeScreen(
                 }
             }
 
-            val savedHosts = viewModel.getTrustedHosts()
             if (savedHosts.isNotEmpty()) {
                 item {
                     Text(
@@ -213,12 +281,17 @@ fun HomeScreen(
                                 }
                             }
                             Spacer(Modifier.width(8.dp))
-                            Button(onClick = {
-                                viewModel.connectToHost(
-                                    DiscoveredHost(saved.id, saved.name, saved.address, saved.port, TransportType.WIFI)
-                                )
-                                onOpenRemote()
-                            }) { Text("Play", maxLines = 1) }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { viewModel.forgetTrustedHost(saved.id) }) {
+                                    Text("Forget", maxLines = 1)
+                                }
+                                Button(onClick = {
+                                    viewModel.connectToHost(
+                                        DiscoveredHost(saved.id, saved.name, saved.address, saved.port, TransportType.WIFI)
+                                    )
+                                    onOpenRemote()
+                                }) { Text("Play", maxLines = 1) }
+                            }
                         }
                     }
                 }
@@ -232,7 +305,7 @@ fun HomeScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "WiFi & Bluetooth Devices",
+                            "WiFi Devices",
                             style = MaterialTheme.typography.titleMedium,
                             color = PokePalette.TextPrimary,
                             fontWeight = FontWeight.SemiBold
@@ -281,7 +354,7 @@ fun HomeScreen(
             if (hosts.isEmpty()) {
                 item {
                     Text(
-                        "Scanning via Bonjour, WiFi LAN, and BLE…",
+                        "Scanning via Bonjour and WiFi LAN…",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -470,17 +543,12 @@ fun RemoteViewScreen(
         )
         val controllerProfile by viewModel.controllerProfile.collectAsState()
         val pokemonProfile by viewModel.activePokemonProfile.collectAsState()
-        val cheatCodes by viewModel.cheatCodes.collectAsState()
-        val clipboard = LocalClipboardManager.current
-        var showCheatDialog by remember { mutableStateOf(false) }
         var editLayoutMode by remember { mutableStateOf(false) }
         GamepadOverlay(
             profile = controllerProfile,
             macroEngine = viewModel.macroEngine,
             activeGameProfile = pokemonProfile,
-            activeCheatCount = cheatCodes.count { it.active },
             editMode = editLayoutMode,
-            onOpenCheats = { showCheatDialog = true },
             onPlacementMoved = viewModel::moveControlPlacement,
             onButtonMaskChanged = viewModel::sendButtonMask,
             onStickChanged = viewModel::sendStickAxes,
@@ -503,9 +571,9 @@ fun RemoteViewScreen(
         }
 
         val stats by viewModel.transportStats.collectAsState()
-        val discoveredHosts by viewModel.hosts.collectAsState()
         var showDebugOverlay by remember { mutableStateOf(false) }
         var showRemoteSettings by remember { mutableStateOf(false) }
+        var confirmResetLayout by remember { mutableStateOf(false) }
 
         if (!stats.hostAlive) {
             Row(
@@ -524,28 +592,6 @@ fun RemoteViewScreen(
                     style = MaterialTheme.typography.labelMedium
                 )
             }
-        } else if (stats.activeTransport == TransportType.BLUETOOTH) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 12.dp)
-                    .background(Color(0xCC7B1FA2), RoundedCornerShape(10.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "Bluetooth Input-Only Mode",
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelMedium
-                )
-                if (discoveredHosts.any { it.transport == TransportType.WIFI }) {
-                    Button(onClick = { viewModel.switchToWifiIfAvailable() }) {
-                        Text("Switch to WiFi", maxLines = 1)
-                    }
-                }
-            }
         }
 
         if (showDebugOverlay) {
@@ -558,7 +604,7 @@ fun RemoteViewScreen(
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Text(
-                    text = "Transport: ${stats.activeTransport.name} | WiFi RTT: ${"%.1f".format(stats.wifiRttMs)}ms | BT RTT: ${"%.1f".format(stats.btRttMs)}ms",
+                    text = "Transport: Wi-Fi | RTT: ${"%.1f".format(stats.wifiRttMs)}ms",
                     color = PokePalette.PokeEmeraldBright,
                     style = MaterialTheme.typography.labelSmall
                 )
@@ -615,248 +661,6 @@ fun RemoteViewScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = PokePalette.PokeRedBtn, contentColor = Color.White)
             ) {
                 Text("Exit", maxLines = 1)
-            }
-        }
-
-        if (showCheatDialog) {
-            var cheatName by remember { mutableStateOf("") }
-            var cheatValue by remember { mutableStateOf("") }
-            var cheatTab by remember { mutableStateOf(0) } // 0 = Saved, 1 = Add
-            Dialog(
-                onDismissRequest = { showCheatDialog = false },
-                properties = DialogProperties(usePlatformDefaultWidth = false)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth(0.92f)
-                        .fillMaxHeight(0.88f)
-                        .background(PokePalette.CardSurface, RoundedCornerShape(16.dp))
-                        .border(1.dp, PokePalette.CardBorder, RoundedCornerShape(16.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Header + Tab Switcher
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            PokeballBadge(size = 20.dp)
-                            Text(
-                                text = "Cheat Codes",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = PokePalette.PokeGold,
-                                fontWeight = FontWeight.Bold
-                            )
-                            FilterChip(
-                                selected = cheatTab == 0,
-                                onClick = { cheatTab = 0 },
-                                label = { Text("Saved (${cheatCodes.size} • ${cheatCodes.count { it.active }} on)", maxLines = 1) }
-                            )
-                            FilterChip(
-                                selected = cheatTab == 1,
-                                onClick = { cheatTab = 1 },
-                                label = { Text("+ Add New", maxLines = 1) }
-                            )
-                            FilterChip(
-                                selected = cheatTab == 2,
-                                onClick = { cheatTab = 2 },
-                                label = { Text("NX Guide", maxLines = 1) }
-                            )
-                        }
-                        Button(
-                            onClick = { showCheatDialog = false },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = PokePalette.PokeRedBtn,
-                                contentColor = Color.White
-                            )
-                        ) {
-                            Text("Done", maxLines = 1)
-                        }
-                    }
-
-                    if (cheatTab == 0) {
-                        // Full-width Saved Cheats Page
-                        if (cheatCodes.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .background(PokePalette.CardInset, RoundedCornerShape(12.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "No saved cheats yet — tap + Add New",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = PokePalette.TextMuted
-                                )
-                            }
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                items(cheatCodes, key = { it.id }) { cheat ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(PokePalette.CardInset, RoundedCornerShape(10.dp))
-                                            .border(
-                                                1.dp,
-                                                if (cheat.active) PokePalette.PokeEmerald else PokePalette.CardBorder,
-                                                RoundedCornerShape(10.dp)
-                                            )
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = cheat.name,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = PokePalette.TextPrimary,
-                                                    maxLines = 1
-                                                )
-                                                Text(
-                                                    text = if (cheat.active) "ENABLED" else "OFF",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (cheat.active) PokePalette.PokeEmeraldBright else PokePalette.TextMuted
-                                                )
-                                            }
-                                            Text(
-                                                text = cheat.code,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (cheat.active) PokePalette.PokeEmeraldBright else PokePalette.TextMuted,
-                                                maxLines = 1
-                                            )
-                                        }
-                                        Spacer(Modifier.width(10.dp))
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            OutlinedButton(onClick = { clipboard.setText(AnnotatedString(cheat.code)) }) {
-                                                Text("Copy", maxLines = 1)
-                                            }
-                                            OutlinedButton(onClick = { viewModel.removeCheatCode(cheat.id) }) {
-                                                Text("Del", maxLines = 1)
-                                            }
-                                            Switch(
-                                                checked = cheat.active,
-                                                onCheckedChange = { viewModel.toggleCheatCode(cheat.id) }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else if (cheatTab == 1) {
-                        // Add Cheat Page
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                                .background(PokePalette.CardInset, RoundedCornerShape(12.dp))
-                                .border(1.dp, PokePalette.CardBorder, RoundedCornerShape(12.dp))
-                                .padding(14.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = cheatName,
-                                onValueChange = { cheatName = it },
-                                label = { Text("Cheat Name (e.g. Rare Candy)", maxLines = 1) },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = cheatValue,
-                                onValueChange = { cheatValue = it },
-                                label = { Text("Cheat Code / Value", maxLines = 1) },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Button(
-                                enabled = cheatName.isNotBlank() && cheatValue.isNotBlank(),
-                                onClick = {
-                                    viewModel.addCheatCode(cheatName, cheatValue)
-                                    cheatName = ""
-                                    cheatValue = ""
-                                    cheatTab = 0
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = PokePalette.PokeRedBtn,
-                                    contentColor = Color.White
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Add & Activate", maxLines = 1)
-                            }
-                        }
-                    } else {
-                        // NX Setup Guide Page
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                                .background(PokePalette.CardInset, RoundedCornerShape(12.dp))
-                                .border(1.dp, PokePalette.CardBorder, RoundedCornerShape(12.dp))
-                                .padding(14.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "How to Enable Cheats in NX (Switch Emulator)",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = PokePalette.PokeGold,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "PokePad is a wireless gamepad/mouse remote — it cannot patch emulator RAM directly. NX loads Atmosphere .txt cheats from your Mods folder:",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = PokePalette.TextMuted
-                            )
-                            Text(
-                                text = "1. Violet Title ID: 01008F6008C5E000  |  Build ID (v3.0.1/4.0.0): 709BFD6611529864\n" +
-                                    "2. In NX: Right-click Pokemon Violet -> Manage Cheats (or Open Mods Dir)\n" +
-                                    "3. Put cheats in: 01008F6008C5E000/cheats/709BFD6611529864.txt\n" +
-                                    "4. Match hex codes to your exact game patch, then check the cheat box in NX.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = PokePalette.TextPrimary
-                            )
-                            Button(
-                                onClick = {
-                                    val txt = cheatCodes
-                                        .filter { it.active }
-                                        .joinToString("\n\n") { "[${it.name}]\n${it.code}" }
-                                        .ifBlank { "[No active cheats]\nEnable a cheat first." }
-                                    clipboard.setText(AnnotatedString(txt))
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = PokePalette.PokeRedBtn,
-                                    contentColor = Color.White
-                                )
-                            ) {
-                                Text("Copy Active as NX .txt", maxLines = 1)
-                            }
-                        }
-                    }
-                }
             }
         }
 
@@ -931,8 +735,20 @@ fun RemoteViewScreen(
                                 }
                             )
                         }
+                        Text("Stick Deadzone: ${(settings.stickDeadzone * 100).toInt()}%")
+                        Slider(
+                            value = settings.stickDeadzone,
+                            onValueChange = viewModel::setStickDeadzone,
+                            valueRange = 0f..0.35f
+                        )
+                        Text("Stick Sensitivity: ${"%.2f".format(settings.stickSensitivity)}x")
+                        Slider(
+                            value = settings.stickSensitivity,
+                            onValueChange = viewModel::setStickSensitivity,
+                            valueRange = 0.5f..2.0f
+                        )
                         OutlinedButton(
-                            onClick = { viewModel.resetLayout() },
+                            onClick = { confirmResetLayout = true },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Reset Default Layout", maxLines = 1)
@@ -954,6 +770,23 @@ fun RemoteViewScreen(
                 },
                 confirmButton = {
                     Button(onClick = { showRemoteSettings = false }) { Text("Done", maxLines = 1) }
+                }
+            )
+        }
+
+        if (confirmResetLayout) {
+            AlertDialog(
+                onDismissRequest = { confirmResetLayout = false },
+                title = { Text("Reset Button Layout?") },
+                text = { Text("Restore default control positions for the active console layout.") },
+                confirmButton = {
+                    Button(onClick = {
+                        viewModel.resetLayout()
+                        confirmResetLayout = false
+                    }) { Text("Reset") }
+                },
+                dismissButton = {
+                    OutlinedButton(onClick = { confirmResetLayout = false }) { Text("Cancel") }
                 }
             )
         }
@@ -1040,6 +873,16 @@ fun SettingsScreen(viewModel: MainViewModel) {
                         Text("Auto-reconnect to last host")
                         Switch(checked = settings.autoReconnect, onCheckedChange = viewModel::setAutoReconnect)
                     }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Material You (Dynamic Color)")
+                            Switch(checked = settings.dynamicColor, onCheckedChange = viewModel::setDynamicColor)
+                        }
+                    }
                 }
             }
 
@@ -1093,6 +936,12 @@ fun SettingsScreen(viewModel: MainViewModel) {
                         value = profile.deadZone,
                         onValueChange = viewModel::setDeadZone,
                         valueRange = 0.05f..0.40f
+                    )
+                    Text("Stick Sensitivity: ${"%.2f".format(settings.stickSensitivity)}x")
+                    Slider(
+                        value = settings.stickSensitivity,
+                        onValueChange = viewModel::setStickSensitivity,
+                        valueRange = 0.5f..2.0f
                     )
 
                     Text(
@@ -1178,7 +1027,7 @@ fun AboutScreen(onOpenTroubleshooting: () -> Unit = {}) {
         ) {
             PokedexScreenHeader(
                 title = "About PokePad Remote",
-                subtitle = "Version 0.1.0 • Local WiFi + Bluetooth Controller"
+                subtitle = "Version 0.1.0 • Local WiFi Controller"
             )
             PokedexCard {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1189,7 +1038,7 @@ fun AboutScreen(onOpenTroubleshooting: () -> Unit = {}) {
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "Zero analytics, zero cloud servers, zero accounts. All pairing and input traffic is encrypted with ChaCha20-Poly1305 and stays strictly on your local network or direct Bluetooth link.",
+                        "Zero analytics, zero cloud servers, zero accounts. All pairing and input traffic is encrypted with ChaCha20-Poly1305 and stays strictly on your local Wi-Fi network.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -1258,54 +1107,60 @@ private fun PokedexScreenHeader(
     subtitle: String? = null,
     connected: Boolean = false
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(PokePalette.HeaderBg, RoundedCornerShape(14.dp))
-            .border(1.dp, PokePalette.CardBorder, RoundedCornerShape(14.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 3.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Row(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PokeballBadge(size = 34.dp)
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = PokePalette.TextPrimary,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
-                if (subtitle != null) {
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PokeballBadge(size = 34.dp)
+                Column {
                     Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (connected) PokePalette.PokeEmerald else PokePalette.TextMuted,
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1
                     )
+                    if (subtitle != null) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (connected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
+            Spacer(Modifier.width(8.dp))
+            PokedexHeaderDots(connected = connected)
         }
-        Spacer(Modifier.width(8.dp))
-        PokedexHeaderDots(connected = connected)
     }
 }
 
 @Composable
 private fun PokedexCard(
     modifier: Modifier = Modifier,
-    borderColor: Color = PokePalette.CardBorder,
+    borderColor: Color = MaterialTheme.colorScheme.outline,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = PokePalette.CardSurface),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         border = BorderStroke(1.dp, borderColor),
         content = content
     )

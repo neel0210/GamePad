@@ -1,18 +1,9 @@
 package com.pokepad.remote.discovery
 
-import android.annotation.SuppressLint
-import android.bluetooth.BluetoothManager
-import android.bluetooth.le.BluetoothLeScanner
-import android.bluetooth.le.ScanCallback
-import android.bluetooth.le.ScanFilter
-import android.bluetooth.le.ScanResult
-import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
-import android.os.Build
-import android.os.ParcelUuid
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,9 +17,8 @@ import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
-import java.util.UUID
 
-enum class TransportType { WIFI, BLUETOOTH }
+enum class TransportType { WIFI }
 
 data class DiscoveredHost(
     val id: String,
@@ -69,11 +59,9 @@ object QrPairingParser {
 class HostDiscoveryManager(private val context: Context) {
     companion object {
         const val SERVICE_TYPE = "_pokepad._tcp."
-        val BLE_SERVICE_UUID: UUID = UUID.fromString("706F6B65-7061-6401-0000-000000000001")
     }
 
     private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
-    private val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
 
     private val _hosts = MutableStateFlow<List<DiscoveredHost>>(emptyList())
     val hosts: StateFlow<List<DiscoveredHost>> = _hosts.asStateFlow()
@@ -83,12 +71,9 @@ class HostDiscoveryManager(private val context: Context) {
 
     private val scanScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var discoveryListener: NsdManager.DiscoveryListener? = null
-    private var bleScanner: BluetoothLeScanner? = null
-    private var bleCallback: ScanCallback? = null
 
     fun startDiscovery() {
         startNsd()
-        startBleScan()
         scanWifiSubnet()
     }
 
@@ -138,7 +123,6 @@ class HostDiscoveryManager(private val context: Context) {
 
     fun stopDiscovery() {
         stopNsd()
-        stopBleScan()
     }
 
     private fun startNsd() {
@@ -189,51 +173,6 @@ class HostDiscoveryManager(private val context: Context) {
             runCatching { nsdManager?.stopServiceDiscovery(listener) }
         }
         discoveryListener = null
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun startBleScan() {
-        val adapter = btManager?.adapter ?: return
-        if (!adapter.isEnabled) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) !=
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
-        val scanner = adapter.bluetoothLeScanner ?: return
-        val filter = ScanFilter.Builder()
-            .setServiceUuid(ParcelUuid(BLE_SERVICE_UUID))
-            .build()
-        val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-            .build()
-        val cb = object : ScanCallback() {
-            override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val device = result.device ?: return
-                val addr = device.address ?: return
-                val name = result.scanRecord?.deviceName ?: "PokePad Mac (BLE)"
-                upsertHost(
-                    DiscoveredHost(
-                        id = "ble:$addr",
-                        name = name,
-                        address = addr,
-                        port = 0,
-                        transport = TransportType.BLUETOOTH
-                    )
-                )
-            }
-        }
-        bleScanner = scanner
-        bleCallback = cb
-        runCatching { scanner.startScan(listOf(filter), settings, cb) }
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun stopBleScan() {
-        val cb = bleCallback ?: return
-        runCatching { bleScanner?.stopScan(cb) }
-        bleCallback = null
     }
 
     private fun upsertHost(host: DiscoveredHost) {

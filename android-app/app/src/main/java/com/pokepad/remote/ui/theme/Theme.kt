@@ -1,5 +1,6 @@
 package com.pokepad.remote.ui.theme
 
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,8 +9,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -19,8 +24,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 object PokePalette {
     val BgDeep = Color(0xFF0B0E14)
@@ -50,13 +59,61 @@ private val PokePadDarkColors = darkColorScheme(
     onSecondaryContainer = Color(0xFFFFE082),
     tertiary = PokePalette.PokeEmerald,
     onTertiary = Color(0xFF04261B),
+    tertiaryContainer = Color(0xFF064E3B),
+    onTertiaryContainer = Color(0xFFA7F3D0),
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6),
     background = PokePalette.BgDeep,
     onBackground = PokePalette.TextPrimary,
     surface = PokePalette.CardSurface,
     onSurface = PokePalette.TextPrimary,
     surfaceVariant = PokePalette.CardSurfaceElevated,
     onSurfaceVariant = PokePalette.TextMuted,
-    outline = PokePalette.CardBorder
+    surfaceContainerLowest = Color(0xFF080A0F),
+    surfaceContainerLow = PokePalette.CardSurface,
+    surfaceContainer = PokePalette.HeaderBg,
+    surfaceContainerHigh = PokePalette.CardSurfaceElevated,
+    surfaceContainerHighest = Color(0xFF22293B),
+    outline = PokePalette.CardBorder,
+    outlineVariant = Color(0xFF1B2230)
+)
+
+private val PokePadShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(24.dp)
+)
+
+private val PokePadTypography = Typography(
+    titleLarge = TextStyle(
+        fontWeight = FontWeight.Bold,
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
+        letterSpacing = (-0.2).sp
+    ),
+    titleMedium = TextStyle(
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
+        letterSpacing = 0.1.sp
+    ),
+    titleSmall = TextStyle(
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp
+    ),
+    bodyMedium = TextStyle(
+        fontSize = 14.sp,
+        lineHeight = 20.sp
+    ),
+    bodySmall = TextStyle(
+        fontSize = 12.sp,
+        lineHeight = 16.sp
+    )
 )
 
 @Composable
@@ -169,9 +226,19 @@ fun PokedexHeaderDots(
 }
 
 @Composable
-fun PokePadTheme(content: @Composable () -> Unit) {
+fun PokePadTheme(
+    dynamicColor: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    val colorScheme = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        dynamicDarkColorScheme(LocalContext.current)
+    } else {
+        PokePadDarkColors
+    }
     MaterialTheme(
-        colorScheme = PokePadDarkColors,
+        colorScheme = colorScheme,
+        shapes = PokePadShapes,
+        typography = PokePadTypography,
         content = content
     )
 }

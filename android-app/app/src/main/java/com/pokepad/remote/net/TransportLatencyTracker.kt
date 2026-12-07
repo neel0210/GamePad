@@ -37,7 +37,6 @@ class TransportLatencyTracker @Inject constructor() {
     fun recordRtt(type: TransportType, rttMs: Float) {
         _stats.value = when (type) {
             TransportType.WIFI -> _stats.value.copy(wifiRttMs = rttMs)
-            TransportType.BLUETOOTH -> _stats.value.copy(btRttMs = rttMs)
         }
     }
 

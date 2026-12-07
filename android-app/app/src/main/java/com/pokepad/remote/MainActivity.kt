@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -50,7 +51,6 @@ import com.pokepad.remote.ui.RemoteViewScreen
 import com.pokepad.remote.ui.SettingsScreen
 import com.pokepad.remote.ui.TroubleshootingScreen
 import com.pokepad.remote.ui.theme.PokePadTheme
-import com.pokepad.remote.ui.theme.PokePalette
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
@@ -61,7 +61,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            PokePadTheme {
+            val settings by viewModel.settings.collectAsState()
+            PokePadTheme(dynamicColor = settings.dynamicColor) {
                 PokePadApp(viewModel)
             }
         }
@@ -112,6 +113,7 @@ fun PokePadApp(viewModel: MainViewModel = hiltViewModel()) {
                     if (sawConnecting) {
                         pendingOpenRemote = false
                         sawConnecting = false
+                        viewModel.reportConnectionFailed("Could not reach host over Wi-Fi. Check host app & IP.")
                     }
                 }
             }
@@ -132,12 +134,12 @@ fun PokePadApp(viewModel: MainViewModel = hiltViewModel()) {
         currentRoute?.startsWith("pairing") != true
 
     Scaffold(
-        containerColor = PokePalette.BgDeep,
+        containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             if (showBottomBar) {
                 Column {
-                    HorizontalDivider(color = PokePalette.CardBorder)
-                    NavigationBar(containerColor = PokePalette.HeaderBg) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                         topTabs.forEach { (tab, icon) ->
                             NavigationBarItem(
                                 selected = currentRoute == tab.route,
@@ -148,11 +150,11 @@ fun PokePadApp(viewModel: MainViewModel = hiltViewModel()) {
                                     }
                                 },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = PokePalette.PokeRed,
-                                    selectedTextColor = PokePalette.PokeGold,
-                                    indicatorColor = PokePalette.PokeRed.copy(alpha = 0.16f),
-                                    unselectedIconColor = PokePalette.TextMuted,
-                                    unselectedTextColor = PokePalette.TextMuted
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.secondary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
                                 icon = { Icon(icon, contentDescription = tab.label) },
                                 label = { Text(tab.label, maxLines = 1) }

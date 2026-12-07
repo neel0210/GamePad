@@ -18,7 +18,10 @@ data class AppSettings(
     val scalingMode: ScalingMode = ScalingMode.FIT,
     val aspectPreset: ConsoleAspectPreset = ConsoleAspectPreset.AUTO,
     val autoReconnect: Boolean = true,
-    val target720p: Boolean = true
+    val target720p: Boolean = true,
+    val dynamicColor: Boolean = false,
+    val stickDeadzone: Float = 0.08f,
+    val stickSensitivity: Float = 1.0f
 )
 
 @Singleton
@@ -44,7 +47,10 @@ class SettingsRepository @Inject constructor(context: Context) {
             scalingMode = scaling,
             aspectPreset = preset,
             autoReconnect = prefs.getBoolean("autoReconnect", true),
-            target720p = prefs.getBoolean("target720p", true)
+            target720p = prefs.getBoolean("target720p", true),
+            dynamicColor = prefs.getBoolean("dynamicColor", false),
+            stickDeadzone = prefs.getFloat("stickDeadzone", 0.08f),
+            stickSensitivity = prefs.getFloat("stickSensitivity", 1.0f)
         )
     }
 
@@ -61,6 +67,9 @@ class SettingsRepository @Inject constructor(context: Context) {
             .putString("aspectPreset", next.aspectPreset.name)
             .putBoolean("autoReconnect", next.autoReconnect)
             .putBoolean("target720p", next.target720p)
+            .putBoolean("dynamicColor", next.dynamicColor)
+            .putFloat("stickDeadzone", next.stickDeadzone)
+            .putFloat("stickSensitivity", next.stickSensitivity)
             .apply()
     }
 }

@@ -16,7 +16,6 @@ import com.pokepad.remote.net.TransportStats
 import com.pokepad.remote.protocol.GamepadState
 import com.pokepad.remote.protocol.MouseEventPayload
 import com.pokepad.remote.protocol.TouchEventPayload
-import com.pokepad.remote.gamepad.CheatCode
 import com.pokepad.remote.gamepad.ConsoleLayoutType
 import com.pokepad.remote.gamepad.ControlElementId
 import com.pokepad.remote.gamepad.ControllerLayoutEngine
@@ -79,11 +78,26 @@ class MainViewModel @Inject constructor(
     )
     val activePokemonProfile: StateFlow<PokemonGameProfile?> = _activePokemonProfile.asStateFlow()
 
-    private val cheatPrefs = context.getSharedPreferences("pokepad_cheats", Context.MODE_PRIVATE)
-    private val _cheatCodes = MutableStateFlow<List<CheatCode>>(loadCheats())
-    val cheatCodes: StateFlow<List<CheatCode>> = _cheatCodes.asStateFlow()
+    private val _trustedHosts = MutableStateFlow(trustedHostStore.getTrustedHosts())
+    val trustedHosts: StateFlow<List<TrustedHost>> = _trustedHosts.asStateFlow()
+
+    private val _connectionError = MutableStateFlow<String?>(null)
+    val connectionError: StateFlow<String?> = _connectionError.asStateFlow()
 
     fun refreshWifiDevices() = discoveryManager.scanWifiSubnet()
+
+    fun forgetTrustedHost(id: String) {
+        trustedHostStore.removeTrustedHost(id)
+        _trustedHosts.value = trustedHostStore.getTrustedHosts()
+    }
+
+    fun reportConnectionFailed(message: String) {
+        _connectionError.value = message
+    }
+
+    fun clearConnectionError() {
+        _connectionError.value = null
+    }
 
     fun setConsoleLayout(type: ConsoleLayoutType) {
         _controllerProfile.value = _controllerProfile.value.copy(
@@ -158,12 +172,14 @@ class MainViewModel @Inject constructor(
             val res = sessionClient.pairWithHost(address, port, pin, hostName)
             res.onSuccess { trusted ->
                 trustedHostStore.saveTrustedHost(trusted)
+                _trustedHosts.value = trustedHostStore.getTrustedHosts()
             }
             onResult(res)
         }
     }
 
     fun connectToHost(host: DiscoveredHost) {
+        _connectionError.value = null
         latencyTracker.setActiveTransport(host.transport)
         val trusted = trustedHostStore.getTrustedHosts().firstOrNull {
             it.address == host.address && (host.port <= 0 || it.port == host.port)
@@ -191,18 +207,26 @@ class MainViewModel @Inject constructor(
         )
     }
 
+    private fun shapeAxis(raw: Short, deadzone: Float, sensitivity: Float): Short {
+        val norm = raw / 32767f
+        if (kotlin.math.abs(norm) < deadzone) return 0
+        val scaled = (norm * sensitivity).coerceIn(-1f, 1f)
+        return (scaled * 32767f).toInt().toShort()
+    }
+
     fun sendStickAxes(lx: Short, ly: Short, rx: Short, ry: Short) {
-        latestLx = lx
-        latestLy = ly
-        latestRx = rx
-        latestRy = ry
+        val s = settings.value
+        latestLx = shapeAxis(lx, s.stickDeadzone, s.stickSensitivity)
+        latestLy = shapeAxis(ly, s.stickDeadzone, s.stickSensitivity)
+        latestRx = shapeAxis(rx, s.stickDeadzone, s.stickSensitivity)
+        latestRy = shapeAxis(ry, s.stickDeadzone, s.stickSensitivity)
         sessionClient.sendGamepad(
             GamepadState(
                 buttons = latestButtonsMask,
-                leftStickX = lx,
-                leftStickY = ly,
-                rightStickX = rx,
-                rightStickY = ry
+                leftStickX = latestLx,
+                leftStickY = latestLy,
+                rightStickX = latestRx,
+                rightStickY = latestRy
             )
         )
     }
@@ -217,12 +241,6 @@ class MainViewModel @Inject constructor(
 
     fun sendNdsTouch(touch: TouchEventPayload) {
         sessionClient.sendNdsTouch(touch)
-    }
-
-    fun switchToWifiIfAvailable(): Boolean {
-        val wifiHost = hosts.value.firstOrNull { it.transport == TransportType.WIFI } ?: return false
-        connectToHost(wifiHost)
-        return true
     }
 
     fun disconnect() {
@@ -253,40 +271,9 @@ class MainViewModel @Inject constructor(
         trustedHostStore.autoReconnect = value
         settingsRepository.update { it.copy(autoReconnect = value) }
     }
-
-    fun addCheatCode(name: String, code: String) {
-        val cleanName = name.trim()
-        val cleanCode = code.trim()
-        if (cleanName.isEmpty() || cleanCode.isEmpty()) return
-        val item = CheatCode(
-            id = UUID.randomUUID().toString(),
-            name = cleanName,
-            code = cleanCode,
-            active = true
-        )
-        val updated = listOf(item) + _cheatCodes.value
-        _cheatCodes.value = updated
-        saveCheats(updated)
-        triggerHaptic()
-    }
-
-    fun toggleCheatCode(id: String) {
-        val updated = _cheatCodes.value.map { c ->
-            if (c.id == id) c.copy(active = !c.active) else c
-        }
-        _cheatCodes.value = updated
-        saveCheats(updated)
-        updated.firstOrNull { it.id == id && it.id == "sv-2x-speed" }?.let {
-            macroEngine.setFastForward(it.active)
-        }
-        triggerHaptic()
-    }
-
-    fun removeCheatCode(id: String) {
-        val updated = _cheatCodes.value.filterNot { it.id == id }
-        _cheatCodes.value = updated
-        saveCheats(updated)
-    }
+    fun setDynamicColor(value: Boolean) = settingsRepository.update { it.copy(dynamicColor = value) }
+    fun setStickDeadzone(value: Float) = settingsRepository.update { it.copy(stickDeadzone = value.coerceIn(0f, 0.35f)) }
+    fun setStickSensitivity(value: Float) = settingsRepository.update { it.copy(stickSensitivity = value.coerceIn(0.5f, 2.0f)) }
 
     private fun loadLayoutConfig(): ControllerProfileConfig {
         val defaults = ControllerLayoutEngine.defaultPlacements(ConsoleLayoutType.SWITCH)
@@ -317,71 +304,5 @@ class MainViewModel @Inject constructor(
             )
         }
         layoutPrefs.edit().putString("placements", arr.toString()).apply()
-    }
-
-    private fun loadCheats(): List<CheatCode> {
-        val defaults = listOf(
-            CheatCode(
-                id = "sv-unlimited-money",
-                name = "Violet: Unlimited Money (990x Item Sell)",
-                code = "[990x Item Use / Max Money] TID: 01008F6008C5E000 | BID: 709BFD6611529864",
-                active = false
-            ),
-            CheatCode(
-                id = "sv-rare-candy",
-                name = "Violet: Rare Candy x999",
-                code = "[Rare Candy x999 | 990x Use] TID: 01008F6008C5E000 | BID: 709BFD6611529864",
-                active = false
-            ),
-            CheatCode(
-                id = "sv-2x-speed",
-                name = "Violet: 2x Game Speed",
-                code = "[Game Speed (L3+Up/Down)] TID: 01008F6008C5E000 | BID: 709BFD6611529864",
-                active = false
-            )
-        )
-        val seedVer = cheatPrefs.getInt("seed_version", 0)
-        val raw = cheatPrefs.getString("items", null)
-        if (raw == null && seedVer == 0) {
-            cheatPrefs.edit().putInt("seed_version", 3).apply()
-            saveCheats(defaults)
-            return defaults
-        }
-        val existing = if (raw == null) emptyList() else runCatching {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).mapNotNull { i ->
-                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
-                val id = obj.optString("id")
-                val name = obj.optString("name")
-                val code = obj.optString("code")
-                if (id.isBlank() || name.isBlank() || code.isBlank()) null
-                else CheatCode(id = id, name = name, code = code, active = obj.optBoolean("active", true))
-            }
-        }.getOrDefault(emptyList())
-        if (seedVer < 3) {
-            val defaultMap = defaults.associateBy { it.id }
-            val replaced = existing.map { c -> defaultMap[c.id]?.copy(active = c.active) ?: c }
-            val existingIds = replaced.map { it.id }.toSet()
-            val merged = replaced + defaults.filter { it.id !in existingIds }
-            cheatPrefs.edit().putInt("seed_version", 3).apply()
-            saveCheats(merged)
-            return merged
-        }
-        return existing
-    }
-
-    private fun saveCheats(list: List<CheatCode>) {
-        val arr = JSONArray()
-        list.forEach { c ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", c.id)
-                    put("name", c.name)
-                    put("code", c.code)
-                    put("active", c.active)
-                }
-            )
-        }
-        cheatPrefs.edit().putString("items", arr.toString()).apply()
     }
 }

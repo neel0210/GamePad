@@ -10,7 +10,10 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +50,8 @@ class RemoteSessionService : Service() {
     private var reconnectJob: Job? = null
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -58,19 +63,50 @@ class RemoteSessionService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 reconnectJob?.cancel()
+                releaseLocks()
                 _state.value = ConnectionState.DISCONNECTED
                 _activeHostName.value = null
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
             else -> {
-                val hostName = intent?.getStringExtra(EXTRA_HOST_NAME) ?: "Mac Host"
+                val hostName = intent?.getStringExtra(EXTRA_HOST_NAME) ?: "Host"
                 _activeHostName.value = hostName
                 _state.value = ConnectionState.CONNECTED
-                startForeground(NOTIFICATION_ID, buildNotification("Connected to $hostName"))
+                acquireLocks()
+                startForeground(NOTIFICATION_ID, buildNotification("Connected to $hostName (Wi-Fi)"))
             }
         }
         return START_STICKY
+    }
+
+    @Suppress("DEPRECATION")
+    private fun acquireLocks() {
+        if (wifiLock == null) {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wifiLock = wm?.createWifiLock(mode, "PokePad:LowLatencyWifi")?.apply {
+                setReferenceCounted(false)
+            }
+        }
+        runCatching { if (wifiLock?.isHeld == false) wifiLock?.acquire() }
+
+        if (wakeLock == null) {
+            val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PokePad:RemoteSession")?.apply {
+                setReferenceCounted(false)
+            }
+        }
+        runCatching { if (wakeLock?.isHeld == false) wakeLock?.acquire(4 * 60 * 60 * 1000L) }
+    }
+
+    private fun releaseLocks() {
+        runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
     }
 
     private fun registerNetworkWatcher() {
@@ -123,12 +159,13 @@ class RemoteSessionService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("PokePad Remote")
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setOngoing(true)
             .build()
     }
 
     override fun onDestroy() {
+        releaseLocks()
         networkCallback?.let { cb -> runCatching { connectivityManager?.unregisterNetworkCallback(cb) } }
         scope.cancel()
         super.onDestroy()
