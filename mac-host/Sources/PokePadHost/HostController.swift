@@ -23,6 +23,11 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     @Published public private(set) var uptimeSeconds: Int = 0
     @Published public private(set) var videoFramesEncoded: UInt64 = 0
     @Published public private(set) var audioSamplesEncoded: UInt64 = 0
+    @Published public private(set) var lastGamepad = GamepadState()
+    @Published public private(set) var mouseEventCount: UInt64 = 0
+    @Published public private(set) var lastMouseDx: Int16 = 0
+    @Published public private(set) var lastMouseDy: Int16 = 0
+    @Published public private(set) var lastMouseAt: Date?
     @Published public private(set) var pairedDevices: [TrustedDevice] = []
     @Published public private(set) var lastButtons: UInt32 = 0
     @Published public private(set) var packetCount: UInt64 = 0
@@ -88,6 +93,10 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
             self.lastInputAt = nil
             self.lastInputSeq = 0
             self.lastButtons = 0
+            self.lastGamepad = GamepadState()
+            self.lastMouseDx = 0
+            self.lastMouseDy = 0
+            self.lastMouseAt = nil
             self.timedOutLogged = false
         }
         HostLogger.shared.log("Authenticated session started for \(deviceName)")
@@ -118,6 +127,10 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
             self.packetsPerSecond = 0
             self.uptimeSeconds = 0
             self.lastButtons = 0
+            self.lastGamepad = GamepadState()
+            self.lastMouseDx = 0
+            self.lastMouseDy = 0
+            self.lastMouseAt = nil
             self.timedOutLogged = false
         }
         HostLogger.shared.log("Session disconnected")
@@ -134,6 +147,7 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
             self.inputInjector.applyGamepadState(state)
             let now = Date()
             self.lastButtons = state.buttons
+            self.lastGamepad = state
             self.packetCount &+= 1
             self.lastPacketAt = now
             self.lastInputAt = now
@@ -144,6 +158,19 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
                 self.timedOutLogged = false
                 HostLogger.shared.log("Connection resumed from \(self.connectedDeviceName ?? "device")")
             }
+            self.connectionHealth = .connected
+        }
+    }
+
+    public func recordMouseInput(dx: Int16, dy: Int16) {
+        DispatchQueue.main.async {
+            let now = Date()
+            self.mouseEventCount &+= 1
+            self.packetCount &+= 1
+            self.lastMouseDx = dx
+            self.lastMouseDy = dy
+            self.lastMouseAt = now
+            self.lastPacketAt = now
             self.connectionHealth = .connected
         }
     }
@@ -191,12 +218,14 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
                 if !self.timedOutLogged {
                     self.timedOutLogged = true
                     self.lastButtons = 0
+                    self.lastGamepad = GamepadState()
                     self.inputInjector.releaseAllKeys()
                     HostLogger.shared.log("Connection timed out (\(self.connectedDeviceName ?? "device") silent >20s)", level: .warn)
                 }
             }
             if self.lastButtons != 0, let li = self.lastInputAt, Date().timeIntervalSince(li) > 2.0 {
                 self.lastButtons = 0
+                self.lastGamepad = GamepadState()
                 self.inputInjector.releaseAllKeys()
             }
         }

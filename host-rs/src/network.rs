@@ -36,6 +36,10 @@ pub struct SharedHostState {
     pub last_input_seq: u64,
     pub timed_out_logged: bool,
     pub last_buttons: u32,
+    pub last_gamepad: GamepadState,
+    pub last_mouse_dx: i16,
+    pub last_mouse_dy: i16,
+    pub last_mouse_at: Option<Instant>,
     pub packet_count: u64,
     pub input_packets: u64,
     pub mouse_packets: u64,
@@ -70,6 +74,10 @@ impl SharedHostState {
             last_input_seq: 0,
             timed_out_logged: false,
             last_buttons: 0,
+            last_gamepad: GamepadState::default(),
+            last_mouse_dx: 0,
+            last_mouse_dy: 0,
+            last_mouse_at: None,
             packet_count: 0,
             input_packets: 0,
             mouse_packets: 0,
@@ -227,6 +235,10 @@ fn handle_tcp_client(mut stream: TcpStream, shared: Arc<Mutex<SharedHostState>>)
         st.last_input_at = None;
         st.last_input_seq = 0;
         st.last_buttons = 0;
+        st.last_gamepad = GamepadState::default();
+        st.last_mouse_dx = 0;
+        st.last_mouse_dy = 0;
+        st.last_mouse_at = None;
         st.timed_out_logged = false;
         st.push_log(format!("Paired with {peer}"));
     } else {
@@ -306,6 +318,7 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
                         }
                         injector.apply_gamepad(gp.buttons, inj_enabled);
                         st.last_buttons = gp.buttons;
+                        st.last_gamepad = gp;
                         st.last_input_at = Some(Instant::now());
                     }
                     st.input_packets += 1;
@@ -318,6 +331,9 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
                 let mut st = shared.lock().unwrap();
                 st.mouse_packets += 1;
                 st.input_packets += 1;
+                st.last_mouse_dx = dx;
+                st.last_mouse_dy = dy;
+                st.last_mouse_at = Some(Instant::now());
                 st.record_packet(peer_ip, len);
             }
         } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_CLOCK_SYNC_PING && payload.len() >= 8 {

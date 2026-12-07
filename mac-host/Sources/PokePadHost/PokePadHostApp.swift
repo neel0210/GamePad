@@ -8,16 +8,21 @@ enum HostTab: String, CaseIterable {
 }
 
 private enum PokeTheme {
-    static let bgDeep = Color(red: 13/255, green: 15/255, blue: 20/255)
-    static let cardSurface = Color(red: 22/255, green: 26/255, blue: 35/255)
-    static let cardInset = Color(red: 15/255, green: 18/255, blue: 25/255)
-    static let cardBorder = Color(red: 44/255, green: 50/255, blue: 66/255)
+    static let bgDeep = Color(red: 11/255, green: 14/255, blue: 20/255)
+    static let cardSurface = Color(red: 19/255, green: 24/255, blue: 34/255)
+    static let cardInset = Color(red: 13/255, green: 17/255, blue: 25/255)
+    static let cardBorder = Color(red: 35/255, green: 43/255, blue: 59/255)
     static let pokeRed = Color(red: 239/255, green: 83/255, blue: 80/255)
     static let pokeGold = Color(red: 255/255, green: 202/255, blue: 40/255)
-    static let statusGreen = Color(red: 102/255, green: 187/255, blue: 106/255)
-    static let textPrimary = Color(red: 236/255, green: 240/255, blue: 246/255)
-    static let textMuted = Color(red: 150/255, green: 160/255, blue: 180/255)
+    static let statusGreen = Color(red: 52/255, green: 211/255, blue: 153/255)
+    static let textPrimary = Color(red: 241/255, green: 245/255, blue: 249/255)
+    static let textMuted = Color(red: 139/255, green: 149/255, blue: 170/255)
 }
+
+private let dpadButtons: [(UInt32, String)] = [(11, "UP"), (12, "DN"), (13, "LT"), (14, "RT")]
+private let faceButtons: [(UInt32, String)] = [(0, "A"), (1, "B"), (2, "X"), (3, "Y")]
+private let shoulderButtons: [(UInt32, String)] = [(4, "L"), (5, "R"), (6, "ZL"), (7, "ZR")]
+private let systemButtons: [(UInt32, String)] = [(8, "START"), (9, "SELECT"), (17, "SAVE"), (18, "LOAD"), (19, "SHOT")]
 
 private let buttonLabels: [(UInt32, String)] = [
     (0, "A"), (1, "B"), (2, "X"), (3, "Y"),
@@ -35,10 +40,10 @@ struct PokePadHostApp: App {
     var body: some Scene {
         Window("PokePad Host", id: "main") {
             MainHostWindowView(controller: controller, selectedTab: $selectedTab)
-                .frame(minWidth: 480, minHeight: 380)
+                .frame(minWidth: 480, minHeight: 400)
                 .preferredColorScheme(.dark)
         }
-        .defaultSize(width: 860, height: 560)
+        .defaultSize(width: 900, height: 640)
 
         MenuBarExtra(
             "PokePad Host",
@@ -151,8 +156,8 @@ struct DashboardTwoColumnView: View {
         GeometryReader { geo in
             let wide = geo.size.width >= 640
             let qrSide: CGFloat = wide
-                ? min(268, max(170, (geo.size.width - 52) * 0.36))
-                : min(240, max(170, geo.size.width - 64))
+                ? min(240, max(170, (geo.size.width - 52) * 0.34))
+                : min(230, max(170, geo.size.width - 64))
             ScrollView {
                 Group {
                     if wide {
@@ -200,7 +205,7 @@ struct DashboardTwoColumnView: View {
                     copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
                 }
-                Button("New PIN & QR") {
+                Button("New PIN") {
                     advertiser.regeneratePairingCode()
                     HostLogger.shared.log("Regenerated pairing PIN & QR")
                 }
@@ -217,11 +222,19 @@ struct DashboardTwoColumnView: View {
     private var rightColumnCards: some View {
         // Right: Session, Live Input Telemetry & Activity Log
         VStack(spacing: 10) {
-                // Session & Input Card
+                // Session & Connection Card
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("SESSION & INPUT")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(PokeTheme.pokeGold)
+                    HStack {
+                        Text("SESSION & CONNECTION")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundColor(PokeTheme.pokeGold)
+                        Spacer()
+                        PillBadge(
+                            text: controller.connectionHealth == .connected ? "Encrypted" : "Standby",
+                            fg: controller.connectionHealth == .connected ? PokeTheme.statusGreen : PokeTheme.textMuted,
+                            bg: PokeTheme.cardInset
+                        )
+                    }
 
                     let devName = controller.connectedDeviceName ?? "device"
                     let (connText, connColor): (String, Color) = {
@@ -236,9 +249,14 @@ struct DashboardTwoColumnView: View {
                             )
                         }
                     }()
-                    Text(connText)
-                        .font(.subheadline.bold())
-                        .foregroundColor(connColor)
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(connColor)
+                            .frame(width: 8, height: 8)
+                        Text(connText)
+                            .font(.subheadline.bold())
+                            .foregroundColor(connColor)
+                    }
 
                     let upMin = controller.uptimeSeconds / 60
                     let upSec = controller.uptimeSeconds % 60
@@ -246,14 +264,15 @@ struct DashboardTwoColumnView: View {
                     let ageStr: String = {
                         guard let lp = controller.lastPacketAt else { return "--" }
                         let s = Date().timeIntervalSince(lp)
-                        return s < 1.0 ? "live" : String(format: "%.0fs ago", s)
+                        return s < 1.0 ? "live" : String(format: "%.0fs", s)
                     }()
-                    Text("Rate: \(Int(controller.packetsPerSecond)) pkt/s  |  Uptime: \(upStr)  |  Last pkt: \(ageStr)")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(PokeTheme.textMuted)
-                    Text("Video: \(controller.videoFramesEncoded) frames  |  Audio: \(controller.audioSamplesEncoded) samples")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(PokeTheme.textMuted)
+
+                    HStack(spacing: 6) {
+                        MetricTileView(title: "RATE", value: "\(Int(controller.packetsPerSecond))/s", sub: "\(controller.packetCount) pkts")
+                        MetricTileView(title: "UPTIME", value: upStr, sub: controller.isRunning ? "Active" : "Idle")
+                        MetricTileView(title: "LAST PKT", value: ageStr, sub: "Touch \(controller.mouseEventCount)")
+                        MetricTileView(title: "STREAM", value: "\(controller.videoFramesEncoded)f", sub: "Aud \(controller.audioSamplesEncoded)")
+                    }
 
                     Toggle("Enable Keyboard / Mouse Input", isOn: $controller.injectionEnabled)
                         .font(.callout)
@@ -262,36 +281,46 @@ struct DashboardTwoColumnView: View {
                         Button(controller.isRunning ? "Stop Host" : "Start Host") {
                             controller.isRunning ? controller.stopHost() : controller.startHost()
                         }
-                        Button("Disconnect / Clear Session") {
+                        Button("Disconnect") {
                             controller.disconnectSession()
                         }
                         .disabled(controller.connectedDeviceName == nil)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
+                .padding(12)
                 .background(PokeTheme.cardSurface)
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(PokeTheme.cardBorder, lineWidth: 1))
-                .cornerRadius(14)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(PokeTheme.cardBorder, lineWidth: 1))
+                .cornerRadius(12)
 
                 // Live Input Telemetry Card
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("LIVE INPUT TELEMETRY")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: 10.5, weight: .bold))
                             .foregroundColor(PokeTheme.pokeGold)
+                        let summary = activeButtonsSummary(controller.lastButtons)
+                        Text(summary.isEmpty ? "Idle" : summary)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(summary.isEmpty ? PokeTheme.textMuted : PokeTheme.statusGreen)
+                            .lineLimit(1)
                         Spacer()
                         Text(String(format: "0x%08X", controller.lastButtons))
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundColor(PokeTheme.textMuted)
                     }
-                    LiveButtonPillsView(mask: controller.lastButtons)
+                    LiveControllerTelemetryView(
+                        gamepad: controller.lastGamepad,
+                        mouseDx: controller.lastMouseDx,
+                        mouseDy: controller.lastMouseDy,
+                        mouseActive: controller.lastMouseAt.map { Date().timeIntervalSince($0) < 0.8 } ?? false
+                    )
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
+                .padding(12)
                 .background(PokeTheme.cardSurface)
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(PokeTheme.cardBorder, lineWidth: 1))
-                .cornerRadius(14)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(PokeTheme.cardBorder, lineWidth: 1))
+                .cornerRadius(12)
 
                 // Activity Log Card
                 VStack(alignment: .leading, spacing: 6) {
@@ -452,20 +481,155 @@ struct PinTilesView: View {
     }
 }
 
-struct LiveButtonPillsView: View {
-    let mask: UInt32
+private func activeButtonsSummary(_ mask: UInt32) -> String {
+    if mask == 0 { return "" }
+    return buttonLabels
+        .filter { (mask & (1 << $0.0)) != 0 }
+        .map { $0.1 }
+        .joined(separator: " + ")
+}
 
-    private let columns = [GridItem(.adaptive(minimum: 60), spacing: 5)]
+struct MetricTileView: View {
+    let title: String
+    let value: String
+    let sub: String
 
     var body: some View {
-        LazyVGrid(columns: columns, alignment: .leading, spacing: 5) {
-            ForEach(buttonLabels, id: \.0) { bit, label in
-                let active = (mask & (1 << bit)) != 0
-                PillBadge(
-                    text: label,
-                    fg: active ? PokeTheme.bgDeep : PokeTheme.textMuted,
-                    bg: active ? PokeTheme.pokeGold : PokeTheme.cardInset
-                )
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundColor(PokeTheme.textMuted)
+            Text(value)
+                .font(.system(size: 13.5, weight: .bold, design: .monospaced))
+                .foregroundColor(PokeTheme.textPrimary)
+                .lineLimit(1)
+            Text(sub)
+                .font(.system(size: 10))
+                .foregroundColor(PokeTheme.textMuted)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(PokeTheme.cardInset)
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(PokeTheme.cardBorder, lineWidth: 1))
+        .cornerRadius(8)
+    }
+}
+
+struct LiveControllerTelemetryView: View {
+    let gamepad: GamepadState
+    let mouseDx: Int16
+    let mouseDy: Int16
+    let mouseActive: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ButtonGroupRowView(title: "D-PAD", items: dpadButtons, mask: gamepad.buttons)
+                    ButtonGroupRowView(title: "SHOULDERS", items: shoulderButtons, mask: gamepad.buttons)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    ButtonGroupRowView(title: "FACE", items: faceButtons, mask: gamepad.buttons)
+                    ButtonGroupRowView(title: "SYSTEM", items: systemButtons, mask: gamepad.buttons)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            HStack(spacing: 12) {
+                StickIndicatorView(label: "L-STK", x: gamepad.leftStickX, y: gamepad.leftStickY)
+                StickIndicatorView(label: "R-STK", x: gamepad.rightStickX, y: gamepad.rightStickY)
+                TriggerBarView(label: "LT", value: gamepad.leftTrigger)
+                TriggerBarView(label: "RT", value: gamepad.rightTrigger)
+                Spacer()
+                Text(mouseActive ? String(format: "Touch %+d,%+d", mouseDx, mouseDy) : "Touch idle")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundColor(mouseActive ? PokeTheme.statusGreen : PokeTheme.textMuted)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(PokeTheme.cardInset)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(PokeTheme.cardBorder, lineWidth: 1))
+            .cornerRadius(8)
+        }
+    }
+}
+
+struct ButtonGroupRowView: View {
+    let title: String
+    let items: [(UInt32, String)]
+    let mask: UInt32
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundColor(PokeTheme.textMuted)
+            HStack(spacing: 4) {
+                ForEach(items, id: \.0) { bit, label in
+                    let active = (mask & (1 << bit)) != 0
+                    Text(label)
+                        .font(.system(size: 10.5, weight: .bold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundColor(active ? PokeTheme.bgDeep : PokeTheme.textMuted)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(active ? PokeTheme.pokeGold : PokeTheme.cardInset)
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(active ? PokeTheme.pokeGold : PokeTheme.cardBorder, lineWidth: 1))
+                        .cornerRadius(6)
+                }
+            }
+        }
+    }
+}
+
+struct StickIndicatorView: View {
+    let label: String
+    let x: Int16
+    let y: Int16
+
+    var body: some View {
+        let nx = max(-1.0, min(1.0, Double(x) / 32767.0))
+        let ny = max(-1.0, min(1.0, Double(y) / 32767.0))
+        let moved = abs(nx) > 0.08 || abs(ny) > 0.08
+        HStack(spacing: 5) {
+            ZStack {
+                Circle()
+                    .stroke(moved ? PokeTheme.pokeGold : PokeTheme.cardBorder, lineWidth: 1)
+                    .frame(width: 20, height: 20)
+                Circle()
+                    .fill(moved ? PokeTheme.pokeGold : PokeTheme.textMuted)
+                    .frame(width: 6, height: 6)
+                    .offset(x: nx * 6.0, y: ny * 6.0)
+            }
+            Text(label)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundColor(moved ? PokeTheme.textPrimary : PokeTheme.textMuted)
+        }
+    }
+}
+
+struct TriggerBarView: View {
+    let label: String
+    let value: UInt8
+
+    var body: some View {
+        let frac = CGFloat(value) / 255.0
+        HStack(spacing: 4) {
+            Text(label)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundColor(value > 10 ? PokeTheme.pokeGold : PokeTheme.textMuted)
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(PokeTheme.cardSurface)
+                    .frame(width: 30, height: 7)
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(PokeTheme.pokeGold)
+                    .frame(width: max(0, 30 * frac), height: 7)
             }
         }
     }
