@@ -5,6 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
@@ -40,7 +44,7 @@ jobs:
           if-no-files-found: error
 
   macos-app:
-    name: macOS App (Swift)
+    name: macOS Apps (Swift & Rust)
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -58,7 +62,7 @@ jobs:
           ./scripts/build_dmg.sh --dmg
           ditto -c -k --keepParent dist/PokePadHost.app dist/PokePadHost-macOS.zip
 
-      - name: Upload macOS App
+      - name: Upload macOS Swift App
         uses: actions/upload-artifact@v4
         with:
           name: pokepad-macos-app
@@ -66,12 +70,6 @@ jobs:
             mac-host/dist/PokePadHost-macOS.zip
             mac-host/dist/PokePadHost.dmg
           if-no-files-found: error
-
-  macos-rust-app:
-    name: macOS App (Rust)
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -162,7 +160,7 @@ jobs:
   publish-continuous:
     name: Publish Latest Build (main)
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
-    needs: [android-apk, macos-app, macos-rust-app, windows-exe]
+    needs: [android-apk, macos-app, windows-exe]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
