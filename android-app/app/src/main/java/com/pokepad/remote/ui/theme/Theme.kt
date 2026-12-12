@@ -2,13 +2,7 @@ package com.pokepad.remote.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -16,12 +10,9 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -32,77 +23,78 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 object PokePalette {
-    val BgDeep = Color(0xFF0B0E14)
-    val HeaderBg = Color(0xFF111520)
-    val CardSurface = Color(0xFF131822)
-    val CardSurfaceElevated = Color(0xFF1A202E)
-    val CardInset = Color(0xFF0D1119)
-    val CardBorder = Color(0xFF232B3B)
-    val PokeRed = Color(0xFFEF5350)
-    val PokeRedBtn = Color(0xFFD32F2F)
-    val PokeGold = Color(0xFFFFCA28)
-    val PokeBlue = Color(0xFF42A5F5)
-    val PokeEmerald = Color(0xFF34D399)
-    val PokeEmeraldBright = Color(0xFF4ADE80)
-    val TextPrimary = Color(0xFFE6EDF3)
-    val TextMuted = Color(0xFF8B949E)
+    val BgDeep = Color(0xFF0E0F12)
+    val HeaderBg = Color(0xFF111216)
+    val CardSurface = Color(0xFF15171C)
+    val CardSurfaceElevated = Color(0xFF1C1F26)
+    val CardInset = Color(0xFF1C1F26)
+    val CardBorder = Color(0xFF2A2D36)
+    val PokeRed = Color(0xFFE5484D)
+    val PokeRedBtn = Color(0xFFD13A3F)
+    val PokeGold = Color(0xFFD99B26)
+    val PokeBlue = Color(0xFF5B9BD5)
+    val PokeEmerald = Color(0xFF4CC38A)
+    val PokeEmeraldBright = Color(0xFF4CC38A)
+    val TextPrimary = Color(0xFFEEF0F5)
+    val TextSecondary = Color(0xFFA1A6B3)
+    val TextMuted = Color(0xFF6F7685)
 }
 
 private val PokePadDarkColors = darkColorScheme(
     primary = PokePalette.PokeRed,
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFF7F1D1D),
+    primaryContainer = Color(0xFF5C1E22),
     onPrimaryContainer = Color(0xFFFFDAD6),
     secondary = PokePalette.PokeGold,
     onSecondary = Color(0xFF1F1600),
-    secondaryContainer = Color(0xFF4A3800),
-    onSecondaryContainer = Color(0xFFFFE082),
+    secondaryContainer = Color(0xFF3A2D12),
+    onSecondaryContainer = Color(0xFFF6D992),
     tertiary = PokePalette.PokeEmerald,
-    onTertiary = Color(0xFF04261B),
-    tertiaryContainer = Color(0xFF064E3B),
-    onTertiaryContainer = Color(0xFFA7F3D0),
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005),
-    errorContainer = Color(0xFF93000A),
+    onTertiary = Color(0xFF072116),
+    tertiaryContainer = Color(0xFF153829),
+    onTertiaryContainer = Color(0xFFB7EAD2),
+    error = PokePalette.PokeRed,
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFF38191D),
     onErrorContainer = Color(0xFFFFDAD6),
     background = PokePalette.BgDeep,
     onBackground = PokePalette.TextPrimary,
     surface = PokePalette.CardSurface,
     onSurface = PokePalette.TextPrimary,
     surfaceVariant = PokePalette.CardSurfaceElevated,
-    onSurfaceVariant = PokePalette.TextMuted,
-    surfaceContainerLowest = Color(0xFF080A0F),
+    onSurfaceVariant = PokePalette.TextSecondary,
+    surfaceContainerLowest = Color(0xFF0A0B0D),
     surfaceContainerLow = PokePalette.CardSurface,
     surfaceContainer = PokePalette.HeaderBg,
     surfaceContainerHigh = PokePalette.CardSurfaceElevated,
-    surfaceContainerHighest = Color(0xFF22293B),
+    surfaceContainerHighest = Color(0xFF242832),
     outline = PokePalette.CardBorder,
-    outlineVariant = Color(0xFF1B2230)
+    outlineVariant = Color(0xFF21242D)
 )
 
 private val PokePadShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
-    extraLarge = RoundedCornerShape(24.dp)
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(10.dp),
+    large = RoundedCornerShape(12.dp),
+    extraLarge = RoundedCornerShape(16.dp)
 )
 
 private val PokePadTypography = Typography(
     titleLarge = TextStyle(
-        fontWeight = FontWeight.Bold,
-        fontSize = 22.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 20.sp,
         lineHeight = 28.sp,
-        letterSpacing = (-0.2).sp
+        letterSpacing = 0.sp
     ),
     titleMedium = TextStyle(
         fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.1.sp
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
+        letterSpacing = 0.sp
     ),
     titleSmall = TextStyle(
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Medium,
         fontSize = 14.sp,
         lineHeight = 20.sp
     ),
@@ -119,11 +111,11 @@ private val PokePadTypography = Typography(
 @Composable
 fun PokeballBadge(
     modifier: Modifier = Modifier,
-    size: Dp = 36.dp,
+    size: Dp = 28.dp,
     alpha: Float = 1f,
     topColor: Color = PokePalette.PokeRed,
-    bottomColor: Color = Color(0xFFE6EDF3),
-    bandColor: Color = Color(0xFF0B0E14)
+    bottomColor: Color = PokePalette.TextPrimary,
+    bandColor: Color = PokePalette.BgDeep
 ) {
     Canvas(modifier = modifier.size(size)) {
         val diameter = this.size.minDimension
@@ -170,57 +162,6 @@ fun PokeballBadge(
             color = bottomColor.copy(alpha = alpha),
             radius = radius * 0.21f,
             center = center
-        )
-        drawCircle(
-            color = bandColor.copy(alpha = alpha * 0.55f),
-            radius = radius * 0.11f,
-            center = center,
-            style = Stroke(width = strokeWidth * 0.35f)
-        )
-    }
-}
-
-@Composable
-fun PokedexHeaderDots(
-    modifier: Modifier = Modifier,
-    connected: Boolean = false
-) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(16.dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFF7DD3FC),
-                            if (connected) PokePalette.PokeEmerald else PokePalette.PokeBlue
-                        )
-                    )
-                )
-                .border(1.5.dp, Color.White.copy(alpha = 0.7f), CircleShape)
-        )
-        Box(
-            modifier = Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(PokePalette.PokeRed)
-        )
-        Box(
-            modifier = Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(PokePalette.PokeGold)
-        )
-        Box(
-            modifier = Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(PokePalette.PokeEmerald)
         )
     }
 }

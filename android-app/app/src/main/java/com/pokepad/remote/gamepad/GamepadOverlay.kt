@@ -42,7 +42,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -56,7 +55,6 @@ import androidx.compose.ui.unit.sp
 import com.pokepad.remote.protocol.ButtonMask
 import com.pokepad.remote.protocol.TouchEventPayload
 import com.pokepad.remote.ui.theme.PokePalette
-import com.pokepad.remote.ui.theme.PokeballBadge
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -377,17 +375,11 @@ private fun ControlVisual(
         ControlElementId.DPAD -> {
             Canvas(modifier = modifier) {
                 val r = size.minDimension / 2f
-                // Pokédex dark circular well
+                drawCircle(color = PokePalette.CardSurface.copy(alpha = 0.85f))
                 drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xDD1A202E), Color(0xAA0B0E14))
-                    )
+                    color = if (isPressed) PokePalette.PokeRed.copy(alpha = 0.7f) else PokePalette.CardBorder,
+                    style = Stroke(width = if (isPressed) 2f else 1.5f)
                 )
-                drawCircle(
-                    color = if (isPressed) PokePalette.PokeRed.copy(alpha = 0.65f) else PokePalette.CardBorder,
-                    style = Stroke(width = if (isPressed) 2.2f else 1.5f)
-                )
-                // Unified sculpted cross path (no overlapping center square artifact)
                 val cx = size.width / 2f
                 val cy = size.height / 2f
                 val armHalfW = size.width * 0.145f
@@ -407,50 +399,37 @@ private fun ControlVisual(
                     lineTo(cx - armHalfW, cy - armHalfW)
                     close()
                 }
+                drawPath(path = cross, color = PokePalette.CardSurfaceElevated)
                 drawPath(
                     path = cross,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(Color(0xFF343D4F), Color(0xFF1A202C))
-                    )
-                )
-                drawPath(
-                    path = cross,
-                    color = Color.White.copy(alpha = 0.22f),
+                    color = PokePalette.TextPrimary.copy(alpha = 0.14f),
                     style = Stroke(width = 1.2f)
                 )
-                // Directional LED pips (light up Pikachu Gold when held)
                 val pipRadius = r * 0.055f
                 val pipDist = armHalfL * 0.72f
                 drawCircle(
-                    color = if ((pressedDpadMask and ButtonMask.DPAD_UP) != 0) PokePalette.PokeGold else Color.White.copy(alpha = 0.22f),
+                    color = if ((pressedDpadMask and ButtonMask.DPAD_UP) != 0) PokePalette.PokeRed else Color.White.copy(alpha = 0.2f),
                     radius = pipRadius,
                     center = Offset(cx, cy - pipDist)
                 )
                 drawCircle(
-                    color = if ((pressedDpadMask and ButtonMask.DPAD_DOWN) != 0) PokePalette.PokeGold else Color.White.copy(alpha = 0.22f),
+                    color = if ((pressedDpadMask and ButtonMask.DPAD_DOWN) != 0) PokePalette.PokeRed else Color.White.copy(alpha = 0.2f),
                     radius = pipRadius,
                     center = Offset(cx, cy + pipDist)
                 )
                 drawCircle(
-                    color = if ((pressedDpadMask and ButtonMask.DPAD_LEFT) != 0) PokePalette.PokeGold else Color.White.copy(alpha = 0.22f),
+                    color = if ((pressedDpadMask and ButtonMask.DPAD_LEFT) != 0) PokePalette.PokeRed else Color.White.copy(alpha = 0.2f),
                     radius = pipRadius,
                     center = Offset(cx - pipDist, cy)
                 )
                 drawCircle(
-                    color = if ((pressedDpadMask and ButtonMask.DPAD_RIGHT) != 0) PokePalette.PokeGold else Color.White.copy(alpha = 0.22f),
+                    color = if ((pressedDpadMask and ButtonMask.DPAD_RIGHT) != 0) PokePalette.PokeRed else Color.White.copy(alpha = 0.2f),
                     radius = pipRadius,
                     center = Offset(cx + pipDist, cy)
                 )
-                // Pokéball-inspired center pivot emblem
-                val pivotR = r * 0.145f
-                drawCircle(
-                    color = PokePalette.PokeRed.copy(alpha = 0.55f),
-                    radius = pivotR,
-                    center = Offset(cx, cy)
-                )
                 drawCircle(
                     color = PokePalette.BgDeep,
-                    radius = pivotR * 0.55f,
+                    radius = r * 0.12f,
                     center = Offset(cx, cy)
                 )
             }
@@ -458,19 +437,19 @@ private fun ControlVisual(
         ControlElementId.NDS_TOUCH -> {
             Box(
                 modifier = modifier
-                    .background(PokePalette.CardInset.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
+                    .background(PokePalette.CardSurface.copy(alpha = 0.78f), RoundedCornerShape(12.dp))
                     .border(
-                        width = 1.5.dp,
-                        color = PokePalette.PokeBlue.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(14.dp)
+                        width = 1.dp,
+                        color = PokePalette.CardBorder,
+                        shape = RoundedCornerShape(12.dp)
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    "Pokédex Touch",
-                    color = PokePalette.PokeBlue.copy(alpha = 0.85f),
+                    "Touch",
+                    color = PokePalette.TextMuted,
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.Medium
                 )
             }
         }
@@ -481,62 +460,43 @@ private fun ControlVisual(
                 placement.id == ControlElementId.R ||
                 placement.id == ControlElementId.ZL ||
                 placement.id == ControlElementId.ZR
-            val shape = if (isPill) RoundedCornerShape(50) else CircleShape
+            val shape = if (isPill) RoundedCornerShape(8.dp) else CircleShape
             val accentColor = when (placement.id) {
                 ControlElementId.A -> PokePalette.PokeRed
                 ControlElementId.B -> PokePalette.PokeGold
                 ControlElementId.X -> PokePalette.PokeBlue
                 ControlElementId.Y -> PokePalette.PokeEmerald
-                ControlElementId.START, ControlElementId.SELECT -> PokePalette.PokeGold
                 else -> PokePalette.TextPrimary
             }
-            val topTint = if (isPressed) accentColor.copy(alpha = 0.42f) else PokePalette.CardSurfaceElevated.copy(alpha = 0.86f)
-            val bottomTint = if (isPressed) accentColor.copy(alpha = 0.22f) else PokePalette.BgDeep.copy(alpha = 0.88f)
+            val fillCol = if (isPressed) {
+                accentColor.copy(alpha = 0.28f)
+            } else {
+                PokePalette.CardSurfaceElevated.copy(alpha = 0.88f)
+            }
+            val borderCol = if (isPressed) {
+                accentColor.copy(alpha = 0.9f)
+            } else {
+                PokePalette.CardBorder
+            }
 
             Box(
                 modifier = modifier
                     .clip(shape)
-                    .background(Brush.verticalGradient(colors = listOf(topTint, bottomTint)))
-                    .border(
-                        width = if (isPressed) 1.8.dp else 1.2.dp,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                accentColor.copy(alpha = if (isPressed) 0.95f else 0.62f),
-                                if (placement.id == ControlElementId.A) Color.White.copy(alpha = 0.35f) else PokePalette.CardBorder
-                            )
-                        ),
-                        shape = shape
-                    ),
+                    .background(fillCol)
+                    .border(width = if (isPressed) 1.5.dp else 1.dp, color = borderCol, shape = shape),
                 contentAlignment = Alignment.Center
             ) {
-                if (placement.id == ControlElementId.A) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawArc(
-                            color = PokePalette.PokeRed.copy(alpha = if (isPressed) 0.34f else 0.16f),
-                            startAngle = 180f,
-                            sweepAngle = 180f,
-                            useCenter = true
-                        )
-                        drawLine(
-                            color = Color.Black.copy(alpha = 0.35f),
-                            start = Offset(0f, size.height / 2f),
-                            end = Offset(size.width, size.height / 2f),
-                            strokeWidth = 2f
-                        )
-                    }
-                }
                 Text(
                     text = placement.id.label,
                     color = when {
                         isPressed -> Color.White
-                        placement.id in listOf(ControlElementId.A, ControlElementId.B, ControlElementId.X, ControlElementId.Y) ->
-                            accentColor.copy(alpha = 0.96f)
-                        else -> PokePalette.TextPrimary.copy(alpha = 0.92f)
+                        placement.id in listOf(ControlElementId.A, ControlElementId.B, ControlElementId.X, ControlElementId.Y) -> accentColor
+                        else -> PokePalette.TextPrimary
                     },
                     fontSize = if (compact) 8.sp else 12.sp,
                     maxLines = 1,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.5.sp
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.2.sp
                 )
             }
         }
@@ -593,9 +553,9 @@ private fun PokemonAssistBar(
 
         if (showWheel) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = PokePalette.HeaderBg.copy(alpha = 0.94f),
-                modifier = Modifier.border(1.dp, PokePalette.CardBorder, RoundedCornerShape(12.dp))
+                shape = RoundedCornerShape(10.dp),
+                color = PokePalette.CardSurface.copy(alpha = 0.96f),
+                modifier = Modifier.border(1.dp, PokePalette.CardBorder, RoundedCornerShape(10.dp))
             ) {
                 Row(
                     modifier = Modifier.padding(8.dp),
@@ -606,8 +566,8 @@ private fun PokemonAssistBar(
                             text = sc.label,
                             color = PokePalette.TextPrimary,
                             modifier = Modifier
-                                .background(PokePalette.CardSurfaceElevated, RoundedCornerShape(8.dp))
-                                .border(1.dp, PokePalette.PokeGold.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                                .background(PokePalette.CardSurfaceElevated, RoundedCornerShape(6.dp))
+                                .border(1.dp, PokePalette.CardBorder, RoundedCornerShape(6.dp))
                                 .clickable { onTriggerShortcut(sc) }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                             fontSize = 12.sp,
@@ -625,37 +585,28 @@ private fun HudPillButton(
     label: String,
     active: Boolean,
     activeColor: Color = PokePalette.PokeRed,
-    showPokeball: Boolean = false,
     onClick: () -> Unit
 ) {
     val textColor = if (active && activeColor == PokePalette.PokeGold) Color(0xFF1F1600) else PokePalette.TextPrimary
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (active) activeColor.copy(alpha = 0.92f) else PokePalette.CardSurface.copy(alpha = 0.85f))
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (active) activeColor else PokePalette.CardSurface.copy(alpha = 0.90f))
             .border(
                 width = 1.dp,
-                color = if (active) Color.White.copy(alpha = 0.35f) else PokePalette.CardBorder,
-                shape = RoundedCornerShape(50)
+                color = if (active) Color.Transparent else PokePalette.CardBorder,
+                shape = RoundedCornerShape(8.dp)
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (showPokeball) {
-                PokeballBadge(size = 13.dp)
-            }
-            Text(
-                text = label,
-                color = textColor,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
-        }
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+        )
     }
 }

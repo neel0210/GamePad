@@ -73,13 +73,13 @@ pub fn paint_outer_pokeball_frame(
     let outer_r = qr_rect.width() * 0.62;
     let half_w = outer_r;
 
-    // Outer shadow / glow ring
-    let glow_col = if connected {
-        egui::Color32::from_rgba_unmultiplied(102, 187, 106, 36)
+    // Crisp neutral outer hairline step (no colored glow blur)
+    let ring_col = if connected {
+        CONNECTED_GREEN
     } else {
-        egui::Color32::from_rgba_unmultiplied(239, 83, 80, 32)
+        egui::Color32::from_rgb(42, 45, 54)
     };
-    painter.circle_filled(center, outer_r + 6.0, glow_col);
+    painter.circle_stroke(center, outer_r + 2.5, egui::Stroke::new(1.5_f32, ring_col));
 
     // Upper crimson hemisphere arc & lower pearl hemisphere arc
     paint_hemisphere(painter, center, outer_r, true, POKE_RED_BRIGHT);

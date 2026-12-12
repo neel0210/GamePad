@@ -63,7 +63,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -85,7 +84,6 @@ import com.pokepad.remote.gamepad.PokemonProfileCatalog
 import com.pokepad.remote.service.ConnectionState
 import com.pokepad.remote.ui.theme.PokePalette
 import com.pokepad.remote.ui.theme.PokeballBadge
-import com.pokepad.remote.ui.theme.PokedexHeaderDots
 
 sealed class NavRoute(val route: String, val label: String) {
     data object Home : NavRoute("home", "Home")
@@ -128,268 +126,168 @@ fun HomeScreen(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val isLandscape = maxWidth > maxHeight
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (isLandscape) Modifier.widthIn(max = 760.dp) else Modifier)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PokedexScreenHeader(
-                        title = stringResource(R.string.app_name),
-                        subtitle = if (connState == ConnectionState.CONNECTED) {
-                            "Link Active • Ready to Play"
-                        } else {
-                            "Pokédex Controller • Local WiFi & BLE"
-                        },
-                        connected = connState == ConnectionState.CONNECTED
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Button(onClick = onOpenQrScanner) {
-                            Icon(
-                                imageVector = Icons.Rounded.QrCodeScanner,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("Scan QR", maxLines = 1)
-                        }
-                        FilledTonalButton(onClick = onOpenHelp) { Text("Help", maxLines = 1) }
-                        if (connState == ConnectionState.CONNECTED) {
-                            Button(
-                                onClick = onOpenRemote,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.tertiary,
-                                    contentColor = MaterialTheme.colorScheme.onTertiary
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SportsEsports,
-                                    contentDescription = "Remote mode",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("Remote", maxLines = 1, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    if (connError != null) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = connError.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                OutlinedButton(onClick = { viewModel.clearConnectionError() }) {
-                                    Text("Dismiss", maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-                    if (connState == ConnectionState.CONNECTING || connState == ConnectionState.RECONNECTING) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = if (connState == ConnectionState.CONNECTING) {
-                                        "Connecting to host... Remote opens automatically once linked."
-                                    } else {
-                                        "Reconnecting to host..."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                                LinearProgressIndicator(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+        val wide = maxWidth >= 600.dp
 
-            if (showOnboarding) {
-                item {
-                    PokedexCard(borderColor = PokePalette.PokeGold.copy(alpha = 0.45f)) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                stringResource(R.string.onboarding_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = PokePalette.PokeGold,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(stringResource(R.string.onboarding_body), style = MaterialTheme.typography.bodySmall)
-                            OutlinedButton(onClick = { showOnboarding = false }) { Text("Got it", maxLines = 1) }
-                        }
-                    }
-                }
-            }
-
-            if (savedHosts.isNotEmpty()) {
-                item {
-                    Text(
-                        "Paired Hosts",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = PokePalette.PokeGold,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                items(savedHosts, key = { "saved:${it.id}" }) { saved ->
-                    PokedexCard {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                PokeballBadge(size = 24.dp)
-                                Column {
-                                    Text(saved.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                                    Text(
-                                        "Trusted • WIFI • ${saved.address}:${saved.port}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = PokePalette.PokeEmeraldBright,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { viewModel.forgetTrustedHost(saved.id) }) {
-                                    Text("Forget", maxLines = 1)
-                                }
-                                Button(onClick = {
-                                    viewModel.connectToHost(
-                                        DiscoveredHost(saved.id, saved.name, saved.address, saved.port, TransportType.WIFI)
-                                    )
-                                    onOpenRemote()
-                                }) { Text("Play", maxLines = 1) }
-                            }
-                        }
-                    }
-                }
-            }
-
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+        if (wide) {
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 960.dp)
+                    .fillMaxSize()
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(0.42f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "WiFi Devices",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = PokePalette.TextPrimary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        localWifiIp?.let {
-                            Text("Phone IP: $it", style = MaterialTheme.typography.bodySmall, color = PokePalette.TextMuted)
+                    HomePrimaryColumn(
+                        appName = stringResource(R.string.app_name),
+                        connState = connState,
+                        connError = connError,
+                        showOnboarding = showOnboarding,
+                        savedHosts = savedHosts,
+                        onOpenQrScanner = onOpenQrScanner,
+                        onOpenHelp = onOpenHelp,
+                        onOpenRemote = onOpenRemote,
+                        onDismissError = viewModel::clearConnectionError,
+                        onDismissOnboarding = { showOnboarding = false },
+                        onForgetHost = viewModel::forgetTrustedHost,
+                        onConnectHost = { host ->
+                            viewModel.connectToHost(host)
+                            onOpenRemote()
                         }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    OutlinedButton(onClick = { viewModel.refreshWifiDevices() }) {
-                        Text("Scan WiFi", maxLines = 1)
-                    }
+                    )
                 }
-            }
 
-            items(hosts, key = { it.id }) { host ->
-                PokedexCard {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(host.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                            Text(
-                                "${host.transport.name} • ${host.address}${if (host.port > 0) ":${host.port}" else ""}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = PokePalette.TextMuted,
-                                maxLines = 1
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { onPairHost(host) }) { Text("Pair", maxLines = 1) }
-                            Button(onClick = {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(0.58f)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        WifiDevicesHeader(
+                            localWifiIp = localWifiIp,
+                            onRefresh = viewModel::refreshWifiDevices
+                        )
+                    }
+                    items(hosts, key = { it.id }) { host ->
+                        DiscoveredHostCard(
+                            host = host,
+                            onPair = { onPairHost(host) },
+                            onPlay = {
                                 viewModel.connectToHost(host)
                                 onOpenRemote()
-                            }) { Text("Play", maxLines = 1) }
+                            }
+                        )
+                    }
+                    if (hosts.isEmpty()) {
+                        item {
+                            Text(
+                                "Scanning local Wi-Fi…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
+                    }
+                    item {
+                        ManualPairRow(
+                            manualIp = manualIp,
+                            manualPort = manualPort,
+                            onIpChange = { manualIp = it },
+                            onPortChange = { manualPort = it },
+                            onPair = {
+                                val port = manualPort.toIntOrNull() ?: 47890
+                                onPairHost(
+                                    DiscoveredHost(
+                                        id = "manual:$manualIp:$port",
+                                        name = manualIp.trim(),
+                                        address = manualIp.trim(),
+                                        port = port,
+                                        transport = TransportType.WIFI
+                                    )
+                                )
+                            }
+                        )
                     }
                 }
             }
-
-            if (hosts.isEmpty()) {
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 item {
-                    Text(
-                        "Scanning via Bonjour and WiFi LAN…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    HomePrimaryHeaderAndActions(
+                        appName = stringResource(R.string.app_name),
+                        connState = connState,
+                        connError = connError,
+                        onOpenQrScanner = onOpenQrScanner,
+                        onOpenHelp = onOpenHelp,
+                        onOpenRemote = onOpenRemote,
+                        onDismissError = viewModel::clearConnectionError
                     )
                 }
-            }
-
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = manualIp,
-                        onValueChange = { manualIp = it },
-                        label = { Text("Host IP", maxLines = 1) },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
+                if (showOnboarding) {
+                    item {
+                        OnboardingCard(onDismiss = { showOnboarding = false })
+                    }
+                }
+                if (savedHosts.isNotEmpty()) {
+                    item {
+                        Text("Paired hosts", style = MaterialTheme.typography.titleMedium)
+                    }
+                    items(savedHosts, key = { "saved:${it.id}" }) { saved ->
+                        val host = DiscoveredHost(saved.id, saved.name, saved.address, saved.port, TransportType.WIFI)
+                        SavedHostCard(
+                            name = saved.name,
+                            address = saved.address,
+                            port = saved.port,
+                            onForget = { viewModel.forgetTrustedHost(saved.id) },
+                            onPlay = {
+                                viewModel.connectToHost(host)
+                                onOpenRemote()
+                            }
+                        )
+                    }
+                }
+                item {
+                    WifiDevicesHeader(
+                        localWifiIp = localWifiIp,
+                        onRefresh = viewModel::refreshWifiDevices
                     )
-                    OutlinedTextField(
-                        value = manualPort,
-                        onValueChange = { manualPort = it },
-                        label = { Text("Port", maxLines = 1) },
-                        modifier = Modifier.width(96.dp),
-                        singleLine = true
+                }
+                items(hosts, key = { it.id }) { host ->
+                    DiscoveredHostCard(
+                        host = host,
+                        onPair = { onPairHost(host) },
+                        onPlay = {
+                            viewModel.connectToHost(host)
+                            onOpenRemote()
+                        }
                     )
-                    Button(
-                        enabled = QrPairingParser.isValidIpOrHost(manualIp),
-                        onClick = {
+                }
+                if (hosts.isEmpty()) {
+                    item {
+                        Text(
+                            "Scanning local Wi-Fi…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                item {
+                    ManualPairRow(
+                        manualIp = manualIp,
+                        manualPort = manualPort,
+                        onIpChange = { manualIp = it },
+                        onPortChange = { manualPort = it },
+                        onPair = {
                             val port = manualPort.toIntOrNull() ?: 47890
                             onPairHost(
                                 DiscoveredHost(
@@ -401,10 +299,299 @@ fun HomeScreen(
                                 )
                             )
                         }
-                    ) { Text("Pair", maxLines = 1) }
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HomePrimaryColumn(
+    appName: String,
+    connState: ConnectionState,
+    connError: String?,
+    showOnboarding: Boolean,
+    savedHosts: List<com.pokepad.remote.security.TrustedHost>,
+    onOpenQrScanner: () -> Unit,
+    onOpenHelp: () -> Unit,
+    onOpenRemote: () -> Unit,
+    onDismissError: () -> Unit,
+    onDismissOnboarding: () -> Unit,
+    onForgetHost: (String) -> Unit,
+    onConnectHost: (DiscoveredHost) -> Unit
+) {
+    HomePrimaryHeaderAndActions(
+        appName = appName,
+        connState = connState,
+        connError = connError,
+        onOpenQrScanner = onOpenQrScanner,
+        onOpenHelp = onOpenHelp,
+        onOpenRemote = onOpenRemote,
+        onDismissError = onDismissError
+    )
+    if (showOnboarding) {
+        OnboardingCard(onDismiss = onDismissOnboarding)
+    }
+    if (savedHosts.isNotEmpty()) {
+        Text("Paired hosts", style = MaterialTheme.typography.titleMedium)
+        savedHosts.forEach { saved ->
+            SavedHostCard(
+                name = saved.name,
+                address = saved.address,
+                port = saved.port,
+                onForget = { onForgetHost(saved.id) },
+                onPlay = {
+                    onConnectHost(DiscoveredHost(saved.id, saved.name, saved.address, saved.port, TransportType.WIFI))
+                }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HomePrimaryHeaderAndActions(
+    appName: String,
+    connState: ConnectionState,
+    connError: String?,
+    onOpenQrScanner: () -> Unit,
+    onOpenHelp: () -> Unit,
+    onOpenRemote: () -> Unit,
+    onDismissError: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        PokePadHeader(
+            title = appName,
+            statusText = when (connState) {
+                ConnectionState.CONNECTED -> "Connected"
+                ConnectionState.CONNECTING -> "Connecting"
+                ConnectionState.RECONNECTING -> "Reconnecting"
+                ConnectionState.DISCONNECTED -> null
+            },
+            connected = connState == ConnectionState.CONNECTED
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(onClick = onOpenQrScanner) {
+                Icon(
+                    imageVector = Icons.Rounded.QrCodeScanner,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("Scan QR", maxLines = 1)
+            }
+            FilledTonalButton(onClick = onOpenHelp) { Text("Help", maxLines = 1) }
+            if (connState == ConnectionState.CONNECTED) {
+                Button(
+                    onClick = onOpenRemote,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.tertiary,
+                        contentColor = MaterialTheme.colorScheme.onTertiary
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SportsEsports,
+                        contentDescription = "Remote mode",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Remote", maxLines = 1)
+                }
+            }
+        }
+        if (connError != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = connError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(onClick = onDismissError) {
+                        Text("Dismiss", maxLines = 1)
+                    }
+                }
+            }
+        }
+        if (connState == ConnectionState.CONNECTING || connState == ConnectionState.RECONNECTING) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = MaterialTheme.shapes.medium,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (connState == ConnectionState.CONNECTING) "Connecting…" else "Reconnecting…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnboardingCard(onDismiss: () -> Unit) {
+    SectionCard {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.onboarding_title), style = MaterialTheme.typography.titleSmall)
+            Text(
+                stringResource(R.string.onboarding_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedButton(onClick = onDismiss) { Text("Got it", maxLines = 1) }
+        }
+    }
+}
+
+@Composable
+private fun SavedHostCard(
+    name: String,
+    address: String,
+    port: Int,
+    onForget: () -> Unit,
+    onPlay: () -> Unit
+) {
+    SectionCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                Text(
+                    "$address:$port",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PokePalette.PokeEmerald,
+                    maxLines = 1
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onForget) { Text("Forget", maxLines = 1) }
+                Button(onClick = onPlay) { Text("Play", maxLines = 1) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WifiDevicesHeader(localWifiIp: String?, onRefresh: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Wi-Fi devices", style = MaterialTheme.typography.titleMedium)
+            localWifiIp?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        OutlinedButton(onClick = onRefresh) {
+            Text("Refresh", maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun DiscoveredHostCard(
+    host: DiscoveredHost,
+    onPair: () -> Unit,
+    onPlay: () -> Unit
+) {
+    SectionCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(host.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                Text(
+                    "${host.address}${if (host.port > 0) ":${host.port}" else ""}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onPair) { Text("Pair", maxLines = 1) }
+                Button(onClick = onPlay) { Text("Play", maxLines = 1) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManualPairRow(
+    manualIp: String,
+    manualPort: String,
+    onIpChange: (String) -> Unit,
+    onPortChange: (String) -> Unit,
+    onPair: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OutlinedTextField(
+            value = manualIp,
+            onValueChange = onIpChange,
+            label = { Text("Host IP", maxLines = 1) },
+            modifier = Modifier.weight(1f),
+            singleLine = true
+        )
+        OutlinedTextField(
+            value = manualPort,
+            onValueChange = onPortChange,
+            label = { Text("Port", maxLines = 1) },
+            modifier = Modifier.width(88.dp),
+            singleLine = true
+        )
+        Button(
+            enabled = QrPairingParser.isValidIpOrHost(manualIp),
+            onClick = onPair
+        ) { Text("Pair", maxLines = 1) }
     }
 }
 
@@ -420,49 +607,52 @@ fun PairingScreen(
     var isPairing by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        PokedexScreenHeader(title = "Pair with $hostName", subtitle = "$address:$port")
-        PokedexCard {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = pin,
-                    onValueChange = {
-                        if (it.length <= 6 && it.all(Char::isDigit)) {
-                            pin = it
-                            errorMsg = null
-                        }
-                    },
-                    label = { Text("6-Digit PIN from Host") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                errorMsg?.let {
-                    Text(it, color = PokePalette.PokeRed, style = MaterialTheme.typography.bodySmall)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(enabled = !isPairing, onClick = onDone) { Text("Cancel", maxLines = 1) }
-                    Button(
-                        enabled = pin.length == 6 && !isPairing,
-                        onClick = {
-                            isPairing = true
-                            errorMsg = null
-                            viewModel.pairWithHost(address, port, pin, hostName) { result ->
-                                isPairing = false
-                                result.onSuccess {
-                                    onDone()
-                                }.onFailure { err ->
-                                    errorMsg = err.message ?: "Pairing failed"
+    BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 480.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            PokePadHeader(title = "Pair with $hostName", statusText = "$address:$port")
+            SectionCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = pin,
+                        onValueChange = {
+                            if (it.length <= 6 && it.all(Char::isDigit)) {
+                                pin = it
+                                errorMsg = null
+                            }
+                        },
+                        label = { Text("6-digit PIN") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    errorMsg?.let {
+                        Text(it, color = PokePalette.PokeRed, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedButton(enabled = !isPairing, onClick = onDone) { Text("Cancel", maxLines = 1) }
+                        Button(
+                            enabled = pin.length == 6 && !isPairing,
+                            onClick = {
+                                isPairing = true
+                                errorMsg = null
+                                viewModel.pairWithHost(address, port, pin, hostName) { result ->
+                                    isPairing = false
+                                    result.onSuccess {
+                                        onDone()
+                                    }.onFailure { err ->
+                                        errorMsg = err.message ?: "Pairing failed"
+                                    }
                                 }
                             }
+                        ) {
+                            Text(if (isPairing) "Pairing…" else "Verify", maxLines = 1)
                         }
-                    ) {
-                        Text(if (isPairing) "Pairing…" else "Verify & Save", maxLines = 1)
                     }
                 }
             }
@@ -536,17 +726,8 @@ fun RemoteViewScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(PokePalette.HeaderBg, PokePalette.BgDeep)
-                )
-            )
+            .background(PokePalette.BgDeep)
     ) {
-        PokeballBadge(
-            modifier = Modifier.align(Alignment.Center),
-            size = 240.dp,
-            alpha = 0.07f
-        )
         val controllerProfile by viewModel.controllerProfile.collectAsState()
         val pokemonProfile by viewModel.activePokemonProfile.collectAsState()
         var editLayoutMode by remember { mutableStateOf(false) }
@@ -676,9 +857,9 @@ fun RemoteViewScreen(
                 containerColor = PokePalette.CardSurface,
                 title = {
                     Text(
-                        "Remote Settings",
-                        color = PokePalette.PokeGold,
-                        fontWeight = FontWeight.Bold
+                        "Remote settings",
+                        color = PokePalette.TextPrimary,
+                        fontWeight = FontWeight.SemiBold
                     )
                 },
                 text = {
@@ -818,29 +999,14 @@ fun SettingsScreen(viewModel: MainViewModel) {
     var selectedControl by remember { mutableStateOf<ControlElementId?>(null) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val isLandscape = maxWidth > maxHeight
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (isLandscape) Modifier.widthIn(max = 760.dp) else Modifier)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            PokedexScreenHeader(
-                title = "Settings & Controls",
-                subtitle = activeProfile?.title ?: "Controller & Profile"
-            )
+        val wide = maxWidth >= 640.dp
+        val scroll = rememberScrollState()
 
-            PokedexCard {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Haptics & Display",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = PokePalette.PokeGold,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    // Haptics & Screen
+        @Composable
+        fun displayAndBehaviorCard() {
+            SectionCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Behavior", style = MaterialTheme.typography.titleSmall)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -850,7 +1016,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
                         Switch(checked = settings.vibrationDisabled, onCheckedChange = viewModel::setVibrationDisabled)
                     }
                     if (!settings.vibrationDisabled) {
-                        Text("Vibration strength: ${(settings.hapticStrength * 100).toInt()}%")
+                        Text("Vibration strength: ${(settings.hapticStrength * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
                         Slider(
                             value = settings.hapticStrength,
                             onValueChange = { viewModel.setHapticStrength(it) },
@@ -862,7 +1028,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Keep screen always on")
+                        Text("Keep screen on")
                         Switch(checked = settings.keepScreenOn, onCheckedChange = viewModel::setKeepScreenOn)
                     }
                     Row(
@@ -870,7 +1036,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Immersive fullscreen mode")
+                        Text("Fullscreen")
                         Switch(checked = settings.immersiveFullscreen, onCheckedChange = viewModel::setImmersiveFullscreen)
                     }
                     Row(
@@ -878,7 +1044,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Show FPS on remote")
+                        Text("Show FPS")
                         Switch(checked = settings.showFpsBadge, onCheckedChange = viewModel::setShowFpsBadge)
                     }
                     Row(
@@ -886,7 +1052,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Auto-reconnect to last host")
+                        Text("Auto-reconnect")
                         Switch(checked = settings.autoReconnect, onCheckedChange = viewModel::setAutoReconnect)
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -895,22 +1061,19 @@ fun SettingsScreen(viewModel: MainViewModel) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Material You (Dynamic Color)")
+                            Text("Dynamic color")
                             Switch(checked = settings.dynamicColor, onCheckedChange = viewModel::setDynamicColor)
                         }
                     }
                 }
             }
+        }
 
-            PokedexCard {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // Controller Layout & Pokemon Profile (merged from Controls tab)
-                    Text(
-                        "Console Layout",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = PokePalette.PokeGold,
-                        fontWeight = FontWeight.SemiBold
-                    )
+        @Composable
+        fun layoutAndProfileCard() {
+            SectionCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Layout", style = MaterialTheme.typography.titleSmall)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -935,7 +1098,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Left-handed mode")
+                        Text("Left-handed")
                         Switch(checked = profile.leftHanded, onCheckedChange = viewModel::setLeftHanded)
                     }
                     Row(
@@ -943,29 +1106,24 @@ fun SettingsScreen(viewModel: MainViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Mirrored layout")
+                        Text("Mirrored")
                         Switch(checked = profile.mirrored, onCheckedChange = viewModel::setMirrored)
                     }
 
-                    Text("Stick / D-Pad Dead Zone: ${(profile.deadZone * 100).toInt()}%")
+                    Text("Dead zone: ${(profile.deadZone * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
                     Slider(
                         value = profile.deadZone,
                         onValueChange = viewModel::setDeadZone,
                         valueRange = 0.05f..0.40f
                     )
-                    Text("Stick Sensitivity: ${"%.2f".format(settings.stickSensitivity)}x")
+                    Text("Stick sensitivity: ${"%.2f".format(settings.stickSensitivity)}x", style = MaterialTheme.typography.bodySmall)
                     Slider(
                         value = settings.stickSensitivity,
                         onValueChange = viewModel::setStickSensitivity,
                         valueRange = 0.5f..2.0f
                     )
 
-                    Text(
-                        "Pokemon Game Profile",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = PokePalette.PokeGold,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Text("Game profile", style = MaterialTheme.typography.titleSmall)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -980,25 +1138,18 @@ fun SettingsScreen(viewModel: MainViewModel) {
                     }
                 }
             }
+        }
 
-            Text(
-                "Drag Controls to Customize",
-                style = MaterialTheme.typography.titleSmall,
-                color = PokePalette.PokeGold,
-                fontWeight = FontWeight.SemiBold
-            )
+        @Composable
+        fun layoutEditorBlock() {
+            Text("Button positions", style = MaterialTheme.typography.titleSmall)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(220.dp)
-                    .background(PokePalette.CardInset, RoundedCornerShape(14.dp))
-                    .border(1.dp, PokePalette.CardBorder, RoundedCornerShape(14.dp))
+                    .background(PokePalette.BgDeep, RoundedCornerShape(12.dp))
+                    .border(1.dp, PokePalette.CardBorder, RoundedCornerShape(12.dp))
             ) {
-                PokeballBadge(
-                    modifier = Modifier.align(Alignment.Center),
-                    size = 130.dp,
-                    alpha = 0.07f
-                )
                 GamepadOverlay(
                     profile = profile,
                     macroEngine = viewModel.macroEngine,
@@ -1012,7 +1163,10 @@ fun SettingsScreen(viewModel: MainViewModel) {
             selectedControl?.let { id ->
                 val current = profile.placements.firstOrNull { it.id == id }
                 if (current != null) {
-                    Text("Editing ${id.label} (Scale: ${"%.1f".format(current.scale)}, Opacity: ${(current.opacity * 100).toInt()}%)")
+                    Text(
+                        "${id.label} · Scale ${"%.1f".format(current.scale)} · Opacity ${(current.opacity * 100).toInt()}%",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                     Slider(
                         value = current.scale,
                         onValueChange = { viewModel.updateControlScaleAndOpacity(id, it, current.opacity) },
@@ -1026,51 +1180,73 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 }
             }
         }
+
+        if (wide) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 960.dp)
+                    .fillMaxSize()
+                    .verticalScroll(scroll)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PokePadHeader(title = "Settings", statusText = activeProfile?.title)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(
+                        modifier = Modifier.weight(0.48f),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        displayAndBehaviorCard()
+                    }
+                    Column(
+                        modifier = Modifier.weight(0.52f),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        layoutAndProfileCard()
+                        layoutEditorBlock()
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scroll)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PokePadHeader(title = "Settings", statusText = activeProfile?.title)
+                displayAndBehaviorCard()
+                layoutAndProfileCard()
+                layoutEditorBlock()
+            }
+        }
     }
 }
 
 @Composable
 fun AboutScreen(onOpenTroubleshooting: () -> Unit = {}) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val isLandscape = maxWidth > maxHeight
         Column(
             modifier = Modifier
+                .widthIn(max = 680.dp)
                 .fillMaxSize()
-                .then(if (isLandscape) Modifier.widthIn(max = 760.dp) else Modifier)
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            PokedexScreenHeader(
-                title = "About PokePad Remote",
-                subtitle = "Version 0.1.0 • Local WiFi Controller"
-            )
-            PokedexCard {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PokePadHeader(title = "About")
+            SectionCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("PokePad Remote 0.1.0", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Privacy & Security",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = PokePalette.PokeEmerald,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        "Zero analytics, zero cloud servers, zero accounts. All pairing and input traffic is encrypted with ChaCha20-Poly1305 and stays strictly on your local Wi-Fi network.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-            PokedexCard {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Legal Notice",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = PokePalette.PokeGold,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        "PokePad Remote is a remote-control tool only. It does not include, bundle, or link to any emulators, ROMs, BIOS files, or Nintendo/Pokemon assets.",
+                        "Local Wi-Fi controller encrypted with X25519 and ChaCha20-Poly1305. Zero accounts or analytics.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = PokePalette.TextMuted
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -1083,51 +1259,53 @@ fun AboutScreen(onOpenTroubleshooting: () -> Unit = {}) {
 
 @Composable
 fun TroubleshootingScreen(onBack: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 680.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(modifier = Modifier.weight(1f)) {
-                PokedexScreenHeader(title = stringResource(R.string.trouble_title), subtitle = "Pokédex Diagnostics")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    PokePadHeader(title = stringResource(R.string.trouble_title))
+                }
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(onClick = onBack) { Text("Back", maxLines = 1) }
             }
-            Spacer(Modifier.width(8.dp))
-            OutlinedButton(onClick = onBack) { Text("Back", maxLines = 1) }
+            TroubleCard(stringResource(R.string.trouble_cant_find_mac_q), stringResource(R.string.trouble_cant_find_mac_a))
+            TroubleCard(stringResource(R.string.trouble_video_laggy_q), stringResource(R.string.trouble_video_laggy_a))
+            TroubleCard(stringResource(R.string.trouble_buttons_q), stringResource(R.string.trouble_buttons_a))
         }
-        TroubleCard(stringResource(R.string.trouble_cant_find_mac_q), stringResource(R.string.trouble_cant_find_mac_a))
-        TroubleCard(stringResource(R.string.trouble_video_laggy_q), stringResource(R.string.trouble_video_laggy_a))
-        TroubleCard(stringResource(R.string.trouble_buttons_q), stringResource(R.string.trouble_buttons_a))
     }
 }
 
 @Composable
 private fun TroubleCard(question: String, answer: String) {
-    PokedexCard {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(question, style = MaterialTheme.typography.titleSmall, color = PokePalette.PokeGold)
-            Text(answer, style = MaterialTheme.typography.bodySmall, color = PokePalette.TextMuted)
+    SectionCard {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(question, style = MaterialTheme.typography.titleSmall)
+            Text(answer, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 @Composable
-private fun PokedexScreenHeader(
+private fun PokePadHeader(
     title: String,
-    subtitle: String? = null,
+    statusText: String? = null,
     connected: Boolean = false
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 3.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Row(
@@ -1142,32 +1320,29 @@ private fun PokedexScreenHeader(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PokeballBadge(size = 34.dp)
-                Column {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
-                    )
-                    if (subtitle != null) {
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (connected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
-                }
+                PokeballBadge(size = 28.dp)
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
             }
-            Spacer(Modifier.width(8.dp))
-            PokedexHeaderDots(connected = connected)
+            if (!statusText.isNullOrBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (connected) PokePalette.PokeEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun PokedexCard(
+private fun SectionCard(
     modifier: Modifier = Modifier,
     borderColor: Color = MaterialTheme.colorScheme.outline,
     content: @Composable ColumnScope.() -> Unit
@@ -1176,7 +1351,7 @@ private fun PokedexCard(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, borderColor),
         content = content
     )
