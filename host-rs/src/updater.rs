@@ -116,9 +116,11 @@ pub fn check_for_updates(state: Arc<Mutex<UpdateState>>, shared: Arc<Mutex<Share
 fn fetch_latest_release() -> Result<Option<(String, String, String)>, String> {
     let out = Command::new("curl")
         .args([
-            "-sfL",
+            "-sL",
             "--max-time",
             "15",
+            "-w",
+            "\n%{http_code}",
             "-H",
             "Accept: application/vnd.github+json",
             "-H",
@@ -132,8 +134,18 @@ fn fetch_latest_release() -> Result<Option<(String, String, String)>, String> {
         return Err(format!("Update check failed (exit {:?})", out.status.code()));
     }
 
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let (json_body, code_str) = raw.rsplit_once('\n').unwrap_or(("", ""));
+    let status_code = code_str.trim().parse::<u16>().unwrap_or(0);
+    if status_code == 404 {
+        return Err("No public release (HTTP 404)".to_string());
+    }
+    if !(200..300).contains(&status_code) {
+        return Err(format!("HTTP {status_code}"));
+    }
+
     let releases: Vec<GhRelease> =
-        serde_json::from_slice(&out.stdout).map_err(|e| format!("Invalid release JSON: {e}"))?;
+        serde_json::from_str(json_body).map_err(|e| format!("Invalid release JSON: {e}"))?;
     let wanted = target_asset_name();
 
     for rel in releases {

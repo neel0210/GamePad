@@ -113,6 +113,7 @@ fun HomeScreen(
     val localWifiIp by viewModel.localWifiIp.collectAsState()
     val connState by viewModel.connectionState.collectAsState()
     val settings by viewModel.settings.collectAsState()
+    val updateState by viewModel.updateState.collectAsState()
     var manualIp by remember { mutableStateOf("") }
     var manualPort by remember { mutableStateOf("47890") }
     var showOnboarding by remember { mutableStateOf(savedHosts.isEmpty()) }
@@ -160,6 +161,10 @@ fun HomeScreen(
                             viewModel.connectToHost(host)
                             onOpenRemote()
                         }
+                    )
+                    UpdateAvailableBannerCard(
+                        updateState = updateState,
+                        onInstall = viewModel::installUpdate
                     )
                 }
 
@@ -233,6 +238,14 @@ fun HomeScreen(
                         onOpenRemote = onOpenRemote,
                         onDismissError = viewModel::clearConnectionError
                     )
+                }
+                if (updateState is UpdateState.Available || updateState is UpdateState.Downloading) {
+                    item {
+                        UpdateAvailableBannerCard(
+                            updateState = updateState,
+                            onInstall = viewModel::installUpdate
+                        )
+                    }
                 }
                 if (showOnboarding) {
                     item {
@@ -469,6 +482,59 @@ private fun OnboardingCard(onDismiss: () -> Unit) {
             )
             OutlinedButton(onClick = onDismiss) { Text("Got it", maxLines = 1) }
         }
+    }
+}
+
+@Composable
+private fun UpdateAvailableBannerCard(
+    updateState: UpdateState,
+    onInstall: (String) -> Unit
+) {
+    when (updateState) {
+        is UpdateState.Available -> {
+            SectionCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Update available", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            updateState.label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = { onInstall(updateState.downloadUrl) }) {
+                        Text("Install", maxLines = 1)
+                    }
+                }
+            }
+        }
+        is UpdateState.Downloading -> {
+            SectionCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        "Downloading update (${(updateState.progress * 100).toInt()}%)…",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    LinearProgressIndicator(
+                        progress = { updateState.progress },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+        else -> Unit
     }
 }
 

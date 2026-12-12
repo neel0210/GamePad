@@ -93,6 +93,9 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
         startHealthTimer()
         wireNetworkCallbacks()
         startHost()
+        Task { @MainActor [weak self] in
+            self?.updater.checkForUpdates()
+        }
     }
 
     private func wireNetworkCallbacks() {

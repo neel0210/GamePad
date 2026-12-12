@@ -142,6 +142,9 @@ class AppUpdater @Inject constructor(
         }
         val body = try {
             val code = conn.responseCode
+            if (code == 404) {
+                error("No public release (HTTP 404)")
+            }
             if (code !in 200..299) {
                 error("HTTP $code")
             }

@@ -104,6 +104,8 @@ struct PokePadHostApp {
 
 impl PokePadHostApp {
     fn new(shared: Arc<Mutex<SharedHostState>>) -> Self {
+        let update_state = Arc::new(Mutex::new(updater::UpdateState::Idle));
+        updater::check_for_updates(Arc::clone(&update_state), Arc::clone(&shared));
         Self {
             shared,
             qr_texture: None,
@@ -115,7 +117,7 @@ impl PokePadHostApp {
             log_errors_only: false,
             dark_titlebar_applied: false,
             last_clipboard_seq: 0,
-            update_state: Arc::new(Mutex::new(updater::UpdateState::Idle)),
+            update_state,
         }
     }
 
@@ -225,6 +227,7 @@ impl eframe::App for PokePadHostApp {
                         self.show_accessibility_banner(ui);
                         ui.add_space(16.0);
                     }
+                    self.show_update_banner(ui);
 
                     // Responsive breakpoint: wide >= 700px uses asymmetric 34%/66% split; narrow stacks cleanly
                     let avail_w = ui.available_width();
@@ -304,6 +307,40 @@ impl eframe::App for PokePadHostApp {
 }
 
 impl PokePadHostApp {
+    fn show_update_banner(&self, ui: &mut egui::Ui) {
+        let st = self.update_state.lock().unwrap().clone();
+        let (msg, install_url) = match st {
+            updater::UpdateState::Available { label, url } => (format!("Update available: {label}"), Some(url)),
+            updater::UpdateState::Installing => ("Downloading & installing update...".to_string(), None),
+            _ => return,
+        };
+        egui::Frame::NONE
+            .fill(CARD_SURFACE)
+            .stroke(egui::Stroke::new(1.0_f32, AMBER))
+            .corner_radius(10.0)
+            .inner_margin(egui::Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(msg).size(12.5).color(AMBER));
+                    if let Some(url) = install_url {
+                        let btn = egui::Button::new(
+                            egui::RichText::new("Install update").color(egui::Color32::WHITE),
+                        )
+                        .fill(POKE_RED_BTN)
+                        .corner_radius(8.0);
+                        if ui.add(btn).clicked() {
+                            updater::install_update(
+                                url,
+                                Arc::clone(&self.update_state),
+                                Arc::clone(&self.shared),
+                            );
+                        }
+                    }
+                });
+            });
+        ui.add_space(16.0);
+    }
+
     fn show_accessibility_banner(&self, ui: &mut egui::Ui) {
         egui::Frame::NONE
             .fill(CARD_SURFACE)

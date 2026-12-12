@@ -174,8 +174,8 @@ jobs:
         with:
           tag_name: latest
           name: Latest Build (${{ github.sha }})
-          prerelease: true
-          make_latest: false
+          prerelease: false
+          make_latest: true
           body: |
             Continuous build from `${{ github.ref_name }}`
             commit:${{ github.sha }}

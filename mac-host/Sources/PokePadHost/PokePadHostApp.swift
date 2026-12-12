@@ -77,6 +77,7 @@ struct MainHostWindowView: View {
                 if !controller.permissions.hasAccessibility {
                     PermissionsBannerView(permissions: controller.permissions)
                 }
+                UpdateBannerView(updater: controller.updater)
 
                 switch selectedTab {
                 case .dashboard:
@@ -938,6 +939,57 @@ struct PillBadge: View {
             .background(bg)
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(PokeTheme.cardBorder, lineWidth: 1))
             .cornerRadius(6)
+    }
+}
+
+struct UpdateBannerView: View {
+    @ObservedObject var updater: AppUpdater
+
+    var body: some View {
+        switch updater.status {
+        case .available(let version, _, let url):
+            HStack(spacing: 10) {
+                Text("Update available: \(version)")
+                    .font(.caption)
+                    .foregroundColor(PokeTheme.pokeAmber)
+                Spacer()
+                Button("Install update") { updater.downloadAndInstall(from: url) }
+                    .font(.caption)
+                    .buttonStyle(.borderedProminent)
+                    .tint(PokeTheme.pokeRed)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(PokeTheme.cardSurface)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(PokeTheme.pokeAmber.opacity(0.6), lineWidth: 1))
+            .cornerRadius(8)
+        case .downloading(let progress):
+            HStack(spacing: 10) {
+                Text("Downloading update (\(Int(progress * 100))%)…")
+                    .font(.caption)
+                    .foregroundColor(PokeTheme.textSecondary)
+                ProgressView(value: progress)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(PokeTheme.cardSurface)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(PokeTheme.cardBorder, lineWidth: 1))
+            .cornerRadius(8)
+        case .readyToRelaunch:
+            HStack(spacing: 10) {
+                Text("Update staged, relaunching…")
+                    .font(.caption)
+                    .foregroundColor(PokeTheme.statusGreen)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(PokeTheme.cardSurface)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(PokeTheme.statusGreen.opacity(0.6), lineWidth: 1))
+            .cornerRadius(8)
+        default:
+            EmptyView()
+        }
     }
 }
 

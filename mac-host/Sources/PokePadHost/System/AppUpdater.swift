@@ -39,7 +39,9 @@ public final class AppUpdater: ObservableObject {
 
                 let (data, resp) = try await URLSession.shared.data(for: req)
                 if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
-                    status = .error("HTTP \(http.statusCode)")
+                    status = http.statusCode == 404
+                        ? .error("No public release (HTTP 404)")
+                        : .error("HTTP \(http.statusCode)")
                     return
                 }
                 guard let releases = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {

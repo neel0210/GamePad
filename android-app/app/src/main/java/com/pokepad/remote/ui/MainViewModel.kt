@@ -97,6 +97,10 @@ class MainViewModel @Inject constructor(
     private val _connectionError = MutableStateFlow<String?>(null)
     val connectionError: StateFlow<String?> = _connectionError.asStateFlow()
 
+    init {
+        checkForUpdates()
+    }
+
     fun refreshWifiDevices() = discoveryManager.scanWifiSubnet()
 
     fun forgetTrustedHost(id: String) {
