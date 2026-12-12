@@ -45,6 +45,21 @@ struct UpdateBannerView: View {
             .background(PokeTheme.cardSurface)
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(PokeTheme.statusGreen.opacity(0.6), lineWidth: 1))
             .cornerRadius(8)
+        case .error(let message):
+            HStack(spacing: 10) {
+                Text("Update error: \(message)")
+                    .font(.caption)
+                    .foregroundColor(PokeTheme.pokeRed)
+                    .lineLimit(2)
+                Spacer()
+                Button("Retry") { updater.checkForUpdates() }
+                    .font(.caption)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(PokeTheme.cardSurface)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(PokeTheme.pokeRed.opacity(0.6), lineWidth: 1))
+            .cornerRadius(8)
         default:
             EmptyView()
         }

@@ -31,7 +31,7 @@ import com.pokepad.remote.ui.theme.PokePalette
 import com.pokepad.remote.update.UpdateState
 import androidx.compose.runtime.getValue
 
-private const val POKEPAD_REPO_URL = "https://github.com/neel0210/PokePad"
+internal const val POKEPAD_REPO_URL = "https://github.com/neel0210/PokePad"
 
 @Composable
 fun AboutScreen(

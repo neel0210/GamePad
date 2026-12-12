@@ -81,12 +81,18 @@ public final class AppUpdater: ObservableObject {
                 case .relaunch(let appUrl):
                     status = .readyToRelaunch
                     let relaunch = Process()
-                    relaunch.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-                    relaunch.arguments = ["-n", appUrl.path]
+                    relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
+                    relaunch.arguments = [
+                        "-c",
+                        "sleep 0.6; /usr/bin/xattr -cr \"$1\" 2>/dev/null || true; /usr/bin/open -n \"$1\"",
+                        "_",
+                        appUrl.path
+                    ]
                     try? relaunch.run()
                     NSApplication.shared.terminate(nil)
                 }
             } catch {
+                HostLogger.shared.log("Update failed: \(error.localizedDescription)", level: .error)
                 status = .error(error.localizedDescription)
             }
         }
@@ -140,13 +146,30 @@ public final class AppUpdater: ObservableObject {
             throw NSError(domain: "AppUpdater", code: 2, userInfo: [NSLocalizedDescriptionKey: "PokePadHost.app missing in archive"])
         }
 
+        Self.clearQuarantine(at: extractedApp)
+
         if currentBundle.path.hasSuffix(".app"),
+           !currentBundle.path.contains("/AppTranslocation/"),
            fm.isWritableFile(atPath: currentBundle.deletingLastPathComponent().path) {
-            let backupUrl = currentBundle.deletingLastPathComponent().appendingPathComponent("PokePadHost.app.old")
+            let parentDir = currentBundle.deletingLastPathComponent()
+            let stagedNew = parentDir.appendingPathComponent(".PokePadHost.app.new")
+            let backupUrl = parentDir.appendingPathComponent("PokePadHost.app.old")
+            try? fm.removeItem(at: stagedNew)
             try? fm.removeItem(at: backupUrl)
-            try fm.moveItem(at: currentBundle, to: backupUrl)
-            try fm.moveItem(at: extractedApp, to: currentBundle)
-            try? fm.removeItem(at: backupUrl)
+            try fm.copyItem(at: extractedApp, to: stagedNew)
+            Self.clearQuarantine(at: stagedNew)
+            do {
+                try fm.moveItem(at: currentBundle, to: backupUrl)
+                try fm.moveItem(at: stagedNew, to: currentBundle)
+                try? fm.removeItem(at: backupUrl)
+            } catch {
+                if !fm.fileExists(atPath: currentBundle.path), fm.fileExists(atPath: backupUrl.path) {
+                    try? fm.moveItem(at: backupUrl, to: currentBundle)
+                }
+                try? fm.removeItem(at: stagedNew)
+                try? fm.removeItem(at: stageDir)
+                throw error
+            }
             try? fm.removeItem(at: stageDir)
             return .relaunch(currentBundle)
         } else {
@@ -154,10 +177,19 @@ public final class AppUpdater: ObservableObject {
             let dstApp = downloads.appendingPathComponent("PokePadHost.app")
             try? fm.removeItem(at: dstApp)
             try fm.moveItem(at: extractedApp, to: dstApp)
+            Self.clearQuarantine(at: dstApp)
             try? fm.removeItem(at: stageDir)
             _ = await MainActor.run { NSWorkspace.shared.activateFileViewerSelecting([dstApp]) }
             return .savedToDownloads
         }
+    }
+
+    nonisolated private static func clearQuarantine(at url: URL) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
+        p.arguments = ["-cr", url.path]
+        try? p.run()
+        p.waitUntilExit()
     }
 
     private func pickReleaseAsset(releases: [[String: Any]]) -> (label: String, sha: String, url: URL)? {

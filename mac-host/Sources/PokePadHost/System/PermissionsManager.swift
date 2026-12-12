@@ -9,13 +9,21 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
     private var pollTimer: Timer?
     private var appActiveObserver: NSObjectProtocol?
     private var tccObserver: NSObjectProtocol?
+    private var settledUntrusted = false
+    private var launchSettled = false
 
     public init() {
         let initial = Self.queryAccessibilityTrusted()
-        self.hasAccessibility = initial
+        self.hasAccessibility = true
+        self.launchSettled = initial
         setupObservers()
         if !initial {
-            startUntrustedPolling()
+            // Delay initial banner until WindowServer/TCC settles after app launch.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self else { return }
+                self.launchSettled = true
+                self.refresh()
+            }
         }
     }
 
@@ -34,17 +42,22 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
         let ax = Self.queryAccessibilityTrusted()
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            let wasGranted = self.hasAccessibility
-            if self.hasAccessibility != ax {
-                self.hasAccessibility = ax
-            }
             if ax {
+                self.launchSettled = true
+                if !self.hasAccessibility {
+                    self.hasAccessibility = true
+                }
                 self.stopPolling()
-                if !wasGranted {
+                if self.settledUntrusted {
+                    self.settledUntrusted = false
                     HostLogger.shared.log("Accessibility permission granted")
                     self.onAccessibilityGranted?()
                 }
-            } else {
+            } else if self.launchSettled {
+                if self.hasAccessibility {
+                    self.hasAccessibility = false
+                }
+                self.settledUntrusted = true
                 self.startUntrustedPolling()
             }
         }

@@ -4,10 +4,15 @@ import ServiceManagement
 
 public final class PowerAndLoginManager: ObservableObject {
     @Published public var launchAtLogin: Bool = false {
-        didSet { updateLaunchAtLogin(launchAtLogin) }
+        didSet {
+            if !isInitializing {
+                updateLaunchAtLogin(launchAtLogin)
+            }
+        }
     }
     @Published public var keepAwakeWhileConnected: Bool = true
 
+    private var isInitializing = true
     private var sleepAssertionID: IOPMAssertionID = 0
     private var isAssertionActive = false
 
@@ -15,10 +20,14 @@ public final class PowerAndLoginManager: ObservableObject {
         if #available(macOS 13.0, *) {
             launchAtLogin = SMAppService.mainApp.status == .enabled
         }
+        isInitializing = false
     }
 
     private func updateLaunchAtLogin(_ enabled: Bool) {
         guard #available(macOS 13.0, *) else { return }
+        let current = SMAppService.mainApp.status
+        if enabled && current == .enabled { return }
+        if !enabled && current == .notRegistered { return }
         do {
             if enabled {
                 try SMAppService.mainApp.register()
@@ -26,7 +35,15 @@ public final class PowerAndLoginManager: ObservableObject {
                 try SMAppService.mainApp.unregister()
             }
         } catch {
-            HostLogger.shared.log("Launch-at-login update failed: \(error.localizedDescription)", level: .warn)
+            let status = SMAppService.mainApp.status
+            if status == .requiresApproval {
+                HostLogger.shared.log("Launch at login requires approval in System Settings -> Login Items", level: .warn)
+            } else {
+                HostLogger.shared.log("Launch-at-login update failed: \(error.localizedDescription)", level: .warn)
+            }
+            isInitializing = true
+            launchAtLogin = (status == .enabled)
+            isInitializing = false
         }
     }
 
