@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   android-apk:
@@ -35,8 +35,10 @@ jobs:
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
+          set +x
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android-app/release.jks
+            chmod 600 android-app/release.jks
             echo "KEYSTORE_PATH=release.jks" >> "$GITHUB_ENV"
           fi
 
@@ -52,14 +54,23 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set +x
           chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleDebug
+          if [ -n "${KEYSTORE_PATH:-}" ]; then
+            ./gradlew testDebugUnitTest assembleRelease
+          else
+            ./gradlew testDebugUnitTest assembleDebug
+          fi
+
+      - name: Remove keystore from runner workspace
+        if: always()
+        run: rm -f android-app/release.jks
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v7
         with:
           name: pokepad-android-apk
-          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+          path: android-app/app/build/outputs/apk/*/*.apk
           if-no-files-found: error
 
   macos-app:
@@ -72,10 +83,32 @@ jobs:
         working-directory: mac-host
         run: swift test
 
+      - name: Import macOS signing cert (if configured)
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          set +x
+          if [ -n "${MACOS_CERT_P12_BASE64:-}" ]; then
+            KC_PATH="$RUNNER_TEMP/pokepad-signing.keychain-db"
+            KC_PASS="pokepad-ci-kc"
+            P12_PATH="$RUNNER_TEMP/cert.p12"
+            trap 'rm -f "$P12_PATH"' EXIT
+            echo "$MACOS_CERT_P12_BASE64" | base64 -d > "$P12_PATH"
+            chmod 600 "$P12_PATH"
+            security create-keychain -p "$KC_PASS" "$KC_PATH" >/dev/null
+            security set-keychain-settings -lut 21600 "$KC_PATH" >/dev/null
+            security unlock-keychain -p "$KC_PASS" "$KC_PATH" >/dev/null
+            security import "$P12_PATH" -k "$KC_PATH" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign >/dev/null
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC_PATH" >/dev/null
+            security list-keychains -d user -s "$KC_PATH" $(security list-keychains -d user | tr -d '"') >/dev/null
+          fi
+
       - name: Build & sign PokePadHost.app & DMG
         working-directory: mac-host
         env:
           POKEPAD_BUILD_SHA: ${{ github.sha }}
+          DEVELOPER_ID_APP: ${{ secrets.DEVELOPER_ID_APP }}
         run: |
           chmod +x scripts/build_dmg.sh
           ./scripts/build_dmg.sh --dmg
@@ -102,6 +135,8 @@ jobs:
         working-directory: host-rs
         env:
           POKEPAD_BUILD_SHA: ${{ github.sha }}
+          DEVELOPER_ID_APP: ${{ secrets.DEVELOPER_ID_APP }}
+          RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=.
         run: |
           SHA_SHORT="${GITHUB_SHA:0:7}"
           cargo test
@@ -139,8 +174,16 @@ jobs:
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           PLIST
-          codesign --force --deep --sign - dist/PokePadHost-RS.app
+          strip -x dist/PokePadHost-RS.app/Contents/MacOS/pokepad-host 2>/dev/null || true
+          SIGN_ID="${DEVELOPER_ID_APP:--}"
+          codesign --force --deep --sign "$SIGN_ID" dist/PokePadHost-RS.app
           ditto -c -k --keepParent dist/PokePadHost-RS.app dist/PokePadHost-RS-macOS.zip
+
+      - name: Clean up temporary signing keychain
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/pokepad-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/pokepad-signing.keychain-db"
 
       - name: Upload macOS Rust App
         uses: actions/upload-artifact@v7
@@ -165,6 +208,7 @@ jobs:
         working-directory: host-rs
         env:
           POKEPAD_BUILD_SHA: ${{ github.sha }}
+          RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=.
         run: |
           cargo test
           cargo build --release
@@ -181,6 +225,8 @@ jobs:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
     needs: [android-apk, macos-app, windows-exe]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -202,7 +248,7 @@ jobs:
             Continuous build from `${{ github.ref_name }}`
             commit:${{ github.sha }}
           files: |
-            artifacts/pokepad-android-apk/app-debug.apk
+            artifacts/pokepad-android-apk/**/*.apk
             artifacts/pokepad-macos-app/PokePadHost-macOS.zip
             artifacts/pokepad-macos-app/PokePadHost.dmg
             artifacts/pokepad-macos-rust-app/PokePadHost-RS-macOS.zip

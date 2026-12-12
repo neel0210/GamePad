@@ -18,6 +18,7 @@ rm -rf "$DIST_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/PokePadHost"
 chmod +x "$MACOS_DIR/PokePadHost"
+strip -x "$MACOS_DIR/PokePadHost" 2>/dev/null || true
 
 ICON_PNG="$(dirname "$MAC_HOST_DIR")/host-rs/assets/icon.png"
 if [[ -f "$ICON_PNG" ]] && command -v iconutil >/dev/null 2>&1; then
@@ -77,11 +78,15 @@ SIGN_IDENTITY="${SIGNING_IDENTITY:-${DEVELOPER_ID_APP:-}}"
 if [[ -z "$SIGN_IDENTITY" ]] && command -v security >/dev/null 2>&1; then
   if security find-identity -v -p codesigning 2>/dev/null | grep -q "PokePad Local Sign"; then
     SIGN_IDENTITY="PokePad Local Sign"
+  else
+    SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application|Apple Development/{print $2; exit}')"
   fi
 fi
 
-if [[ -n "$SIGN_IDENTITY" ]]; then
+if [[ "$SIGN_IDENTITY" == Developer\ ID\ Application* ]]; then
   codesign --force --options runtime --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+elif [[ -n "$SIGN_IDENTITY" ]]; then
+  codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
 else
   codesign --force --deep --sign - "$APP_BUNDLE"
 fi
