@@ -99,6 +99,7 @@ struct PokePadHostApp {
     log_errors_only: bool,
     dark_titlebar_applied: bool,
     last_clipboard_seq: u64,
+    ax_trusted: bool,
     update_state: Arc<Mutex<updater::UpdateState>>,
 }
 
@@ -117,6 +118,11 @@ impl PokePadHostApp {
             log_errors_only: false,
             dark_titlebar_applied: false,
             last_clipboard_seq: 0,
+            ax_trusted: if cfg!(target_os = "macos") {
+                crate::input::is_accessibility_trusted()
+            } else {
+                true
+            },
             update_state,
         }
     }
@@ -188,6 +194,20 @@ impl eframe::App for PokePadHostApp {
             }
         }
 
+        if cfg!(target_os = "macos") {
+            let trusted_now = crate::input::is_accessibility_trusted();
+            if !self.ax_trusted && trusted_now {
+                let mut st = self.shared.lock().unwrap();
+                st.reinit_injector = true;
+                st.wake_udp();
+                st.push_log("Accessibility permission granted".to_string());
+            }
+            self.ax_trusted = trusted_now;
+            if !self.ax_trusted {
+                ctx.request_repaint_after(Duration::from_millis(850));
+            }
+        }
+
         // Battery-friendly adaptive redraw: event-driven wakeup via ui_ctx on Standby (0 Hz),
         // slow 1.5s status tick when idle-connected, 200ms only during live input.
         if snap.recently_active {
@@ -223,7 +243,7 @@ impl eframe::App for PokePadHostApp {
             )
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    if cfg!(target_os = "macos") && !crate::input::is_accessibility_trusted() {
+                    if cfg!(target_os = "macos") && !self.ax_trusted {
                         self.show_accessibility_banner(ui);
                         ui.add_space(16.0);
                     }
@@ -303,6 +323,10 @@ impl eframe::App for PokePadHostApp {
                     });
                 });
         }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        crate::network::send_disconnect_notice(&self.shared);
     }
 }
 
@@ -520,15 +544,9 @@ impl PokePadHostApp {
                 )
                 .clicked()
             {
+                crate::network::send_disconnect_notice(&self.shared);
                 let mut st = self.shared.lock().unwrap();
-                st.session_key = None;
-                st.connected_peer = None;
-                st.connected_device_name = None;
-                st.connected_port = None;
-                st.paired_at = None;
-                st.last_buttons = 0;
-                st.last_gamepad = Default::default();
-                st.push_log("Session disconnected".to_string());
+                st.disconnect_session("Session disconnected");
             }
         });
 

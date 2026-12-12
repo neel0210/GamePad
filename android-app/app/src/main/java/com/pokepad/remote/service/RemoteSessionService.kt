@@ -44,6 +44,11 @@ class RemoteSessionService : Service() {
 
         private val _activeHostName = MutableStateFlow<String?>(null)
         val activeHostName: StateFlow<String?> = _activeHostName.asStateFlow()
+
+        fun markDisconnected() {
+            _state.value = ConnectionState.DISCONNECTED
+            _activeHostName.value = null
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -125,7 +130,6 @@ class RemoteSessionService : Service() {
             override fun onAvailable(network: Network) {
                 if (_state.value == ConnectionState.RECONNECTING) {
                     reconnectJob?.cancel()
-                    _state.value = ConnectionState.CONNECTED
                 }
             }
         }

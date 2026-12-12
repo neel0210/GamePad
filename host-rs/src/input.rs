@@ -63,6 +63,12 @@ mod mac_native {
         fn AXIsProcessTrusted() -> bool;
         fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
         static kAXTrustedCheckOptionPrompt: *const c_void;
+        fn AXUIElementCreateSystemWide() -> *const c_void;
+        fn AXUIElementCopyAttributeValue(
+            element: *const c_void,
+            attribute: *const c_void,
+            value: *mut *const c_void,
+        ) -> i32;
 
         fn CGEventSourceCreate(state_id: u32) -> *const c_void;
         fn CGEventCreateKeyboardEvent(
@@ -94,6 +100,12 @@ mod mac_native {
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {
         static kCFBooleanTrue: *const c_void;
+        static kCFBooleanFalse: *const c_void;
+        fn CFStringCreateWithCString(
+            alloc: *const c_void,
+            c_str: *const std::ffi::c_char,
+            encoding: u32,
+        ) -> *const c_void;
         fn CFDictionaryCreate(
             allocator: *const c_void,
             keys: *const *const c_void,
@@ -131,8 +143,51 @@ mod mac_native {
     const K_CG_MOUSE_EVENT_DELTA_Y: u32 = 5;
     const K_CG_SCROLL_EVENT_UNIT_LINE: u32 = 1;
 
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+
     pub fn is_trusted() -> bool {
-        unsafe { AXIsProcessTrusted() }
+        unsafe {
+            let keys = [kAXTrustedCheckOptionPrompt];
+            let values = [kCFBooleanFalse];
+            let dict = CFDictionaryCreate(
+                ptr::null(),
+                keys.as_ptr(),
+                values.as_ptr(),
+                1,
+                ptr::null(),
+                ptr::null(),
+            );
+            let live = AXIsProcessTrustedWithOptions(dict);
+            if !dict.is_null() {
+                CFRelease(dict);
+            }
+            if live || AXIsProcessTrusted() {
+                return true;
+            }
+            let sys = AXUIElementCreateSystemWide();
+            if sys.is_null() {
+                return false;
+            }
+            let attr = CFStringCreateWithCString(
+                ptr::null(),
+                c"AXFocusedApplication".as_ptr(),
+                K_CF_STRING_ENCODING_UTF8,
+            );
+            let mut focused: *const c_void = ptr::null();
+            let err = if !attr.is_null() {
+                AXUIElementCopyAttributeValue(sys, attr, &mut focused)
+            } else {
+                -1
+            };
+            if !attr.is_null() {
+                CFRelease(attr);
+            }
+            CFRelease(sys);
+            if !focused.is_null() {
+                CFRelease(focused);
+            }
+            err == 0 && !focused.is_null()
+        }
     }
 
     pub fn prompt_if_needed() -> bool {

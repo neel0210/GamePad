@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,7 +12,7 @@ use crate::input::{compose_effective_buttons, InputInjector, KeymapProfile, Mous
 use crate::protocol::{
     GamepadState, PacketHeader, CH_CONTROL, CH_INPUT, FLAG_ENCRYPTED, HEADER_SIZE,
     INPUT_GAMEPAD_STATE, INPUT_MOUSE_EVENT, MSG_CLIPBOARD_SYNC, MSG_CLOCK_SYNC_PING,
-    MSG_CLOCK_SYNC_PONG, MSG_PAIR_CHALLENGE, MSG_PAIR_REQUEST, MSG_PAIR_RESULT,
+    MSG_CLOCK_SYNC_PONG, MSG_DISCONNECT, MSG_PAIR_CHALLENGE, MSG_PAIR_REQUEST, MSG_PAIR_RESULT,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +37,7 @@ pub struct SharedHostState {
     pub connected_peer: Option<String>,
     pub connected_device_name: Option<String>,
     pub connected_port: Option<u16>,
+    pub last_peer_addr: Option<SocketAddr>,
     pub peer_names: HashMap<String, String>,
     pub ui_ctx: Option<eframe::egui::Context>,
     pub paired_at: Option<Instant>,
@@ -87,6 +88,7 @@ impl SharedHostState {
             connected_peer: None,
             connected_device_name: None,
             connected_port: None,
+            last_peer_addr: None,
             peer_names: HashMap::new(),
             ui_ctx: None,
             paired_at: None,
@@ -148,11 +150,14 @@ impl SharedHostState {
         }
     }
 
-    pub fn record_packet(&mut self, peer_ip: String, peer_port: u16, len: usize) {
+    pub fn record_packet(&mut self, addr: SocketAddr, len: usize) {
         let now = Instant::now();
+        let peer_ip = addr.ip().to_string();
+        let peer_port = addr.port();
         self.packet_count += 1;
         self.bytes_received += len as u64;
         self.last_seen = Some(now);
+        self.last_peer_addr = Some(addr);
         if peer_port > 0 {
             self.connected_port = Some(peer_port);
         }
@@ -173,6 +178,20 @@ impl SharedHostState {
             self.push_log(format!("Connection resumed from {peer_ip}"));
         }
         self.notify_ui();
+    }
+
+    pub fn disconnect_session(&mut self, reason: &str) {
+        self.session_key = None;
+        self.connected_peer = None;
+        self.connected_device_name = None;
+        self.connected_port = None;
+        self.last_peer_addr = None;
+        self.paired_at = None;
+        self.last_seen = None;
+        self.last_input_at = None;
+        self.last_buttons = 0;
+        self.last_gamepad = GamepadState::default();
+        self.push_log(reason.to_string());
     }
 
     pub fn qr_uri(&self) -> String {
@@ -304,6 +323,7 @@ fn handle_tcp_client(mut stream: TcpStream, shared: Arc<Mutex<SharedHostState>>)
         st.connected_peer = Some(peer.clone());
         st.connected_device_name = Some(resolved_name.clone());
         st.connected_port = None;
+        st.last_peer_addr = None;
         st.peer_names.insert(peer.clone(), resolved_name.clone());
         st.paired_at = Some(now);
         st.last_seen = Some(now);
@@ -412,7 +432,6 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
         }
         let Ok(hdr) = PacketHeader::decode(&buf[..len]) else { continue };
         let peer_ip = addr.ip().to_string();
-        let peer_port = addr.port();
 
         let payload = if (hdr.flags & FLAG_ENCRYPTED) != 0 {
             let Some(key) = session_key else {
@@ -456,7 +475,7 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
                         st.last_input_at = Some(Instant::now());
                     }
                     st.input_packets += 1;
-                    st.record_packet(peer_ip, peer_port, len);
+                    st.record_packet(addr, len);
                 }
             } else if hdr.msg_type == INPUT_MOUSE_EVENT && payload.len() >= 10 {
                 let dx = i16::from_be_bytes([payload[2], payload[3]]);
@@ -480,8 +499,12 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
                 st.last_mouse_dx = dx;
                 st.last_mouse_dy = dy;
                 st.last_mouse_at = Some(Instant::now());
-                st.record_packet(peer_ip, peer_port, len);
+                st.record_packet(addr, len);
             }
+        } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_DISCONNECT {
+            injector.apply_gamepad_state(GamepadState::default(), inj_enabled, profile);
+            let mut st = shared.lock().unwrap();
+            st.disconnect_session("Remote device disconnected");
         } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_CLIPBOARD_SYNC && !payload.is_empty() {
             if let Ok(text) = std::str::from_utf8(&payload) {
                 let mut st = shared.lock().unwrap();
@@ -493,7 +516,7 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
             {
                 let mut st = shared.lock().unwrap();
                 st.ping_packets += 1;
-                st.record_packet(peer_ip, peer_port, len);
+                st.record_packet(addr, len);
             }
             let t1 = u64::from_be_bytes(payload[0..8].try_into().unwrap());
             let t2 = start_instant.elapsed().as_micros() as u64;
@@ -526,5 +549,38 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
             }
             let _ = sock.send_to(&wire, addr);
         }
+    }
+}
+
+pub fn send_disconnect_notice(shared: &Arc<Mutex<SharedHostState>>) {
+    let (peer, session_key) = {
+        let st = shared.lock().unwrap();
+        (st.last_peer_addr, st.session_key)
+    };
+    let Some(addr) = peer else { return };
+    let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else { return };
+
+    let flags = if session_key.is_some() { FLAG_ENCRYPTED } else { 0 };
+    let seq = 900_000u64;
+    let hdr = PacketHeader {
+        channel: CH_CONTROL,
+        msg_type: MSG_DISCONNECT,
+        flags,
+        sequence: seq,
+        timestamp_us: 0,
+        payload_len: 0,
+    }
+    .encode();
+
+    let mut wire = Vec::with_capacity(48);
+    wire.extend_from_slice(&hdr);
+    if let Some(key) = session_key {
+        let nonce = build_nonce(CH_CONTROL, 0x02, seq);
+        if let Ok(ct) = encrypt(&key, &nonce, &[], &hdr) {
+            wire.extend_from_slice(&ct);
+        }
+    }
+    for _ in 0..3 {
+        let _ = sock.send_to(&wire, addr);
     }
 }

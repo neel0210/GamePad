@@ -77,6 +77,7 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     public let updater = AppUpdater()
 
     private var hotkeyMonitor: Any?
+    private var termObserver: NSObjectProtocol?
     private var healthTimer: Timer?
     private var prevPacketCount: UInt64 = 0
     private var lastInputSeq: UInt64 = 0
@@ -92,6 +93,17 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
         installEmergencyHotkey()
         startHealthTimer()
         wireNetworkCallbacks()
+        permissions.onAccessibilityGranted = { [weak self] in
+            guard let self else { return }
+            self.inputInjector.isAuthenticatedSessionActive = (self.connectedDeviceId != nil)
+        }
+        termObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.advertiser.sendDisconnectNotice()
+        }
         startHost()
         Task { @MainActor [weak self] in
             self?.updater.checkForUpdates()
@@ -195,6 +207,9 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
                 HostLogger.shared.log("Synced \(text.count) chars to Mac clipboard")
             }
         }
+        advertiser.onPeerDisconnected = { [weak self] in
+            self?.disconnectSession(sendNotice: false, reason: "Remote device disconnected")
+        }
         advertiser.onDecryptError = { [weak self] peerIp in
             guard let self else { return }
             DispatchQueue.main.async {
@@ -279,7 +294,10 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
         HostLogger.shared.log("Revoked paired device \(id)")
     }
 
-    public func disconnectSession() {
+    public func disconnectSession(sendNotice: Bool = true, reason: String = "Session disconnected") {
+        if sendNotice {
+            advertiser.sendDisconnectNotice()
+        }
         advertiser.clearSessionKey()
         inputInjector.isAuthenticatedSessionActive = false
         inputInjector.releaseAllKeys()
@@ -304,7 +322,7 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
             self.timedOutLogged = false
             self.unpairedWarned = false
         }
-        HostLogger.shared.log("Session disconnected")
+        HostLogger.shared.log(reason)
     }
 
     public func recordGamepadInput(_ state: GamepadState, sequence: UInt64 = 0) {
@@ -348,6 +366,7 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     }
 
     public func emergencyDisconnect() {
+        advertiser.sendDisconnectNotice()
         inputInjector.isAuthenticatedSessionActive = false
         inputInjector.releaseAllKeys()
         powerLogin.setConnected(false)
@@ -420,10 +439,13 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
         }
     }
 
-    deinit {
+        deinit {
         healthTimer?.invalidate()
         if let hotkeyMonitor {
             NSEvent.removeMonitor(hotkeyMonitor)
+        }
+        if let termObserver {
+            NotificationCenter.default.removeObserver(termObserver)
         }
     }
 
@@ -438,6 +460,7 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     }
 
     public func stopHost() {
+        advertiser.sendDisconnectNotice()
         Task {
             await captureService.stopCapture()
             videoEncoder.teardown()

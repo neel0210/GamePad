@@ -2,21 +2,57 @@ import AppKit
 import ApplicationServices
 import Foundation
 
-public final class PermissionsManager: ObservableObject {
+public final class PermissionsManager: ObservableObject, @unchecked Sendable {
     @Published public private(set) var hasAccessibility = false
+    public var onAccessibilityGranted: (() -> Void)?
+
+    private var pollTimer: Timer?
+    private var appActiveObserver: NSObjectProtocol?
+    private var tccObserver: NSObjectProtocol?
 
     public init() {
-        refresh()
+        let initial = Self.queryAccessibilityTrusted()
+        self.hasAccessibility = initial
+        setupObservers()
+        if !initial {
+            startUntrustedPolling()
+        }
+    }
+
+    deinit {
+        stopPolling()
+        if let appActiveObserver {
+            NotificationCenter.default.removeObserver(appActiveObserver)
+        }
+        if let tccObserver {
+            DistributedNotificationCenter.default().removeObserver(tccObserver)
+        }
     }
 
     @discardableResult
     public func refresh(logResult: Bool = false) -> Bool {
-        let ax = AXIsProcessTrusted()
-        DispatchQueue.main.async {
-            self.hasAccessibility = ax
+        let ax = Self.queryAccessibilityTrusted()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let wasGranted = self.hasAccessibility
+            if self.hasAccessibility != ax {
+                self.hasAccessibility = ax
+            }
+            if ax {
+                self.stopPolling()
+                if !wasGranted {
+                    HostLogger.shared.log("Accessibility permission granted")
+                    self.onAccessibilityGranted?()
+                }
+            } else {
+                self.startUntrustedPolling()
+            }
         }
         if logResult {
-            HostLogger.shared.log(ax ? "Accessibility verified: GRANTED" : "Accessibility verified: NOT GRANTED", level: ax ? .info : .warn)
+            HostLogger.shared.log(
+                ax ? "Accessibility verified: GRANTED" : "Accessibility verified: NOT GRANTED",
+                level: ax ? .info : .warn
+            )
         }
         return ax
     }
@@ -25,6 +61,7 @@ public final class PermissionsManager: ObservableObject {
         let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(opts)
         openPrivacyPane("Privacy_Accessibility")
+        startUntrustedPolling()
         refresh()
     }
 
@@ -38,6 +75,7 @@ public final class PermissionsManager: ObservableObject {
         }
         HostLogger.shared.log("Reset old Accessibility TCC entries; re-enable in Settings", level: .warn)
         openPrivacyPane("Privacy_Accessibility")
+        startUntrustedPolling()
         refresh()
     }
 
@@ -49,5 +87,68 @@ public final class PermissionsManager: ObservableObject {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    private func setupObservers() {
+        appActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.refresh()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                self?.refresh()
+            }
+        }
+
+        tccObserver = DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name("com.apple.accessibility.api"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.refresh()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.refresh()
+            }
+        }
+    }
+
+    private func startUntrustedPolling() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.pollTimer == nil, !self.hasAccessibility else { return }
+            let timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                self?.refresh()
+            }
+            timer.tolerance = 0.25
+            self.pollTimer = timer
+        }
+    }
+
+    private func stopPolling() {
+        if Thread.isMainThread {
+            pollTimer?.invalidate()
+            pollTimer = nil
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.pollTimer?.invalidate()
+                self?.pollTimer = nil
+            }
+        }
+    }
+
+    private static func queryAccessibilityTrusted() -> Bool {
+        let noPrompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false] as CFDictionary
+        if AXIsProcessTrustedWithOptions(noPrompt) || AXIsProcessTrusted() {
+            return true
+        }
+        var focused: CFTypeRef?
+        let err = AXUIElementCopyAttributeValue(
+            AXUIElementCreateSystemWide(),
+            kAXFocusedApplicationAttribute as CFString,
+            &focused
+        )
+        return err == .success && focused != nil
     }
 }

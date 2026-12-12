@@ -41,7 +41,11 @@ struct PokePadHostApp: App {
 
     var body: some Scene {
         Window("PokePad Host", id: "main") {
-            MainHostWindowView(controller: controller, selectedTab: $selectedTab)
+            MainHostWindowView(
+                controller: controller,
+                permissions: controller.permissions,
+                selectedTab: $selectedTab
+            )
                 .frame(minWidth: 400, minHeight: 480)
                 .preferredColorScheme(.dark)
         }
@@ -63,6 +67,7 @@ struct PokePadHostApp: App {
 
 struct MainHostWindowView: View {
     @ObservedObject var controller: HostController
+    @ObservedObject var permissions: PermissionsManager
     @Binding var selectedTab: HostTab
 
     var body: some View {
@@ -74,8 +79,8 @@ struct MainHostWindowView: View {
                 .overlay(Rectangle().frame(height: 1).foregroundColor(PokeTheme.cardBorder), alignment: .bottom)
 
             VStack(spacing: 16) {
-                if !controller.permissions.hasAccessibility {
-                    PermissionsBannerView(permissions: controller.permissions)
+                if !permissions.hasAccessibility {
+                    PermissionsBannerView(permissions: permissions)
                 }
                 UpdateBannerView(updater: controller.updater)
 
@@ -997,25 +1002,25 @@ struct PermissionsBannerView: View {
     @ObservedObject var permissions: PermissionsManager
 
     var body: some View {
-        HStack(spacing: 10) {
-            Text("Accessibility permission required for input.")
-                .font(.caption)
-                .foregroundColor(PokeTheme.pokeAmber)
-            if !permissions.hasAccessibility {
+        if !permissions.hasAccessibility {
+            HStack(spacing: 10) {
+                Text("Accessibility permission required for input.")
+                    .font(.caption)
+                    .foregroundColor(PokeTheme.pokeAmber)
                 Button("Grant access") { permissions.requestAccessibility() }
                     .font(.caption)
+                Spacer()
+                Button("Reset entries") { permissions.resetOldAccessibilityEntries() }
+                    .font(.caption)
+                Button("Refresh") { permissions.refresh(logResult: true) }
+                    .font(.caption)
             }
-            Spacer()
-            Button("Reset entries") { permissions.resetOldAccessibilityEntries() }
-                .font(.caption)
-            Button("Refresh") { permissions.refresh(logResult: true) }
-                .font(.caption)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(PokeTheme.cardSurface)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(PokeTheme.pokeAmber.opacity(0.6), lineWidth: 1))
+            .cornerRadius(8)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(PokeTheme.cardSurface)
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(PokeTheme.pokeAmber.opacity(0.6), lineWidth: 1))
-        .cornerRadius(8)
     }
 }
 

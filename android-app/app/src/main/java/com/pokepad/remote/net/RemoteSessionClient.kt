@@ -63,6 +63,10 @@ class RemoteSessionClient @Inject constructor(
     @Volatile private var lastInputSentMs = 0L
     @Volatile private var lastPongMs = 0L
     @Volatile private var sessionStartedMs = 0L
+    @Volatile private var sessionGeneration = 0L
+    @Volatile private var disconnectedGen = -1L
+
+    var onHostDisconnected: ((String) -> Unit)? = null
 
     suspend fun pairWithHost(
         address: String,
@@ -139,7 +143,8 @@ class RemoteSessionClient @Inject constructor(
         trustedKeyBase64: String?,
         onVideoFrame: (ByteArray, Long, Boolean) -> Unit
     ) {
-        stopSession()
+        stopSession(sendNotice = false)
+        val gen = ++sessionGeneration
         scope.launch {
             runCatching {
                 val addr = InetAddress.getByName(host.address)
@@ -164,16 +169,16 @@ class RemoteSessionClient @Inject constructor(
                 rxJob = scope.launch {
                     val buf = ByteArray(1500)
                     val pkt = DatagramPacket(buf, buf.size)
-                    while (isActive) {
+                    while (isActive && sessionGeneration == gen) {
                         val ok = runCatching { sock.receive(pkt) }.isSuccess
                         if (!ok) continue
-                        handleIncomingUdp(pkt.data, pkt.length, reassembler)
+                        handleIncomingUdp(gen, pkt.data, pkt.length, reassembler)
                     }
                 }
 
                 pingJob = scope.launch {
                     var tick = 0
-                    while (isActive) {
+                    while (isActive && sessionGeneration == gen) {
                         if (tick % 4 == 0) {
                             sendClockSyncPing()
                         }
@@ -181,14 +186,23 @@ class RemoteSessionClient @Inject constructor(
                         if (nowMs - lastInputSentMs >= 250L) {
                             sendGamepad(lastGamepadState)
                         }
-                        val alive = if (lastPongMs > 0L) (nowMs - lastPongMs) <= 4500L else (nowMs - sessionStartedMs) <= 3000L
+                        val alive = if (lastPongMs > 0L) {
+                            (nowMs - lastPongMs) <= 3000L
+                        } else {
+                            (nowMs - sessionStartedMs) <= 3500L
+                        }
                         latencyTracker.setHostAlive(alive)
+                        if (!alive) {
+                            signalHostDisconnected(gen, "Host disconnected or unreachable")
+                            break
+                        }
                         tick++
                         delay(250L)
                     }
                 }
             }.onFailure {
                 Log.e(TAG, "Failed to start UDP session: ${it.message}")
+                signalHostDisconnected(gen, "Failed to reach host")
             }
         }
     }
@@ -290,7 +304,7 @@ class RemoteSessionClient @Inject constructor(
         runCatching { sock.send(DatagramPacket(wire, wire.size, addr, port)) }
     }
 
-    private fun handleIncomingUdp(data: ByteArray, length: Int, reassembler: FrameReassembler) {
+    private fun handleIncomingUdp(gen: Long, data: ByteArray, length: Int, reassembler: FrameReassembler) {
         if (length < ProtocolConstants.HEADER_SIZE) return
         val hdr = runCatching { PacketHeader.readFrom(ByteBuffer.wrap(data, 0, length)) }.getOrNull() ?: return
         val isEnc = (hdr.flags.toInt() and ProtocolConstants.FLAG_ENCRYPTED.toInt()) != 0
@@ -305,13 +319,19 @@ class RemoteSessionClient @Inject constructor(
         }
 
         when (hdr.channel) {
-            Channel.CONTROL -> if (hdr.msgType == ControlMsg.CLOCK_SYNC_PONG && payload.size >= ClockSyncPong.SIZE) {
-                val pong = ClockSyncPong.readFrom(ByteBuffer.wrap(payload))
-                val t4 = System.nanoTime() / 1000L
-                val rttMs = (pong.computeRttUs(t4).coerceAtLeast(0L)) / 1000f
-                lastPongMs = System.currentTimeMillis()
-                latencyTracker.setHostAlive(true)
-                latencyTracker.recordRtt(TransportType.WIFI, rttMs)
+            Channel.CONTROL -> when (hdr.msgType) {
+                ControlMsg.CLOCK_SYNC_PONG -> if (payload.size >= ClockSyncPong.SIZE) {
+                    val pong = ClockSyncPong.readFrom(ByteBuffer.wrap(payload))
+                    val t4 = System.nanoTime() / 1000L
+                    val rttMs = (pong.computeRttUs(t4).coerceAtLeast(0L)) / 1000f
+                    lastPongMs = System.currentTimeMillis()
+                    latencyTracker.setHostAlive(true)
+                    latencyTracker.recordRtt(TransportType.WIFI, rttMs)
+                }
+                ControlMsg.DISCONNECT -> {
+                    Log.i(TAG, "Received DISCONNECT from host")
+                    signalHostDisconnected(gen, "Disconnected by host")
+                }
             }
             Channel.VIDEO -> if (payload.size > VideoChunkHeader.SIZE) {
                 val bb = ByteBuffer.wrap(payload)
@@ -356,11 +376,50 @@ class RemoteSessionClient @Inject constructor(
         return hdr to payload
     }
 
-    fun stopSession() {
+    private fun signalHostDisconnected(gen: Long, reason: String) {
+        if (sessionGeneration != gen || disconnectedGen == gen) return
+        disconnectedGen = gen
+        stopSession(sendNotice = false)
+        onHostDisconnected?.invoke(reason)
+    }
+
+    private fun buildProtectedUdpBytes(plainPacket: ByteArray, key: ByteArray?): ByteArray {
+        if (key == null) return plainPacket
+        val hdrBytes = plainPacket.copyOfRange(0, ProtocolConstants.HEADER_SIZE)
+        hdrBytes[5] = (hdrBytes[5].toInt() or ProtocolConstants.FLAG_ENCRYPTED.toInt()).toByte()
+        val hdr = PacketHeader.readFrom(ByteBuffer.wrap(hdrBytes))
+        val pt = plainPacket.copyOfRange(ProtocolConstants.HEADER_SIZE, plainPacket.size)
+        val nonce = CryptoEngine.buildNonce(hdr.channel.id, CryptoEngine.DIRECTION_PHONE_TO_MAC, hdr.sequence)
+        val ct = CryptoEngine.encrypt(key, nonce, pt, hdrBytes)
+        return hdrBytes + ct
+    }
+
+    fun stopSession(sendNotice: Boolean = true) {
+        sessionGeneration++
         rxJob?.cancel()
         pingJob?.cancel()
-        runCatching { udpSocket?.close() }
+        val sock = udpSocket
+        val addr = hostAddress
+        val port = hostPort
+        val key = sessionKey
         udpSocket = null
         hostAddress = null
+        sessionKey = null
+        if (sock != null) {
+            scope.launch(inputDispatcher) {
+                if (sendNotice && addr != null) {
+                    val seq = ++controlSeq
+                    val nowUs = System.nanoTime() / 1000L
+                    val hdr = PacketHeader(Channel.CONTROL, ControlMsg.DISCONNECT, 0, seq, nowUs, 0)
+                    val bb = ByteBuffer.allocate(ProtocolConstants.HEADER_SIZE).order(ByteOrder.BIG_ENDIAN)
+                    hdr.writeTo(bb)
+                    val wire = buildProtectedUdpBytes(bb.array(), key)
+                    repeat(2) {
+                        runCatching { sock.send(DatagramPacket(wire, wire.size, addr, port)) }
+                    }
+                }
+                runCatching { sock.close() }
+            }
+        }
     }
 }

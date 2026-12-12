@@ -98,6 +98,9 @@ class MainViewModel @Inject constructor(
     val connectionError: StateFlow<String?> = _connectionError.asStateFlow()
 
     init {
+        sessionClient.onHostDisconnected = { reason ->
+            handleRemoteDisconnect(reason)
+        }
         checkForUpdates()
     }
 
@@ -273,12 +276,22 @@ class MainViewModel @Inject constructor(
         connectToHost(match)
     }
 
-    fun disconnect() {
-        sessionClient.stopSession()
+    private fun handleRemoteDisconnect(reason: String) {
+        RemoteSessionService.markDisconnected()
         val intent = Intent(context, RemoteSessionService::class.java).apply {
             action = RemoteSessionService.ACTION_STOP
         }
-        context.startService(intent)
+        runCatching { context.startService(intent) }
+        _connectionError.value = reason
+    }
+
+    fun disconnect() {
+        RemoteSessionService.markDisconnected()
+        sessionClient.stopSession(sendNotice = true)
+        val intent = Intent(context, RemoteSessionService::class.java).apply {
+            action = RemoteSessionService.ACTION_STOP
+        }
+        runCatching { context.startService(intent) }
     }
 
     fun triggerHaptic(type: HapticType = HapticType.FACE) {

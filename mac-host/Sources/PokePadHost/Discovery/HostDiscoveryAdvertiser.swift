@@ -20,6 +20,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     public var onMouseInput: ((UInt8, UInt8, Int16, Int16, Int16, Int16, String, UInt16) -> Void)?
     public var onClockPing: ((String, UInt16) -> Void)?
     public var onClipboardSync: ((String) -> Void)?
+    public var onPeerDisconnected: (() -> Void)?
     public var onDecryptError: ((String) -> Void)?
 
     public override init() {
@@ -35,6 +36,8 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     private var activePin: String = ""
     private var udpSocketFd: Int32 = -1
     private var udpRunning = false
+    private var lastPeerAddrData: Data?
+    private var txControlSeq: UInt64 = 100
     private let startTimeNs = DispatchTime.now().uptimeNanoseconds
 
     public func start(port: UInt16 = 47890, hostName: String = Host.current().localizedName ?? "Mac") {
@@ -57,7 +60,50 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     public func clearSessionKey() {
         stateLock.lock()
         activeSessionKey = nil
+        lastPeerAddrData = nil
         stateLock.unlock()
+    }
+
+    public func sendDisconnectNotice() {
+        stateLock.lock()
+        let fd = udpSocketFd
+        let key = activeSessionKey
+        let peerData = lastPeerAddrData
+        txControlSeq &+= 1
+        let seq = txControlSeq
+        stateLock.unlock()
+
+        guard fd >= 0, let peerData, peerData.count == MemoryLayout<sockaddr_storage>.size else { return }
+        let ts = (DispatchTime.now().uptimeNanoseconds - startTimeNs) / 1000
+        let flags: UInt8 = key != nil ? ProtocolConstants.flagEncrypted : 0
+        let hdr = PacketHeader(
+            channel: .control,
+            msgType: ControlMsg.disconnect,
+            flags: flags,
+            sequence: seq,
+            timestampUs: ts,
+            payloadLen: 0
+        ).encode()
+        var wire = Data(capacity: 48)
+        wire.append(hdr)
+        if let key,
+           let nonce = try? CryptoEngine.buildNonce(channel: .control, direction: .macToPhone, sequence: seq),
+           let sealed = try? CryptoEngine.encrypt(key: key, nonce: nonce, plaintext: Data(), aad: hdr) {
+            wire.append(sealed)
+        }
+        let addrLen = peerData.withUnsafeBytes { raw -> socklen_t in
+            guard let ss = raw.bindMemory(to: sockaddr_storage.self).baseAddress else { return 0 }
+            return socklen_t(ss.pointee.ss_len)
+        }
+        guard addrLen > 0 else { return }
+        for _ in 0..<3 {
+            _ = wire.withUnsafeBytes { rawWire in
+                peerData.withUnsafeBytes { rawAddr in
+                    guard let sa = rawAddr.bindMemory(to: sockaddr.self).baseAddress else { return -1 }
+                    return sendto(fd, rawWire.baseAddress, wire.count, 0, sa, addrLen)
+                }
+            }
+        }
     }
 
     public func regeneratePairingCode(hostName: String = Host.current().localizedName ?? "Mac") {
@@ -342,6 +388,11 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                 payload = Data(pktData.dropFirst(ProtocolConstants.headerSize))
             }
 
+            let peerStorageData = withUnsafeBytes(of: srcAddr) { Data($0) }
+            stateLock.lock()
+            lastPeerAddrData = peerStorageData
+            stateLock.unlock()
+
             if hdr.channel == .input {
                 if hdr.msgType == InputMsg.gamepadState, let gp = try? GamepadState.decode(from: payload) {
                     onGamepadInput?(gp, hdr.sequence, peerIp, peerPort)
@@ -354,6 +405,8 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                     let sy = Int16(bitPattern: payload.readBigEndian(at: 8))
                     onMouseInput?(action, button, dx, dy, sx, sy, peerIp, peerPort)
                 }
+            } else if hdr.channel == .control && hdr.msgType == ControlMsg.disconnect {
+                onPeerDisconnected?()
             } else if hdr.channel == .control && hdr.msgType == ControlMsg.clipboardSync && !payload.isEmpty {
                 if let text = String(data: payload, encoding: .utf8) {
                     onClipboardSync?(text)
