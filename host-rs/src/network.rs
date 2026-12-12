@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use rand::Rng;
 
+use crate::config::{encode_hex_32, HostConfig};
 use crate::crypto::{build_nonce, decrypt, derive_session_key, encrypt, generate_keypair, pairing_proof};
 use crate::input::{compose_effective_buttons_for_profile, InputInjector, KeymapProfile, MouseInput};
 use crate::protocol::{
@@ -58,6 +59,9 @@ pub struct SharedHostState {
     pub decrypt_errors: u64,
     pub launch_at_login: bool,
     pub trusted_devices: Vec<String>,
+    pub saved_peer_ip: String,
+    pub saved_device_name: String,
+    pub pin_failures: HashMap<String, (u32, Instant)>,
     pub latest_clipboard: Option<String>,
     pub clipboard_seq: u64,
     pub logs: Vec<String>,
@@ -109,6 +113,9 @@ impl SharedHostState {
             decrypt_errors: 0,
             launch_at_login: false,
             trusted_devices: Vec::new(),
+            saved_peer_ip: String::new(),
+            saved_device_name: String::new(),
+            pin_failures: HashMap::new(),
             latest_clipboard: None,
             clipboard_seq: 0,
             logs: vec![init_log],
@@ -148,6 +155,19 @@ impl SharedHostState {
             }
             None => ConnectionStatus::Stale,
         }
+    }
+
+    pub fn save_to_config(&self) {
+        HostConfig {
+            keymap_label: self.keymap_profile.label().to_string(),
+            injection_enabled: self.injection_enabled,
+            launch_at_login: self.launch_at_login,
+            trusted_devices: self.trusted_devices.clone(),
+            session_key_hex: self.session_key.map(|k| encode_hex_32(&k)).unwrap_or_default(),
+            last_peer_ip: self.connected_peer.clone().unwrap_or_else(|| self.saved_peer_ip.clone()),
+            last_device_name: self.connected_device_name.clone().unwrap_or_else(|| self.saved_device_name.clone()),
+        }
+        .save();
     }
 
     pub fn record_packet(&mut self, addr: SocketAddr, len: usize) {
@@ -273,6 +293,13 @@ fn handle_tcp_client(mut stream: TcpStream, shared: Arc<Mutex<SharedHostState>>)
     if hdr.msg_type != MSG_PAIR_REQUEST || req.len() < HEADER_SIZE + 32 {
         return;
     }
+    {
+        let mut st = shared.lock().unwrap();
+        if !allow_pin_attempt(&mut st.pin_failures, &peer) {
+            st.push_log(format!("Pairing rate-limited for {peer}"));
+            return;
+        }
+    }
     let client_pub: [u8; 32] = req[HEADER_SIZE..HEADER_SIZE + 32].try_into().unwrap();
     let device_name = parse_pair_device_name(&req);
     let (host_secret, host_pub) = generate_keypair();
@@ -319,12 +346,19 @@ fn handle_tcp_client(mut stream: TcpStream, shared: Arc<Mutex<SharedHostState>>)
     if ok {
         let now = Instant::now();
         let resolved_name = device_name.unwrap_or_else(|| format!("Android ({peer})"));
+        let entry = format!("{resolved_name} ({peer})");
+        st.pin_failures.remove(&peer);
         st.session_key = Some(derived);
         st.connected_peer = Some(peer.clone());
         st.connected_device_name = Some(resolved_name.clone());
+        st.saved_peer_ip = peer.clone();
+        st.saved_device_name = resolved_name.clone();
         st.connected_port = None;
         st.last_peer_addr = None;
         st.peer_names.insert(peer.clone(), resolved_name.clone());
+        if !st.trusted_devices.contains(&entry) {
+            st.trusted_devices.push(entry.clone());
+        }
         st.paired_at = Some(now);
         st.last_seen = Some(now);
         st.last_input_at = None;
@@ -337,10 +371,30 @@ fn handle_tcp_client(mut stream: TcpStream, shared: Arc<Mutex<SharedHostState>>)
         st.decrypt_errors = 0;
         st.timed_out_logged = false;
         st.unpaired_warned = false;
+        st.save_to_config();
         st.push_log(format!("Paired with {resolved_name} ({peer})"));
     } else {
+        record_pin_failure(&mut st.pin_failures, &peer);
         st.push_log(format!("Pairing rejected (bad PIN) from {peer}"));
     }
+}
+
+pub fn allow_pin_attempt(failures: &mut HashMap<String, (u32, Instant)>, peer: &str) -> bool {
+    if let Some(&(count, until)) = failures.get(peer) {
+        if Instant::now() >= until {
+            failures.remove(peer);
+            return true;
+        }
+        return count < 5;
+    }
+    true
+}
+
+pub fn record_pin_failure(failures: &mut HashMap<String, (u32, Instant)>, peer: &str) {
+    let prev = failures.get(peer).map(|x| x.0).unwrap_or(0);
+    let next = prev + 1;
+    let window_secs = if next >= 5 { 30 } else { 60 };
+    failures.insert(peer.to_string(), (next, Instant::now() + Duration::from_secs(window_secs)));
 }
 
 fn read_tcp_frame(stream: &mut TcpStream) -> std::io::Result<Vec<u8>> {
@@ -455,10 +509,11 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
                     continue;
                 }
             }
-        } else if session_key.is_some() {
-            continue;
         } else {
-            buf[HEADER_SIZE..len].to_vec()
+            let mut st = shared.lock().unwrap();
+            st.decrypt_errors += 1;
+            st.notify_ui();
+            continue;
         };
 
         if hdr.channel == CH_INPUT {
@@ -582,5 +637,39 @@ pub fn send_disconnect_notice(shared: &Arc<Mutex<SharedHostState>>) {
     }
     for _ in 0..3 {
         let _ = sock.send_to(&wire, addr);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pin_rate_limiter_locks_after_five_failures() {
+        let mut map = HashMap::new();
+        let peer = "192.168.1.99";
+        for _ in 0..5 {
+            assert!(allow_pin_attempt(&mut map, peer));
+            record_pin_failure(&mut map, peer);
+        }
+        assert!(!allow_pin_attempt(&mut map, peer));
+        assert!(allow_pin_attempt(&mut map, "192.168.1.100"));
+    }
+
+    #[test]
+    fn disconnect_session_clears_key_and_peer() {
+        let mut st = SharedHostState::new(47890);
+        st.session_key = Some([9u8; 32]);
+        st.connected_peer = Some("10.0.0.5".into());
+        st.connected_device_name = Some("Pixel".into());
+        st.last_buttons = 0b11;
+
+        st.disconnect_session("bye");
+
+        assert!(st.session_key.is_none());
+        assert!(st.connected_peer.is_none());
+        assert!(st.connected_device_name.is_none());
+        assert_eq!(st.last_buttons, 0);
+        assert_eq!(st.logs.last().map(String::as_str), Some("bye"));
     }
 }

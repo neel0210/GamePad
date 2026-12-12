@@ -164,18 +164,7 @@ class AppUpdater @Inject constructor(
             if (rel.optBoolean("draft", false)) continue
 
             val assets = rel.optJSONArray("assets") ?: continue
-            var apkUrl: String? = null
-            for (j in 0 until assets.length()) {
-                val asset = assets.optJSONObject(j) ?: continue
-                val name = asset.optString("name", "")
-                val url = asset.optString("browser_download_url", "")
-                if (name.endsWith(".apk", ignoreCase = true) && url.isNotEmpty()) {
-                    if (apkUrl == null || name.contains("release", ignoreCase = true)) {
-                        apkUrl = url
-                    }
-                }
-            }
-            if (apkUrl == null) continue
+            val apkUrl = selectApkAssetUrl(assets) ?: continue
 
             val tag = rel.optString("tag_name", "")
             val remoteSha = extractCommitSha(rel.optString("body", ""))
@@ -206,6 +195,24 @@ class AppUpdater @Inject constructor(
         internal fun extractCommitSha(body: String): String? {
             val regex = Regex("""commit:([0-9a-fA-F]{7,40})""")
             return regex.find(body)?.groupValues?.getOrNull(1)?.take(7)?.lowercase()
+        }
+
+        internal fun selectApkAssetUrl(assets: JSONArray): String? {
+            var chosen: String? = null
+            for (j in 0 until assets.length()) {
+                val asset = assets.optJSONObject(j) ?: continue
+                val name = asset.optString("name", "")
+                val url = asset.optString("browser_download_url", "")
+                if (name.endsWith(".apk", ignoreCase = true) &&
+                    !name.contains("unsigned", ignoreCase = true) &&
+                    url.isNotEmpty()
+                ) {
+                    if (chosen == null || name.contains("release", ignoreCase = true)) {
+                        chosen = url
+                    }
+                }
+            }
+            return chosen
         }
     }
 }

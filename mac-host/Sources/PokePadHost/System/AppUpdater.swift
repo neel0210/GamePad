@@ -171,14 +171,14 @@ public final class AppUpdater: ObservableObject {
                   let url = URL(string: urlStr) else { continue }
             let tag = (rel["tag_name"] as? String) ?? "latest"
             let body = (rel["body"] as? String) ?? ""
-            let sha = extractCommitSha(from: body)
+            let sha = Self.extractCommitSha(from: body)
             let label = tag == "latest" && !sha.isEmpty ? String(sha.prefix(7)) : tag
             return (label, sha, url)
         }
         return nil
     }
 
-    private func extractCommitSha(from body: String) -> String {
+    nonisolated internal static func extractCommitSha(from body: String) -> String {
         for line in body.components(separatedBy: .newlines) {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.lowercased().hasPrefix("commit:") {

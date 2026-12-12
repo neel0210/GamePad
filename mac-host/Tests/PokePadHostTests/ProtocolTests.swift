@@ -40,4 +40,25 @@ final class ProtocolTests: XCTestCase {
             XCTAssertEqual(err as? ProtocolError, .invalidMagic(0x1234))
         }
     }
+
+    func testControlDisconnectHeaderRoundTrip() throws {
+        let hdr = PacketHeader(
+            channel: .control,
+            msgType: ControlMsg.disconnect,
+            flags: ProtocolConstants.flagEncrypted,
+            sequence: 900_000,
+            timestampUs: 0,
+            payloadLen: 0
+        )
+        let decoded = try PacketHeader.decode(from: hdr.encode(), offset: 0)
+        XCTAssertEqual(decoded, hdr)
+    }
+
+    func testAppUpdaterExtractCommitSha() {
+        XCTAssertEqual(
+            AppUpdater.extractCommitSha(from: "Installer notes\n  COMMIT:abcdef1234567  \n"),
+            "abcdef1234567"
+        )
+        XCTAssertEqual(AppUpdater.extractCommitSha(from: "No sha present"), "")
+    }
 }

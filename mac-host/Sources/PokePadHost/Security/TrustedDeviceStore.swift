@@ -6,6 +6,24 @@ public struct TrustedDevice: Codable, Equatable, Identifiable, Sendable {
     public let name: String
     public let publicKeyBase64: String
     public let pairedAt: Date
+    public let sessionKeyBase64: String?
+    public let lastIp: String?
+
+    public init(
+        id: String,
+        name: String,
+        publicKeyBase64: String,
+        pairedAt: Date,
+        sessionKeyBase64: String? = nil,
+        lastIp: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.publicKeyBase64 = publicKeyBase64
+        self.pairedAt = pairedAt
+        self.sessionKeyBase64 = sessionKeyBase64
+        self.lastIp = lastIp
+    }
 }
 
 public final class TrustedDeviceStore {

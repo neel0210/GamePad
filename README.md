@@ -85,8 +85,7 @@ python build.py --adb-test  # Build, install APK, and capture ADB logcat
 /android-app   # Android client (Kotlin + Jetpack Compose)
 /host-rs       # Cross-platform Rust desktop host (Windows .exe + macOS .app)
 /mac-host      # Native macOS host (Swift + SwiftUI)
-/win-host      # Legacy/supporting Windows host tooling
-/protocol      # Binary protocol spec + JSON schema
+/protocol      # Binary protocol spec + JSON schema + shared keymaps
 /docs          # Architecture, install, setup, and troubleshooting docs
 /website       # Static project site files
 install.sh     # macOS one-liner installer (clears Gatekeeper quarantine)

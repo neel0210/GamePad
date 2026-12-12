@@ -31,4 +31,22 @@ class ControllerLayoutEngineTest {
         val flippedDpad = flipped.first { it.id == ControlElementId.DPAD }
         assertEquals(1f - origDpad.xNorm, flippedDpad.xNorm, 0.001f)
     }
+
+    @Test
+    fun switchLayout_includesL3R3TriggersAndBothSticks() {
+        val ids = ControllerLayoutEngine.defaultPlacements(ConsoleLayoutType.SWITCH).map { it.id }.toSet()
+        listOf(
+            ControlElementId.L,
+            ControlElementId.R,
+            ControlElementId.ZL,
+            ControlElementId.ZR,
+            ControlElementId.L3,
+            ControlElementId.R3,
+            ControlElementId.LEFT_STICK,
+            ControlElementId.RIGHT_STICK,
+            ControlElementId.DPAD
+        ).forEach { expected ->
+            assertTrue("Missing $expected in SWITCH layout", expected in ids)
+        }
+    }
 }

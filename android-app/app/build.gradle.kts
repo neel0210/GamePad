@@ -23,7 +23,11 @@ android {
         applicationId = "com.pokepad.remote"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
+        versionCode = System.getenv("POKEPAD_VERSION_CODE")
+            ?.trim()
+            ?.toIntOrNull()
+            ?.coerceAtLeast(1)
+            ?: 1
         versionName = "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -40,7 +44,8 @@ android {
         create("release") {
             val storePath = keystoreProps.getProperty("storeFile") ?: System.getenv("KEYSTORE_PATH")
             if (!storePath.isNullOrBlank()) {
-                storeFile = file(storePath)
+                val resolved = file(storePath).takeIf { it.exists() } ?: rootProject.file(storePath)
+                storeFile = resolved
                 storePassword = keystoreProps.getProperty("storePassword") ?: System.getenv("KEYSTORE_PASSWORD")
                 keyAlias = keystoreProps.getProperty("keyAlias") ?: System.getenv("KEY_ALIAS")
                 keyPassword = keystoreProps.getProperty("keyPassword") ?: System.getenv("KEY_PASSWORD")
@@ -49,6 +54,12 @@ android {
     }
 
     buildTypes {
+        val relSigning = signingConfigs.getByName("release")
+        debug {
+            if (relSigning.storeFile != null && !System.getenv("CI").isNullOrBlank()) {
+                signingConfig = relSigning
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -56,7 +67,6 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            val relSigning = signingConfigs.getByName("release")
             if (relSigning.storeFile != null) {
                 signingConfig = relSigning
             }

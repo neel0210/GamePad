@@ -38,6 +38,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     private var udpRunning = false
     private var lastPeerAddrData: Data?
     private var txControlSeq: UInt64 = 100
+    private var pinFailures: [String: (count: Int, lockedUntil: Date)] = [:]
     private let startTimeNs = DispatchTime.now().uptimeNanoseconds
 
     public func start(port: UInt16 = 47890, hostName: String = Host.current().localizedName ?? "Mac") {
@@ -61,6 +62,13 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         stateLock.lock()
         activeSessionKey = nil
         lastPeerAddrData = nil
+        stateLock.unlock()
+    }
+
+    public func restoreSessionKey(_ keyData: Data) {
+        guard keyData.count == 32 else { return }
+        stateLock.lock()
+        activeSessionKey = SymmetricKey(data: keyData)
         stateLock.unlock()
     }
 
@@ -194,6 +202,11 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                 connection.cancel()
                 return
             }
+            if !self.allowPinAttempt(for: peerIp) {
+                connection.cancel()
+                HostLogger.shared.log("Pairing rate-limited for \(peerIp)", level: .warn)
+                return
+            }
             let clientPub = req.subdata(in: ProtocolConstants.headerSize..<(ProtocolConstants.headerSize + 32))
             let deviceName = Self.parseDeviceName(from: req)
             let hostPriv = CryptoEngine.generateX25519KeyPair()
@@ -253,9 +266,11 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                     if ok {
                         self.stateLock.lock()
                         self.activeSessionKey = derived
+                        self.pinFailures.removeValue(forKey: peerIp)
                         self.stateLock.unlock()
                         self.onPaired?(derived, peerIp, deviceName)
                     } else {
+                        self.recordPinFailure(for: peerIp)
                         HostLogger.shared.log("Pairing rejected (bad PIN) from \(peerIp)", level: .warn)
                     }
                 }
@@ -368,24 +383,16 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
             let (peerIp, peerPort) = Self.extractEndpoint(from: &srcAddr, len: srcLen)
 
             let isEnc = (hdr.flags & ProtocolConstants.flagEncrypted) != 0
-            let payload: Data
-            if isEnc {
-                guard let key else {
-                    onDecryptError?(peerIp)
-                    continue
-                }
-                let aad = pktData.prefix(ProtocolConstants.headerSize)
-                let ct = pktData.dropFirst(ProtocolConstants.headerSize)
-                guard let nonce = try? CryptoEngine.buildNonce(channel: hdr.channel, direction: .phoneToMac, sequence: hdr.sequence),
-                      let pt = try? CryptoEngine.decrypt(key: key, nonce: nonce, ciphertextWithTag: Data(ct), aad: aad) else {
-                    onDecryptError?(peerIp)
-                    continue
-                }
-                payload = pt
-            } else if key != nil {
+            guard isEnc, let key else {
+                onDecryptError?(peerIp)
                 continue
-            } else {
-                payload = Data(pktData.dropFirst(ProtocolConstants.headerSize))
+            }
+            let aad = pktData.prefix(ProtocolConstants.headerSize)
+            let ct = pktData.dropFirst(ProtocolConstants.headerSize)
+            guard let nonce = try? CryptoEngine.buildNonce(channel: hdr.channel, direction: .phoneToMac, sequence: hdr.sequence),
+                  let payload = try? CryptoEngine.decrypt(key: key, nonce: nonce, ciphertextWithTag: Data(ct), aad: aad) else {
+                onDecryptError?(peerIp)
+                continue
             }
 
             let peerStorageData = withUnsafeBytes(of: srcAddr) { Data($0) }
@@ -418,7 +425,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                 let t3 = (DispatchTime.now().uptimeNanoseconds - startTimeNs) / 1000
                 pongSeq &+= 1
                 let pong = ClockSyncPong(t1: t1, t2: t2, t3: t3).encode()
-                let flags: UInt8 = key != nil ? ProtocolConstants.flagEncrypted : 0
+                let flags = ProtocolConstants.flagEncrypted
                 let pongHdr = PacketHeader(
                     channel: .control,
                     msgType: ControlMsg.clockSyncPong,
@@ -429,21 +436,39 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                 ).encode()
                 var wire = Data(capacity: 64)
                 wire.append(pongHdr)
-                if let key, let nonce = try? CryptoEngine.buildNonce(channel: .control, direction: .macToPhone, sequence: pongSeq),
+                if let nonce = try? CryptoEngine.buildNonce(channel: .control, direction: .macToPhone, sequence: pongSeq),
                    let sealed = try? CryptoEngine.encrypt(key: key, nonce: nonce, plaintext: pong, aad: pongHdr) {
                     wire.append(sealed)
-                } else {
-                    wire.append(pong)
-                }
-                _ = wire.withUnsafeBytes { raw in
-                    withUnsafePointer(to: &srcAddr) { saPtr in
-                        saPtr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                            sendto(fd, raw.baseAddress, wire.count, 0, sa, srcLen)
+                    _ = wire.withUnsafeBytes { raw in
+                        withUnsafePointer(to: &srcAddr) { saPtr in
+                            saPtr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                                sendto(fd, raw.baseAddress, wire.count, 0, sa, srcLen)
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    private func allowPinAttempt(for ip: String) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard let entry = pinFailures[ip] else { return true }
+        if Date() >= entry.lockedUntil {
+            pinFailures.removeValue(forKey: ip)
+            return true
+        }
+        return entry.count < 5
+    }
+
+    private func recordPinFailure(for ip: String) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        let prev = pinFailures[ip]?.count ?? 0
+        let next = prev + 1
+        let lockUntil = next >= 5 ? Date().addingTimeInterval(30) : Date.distantPast
+        pinFailures[ip] = (next, lockUntil)
     }
 
     private static func parseDeviceName(from req: Data) -> String? {

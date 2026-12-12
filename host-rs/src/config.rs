@@ -7,6 +7,9 @@ pub struct HostConfig {
     pub injection_enabled: bool,
     pub launch_at_login: bool,
     pub trusted_devices: Vec<String>,
+    pub session_key_hex: String,
+    pub last_peer_ip: String,
+    pub last_device_name: String,
 }
 
 impl Default for HostConfig {
@@ -16,8 +19,35 @@ impl Default for HostConfig {
             injection_enabled: true,
             launch_at_login: false,
             trusted_devices: Vec::new(),
+            session_key_hex: String::new(),
+            last_peer_ip: String::new(),
+            last_device_name: String::new(),
         }
     }
+}
+
+pub fn encode_hex_32(bytes: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0F) as usize] as char);
+    }
+    out
+}
+
+pub fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
+    let s = hex.trim();
+    if s.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, chunk) in s.as_bytes().chunks_exact(2).enumerate() {
+        let hi = (chunk[0] as char).to_digit(16)? as u8;
+        let lo = (chunk[1] as char).to_digit(16)? as u8;
+        out[i] = (hi << 4) | lo;
+    }
+    Some(out)
 }
 
 impl HostConfig {
@@ -65,6 +95,9 @@ impl HostConfig {
                             .filter(|s| !s.is_empty())
                             .collect();
                     }
+                    "session_key_hex" => cfg.session_key_hex = v.trim().to_string(),
+                    "last_peer_ip" => cfg.last_peer_ip = v.trim().to_string(),
+                    "last_device_name" => cfg.last_device_name = v.trim().to_string(),
                     _ => {}
                 }
             }
@@ -74,11 +107,14 @@ impl HostConfig {
 
     pub fn serialize(&self) -> String {
         format!(
-            "keymap_label={}\ninjection_enabled={}\nlaunch_at_login={}\ntrusted_devices={}\n",
+            "keymap_label={}\ninjection_enabled={}\nlaunch_at_login={}\ntrusted_devices={}\nsession_key_hex={}\nlast_peer_ip={}\nlast_device_name={}\n",
             self.keymap_label,
             self.injection_enabled,
             self.launch_at_login,
-            self.trusted_devices.join(";")
+            self.trusted_devices.join(";"),
+            self.session_key_hex,
+            self.last_peer_ip,
+            self.last_device_name
         )
     }
 
@@ -117,11 +153,17 @@ mod tests {
 
     #[test]
     fn config_roundtrip() {
+        let key = [0xA5u8; 32];
+        let hex = encode_hex_32(&key);
+        assert_eq!(decode_hex_32(&hex), Some(key));
         let cfg = HostConfig {
             keymap_label: "Switch / NX".to_string(),
             injection_enabled: false,
             launch_at_login: true,
             trusted_devices: vec!["Pixel (192.168.1.12)".to_string()],
+            session_key_hex: hex,
+            last_peer_ip: "192.168.1.12".to_string(),
+            last_device_name: "Pixel".to_string(),
         };
         let parsed = HostConfig::parse(&cfg.serialize());
         assert_eq!(parsed, cfg);

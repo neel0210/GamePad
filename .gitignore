@@ -43,13 +43,6 @@ venv/
 *.log
 tmp/
 
-# Windows Host build
-win-host/build/
-win-host/dist/
-win-host/*.spec
-*.exe
-*.pdb
-
 # Rust Host build
 host-rs/target/
 host-rs/dist/

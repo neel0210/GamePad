@@ -1,6 +1,5 @@
 import AppKit
 import Carbon.HIToolbox
-import CoreMedia
 import Foundation
 
 public enum ConnectionHealth: String {
@@ -11,7 +10,7 @@ public enum ConnectionHealth: String {
 }
 
 @available(macOS 13.0, *)
-public final class HostController: ObservableObject, ScreenCaptureDelegate {
+public final class HostController: ObservableObject {
     @Published public private(set) var isRunning = false
     @Published public private(set) var isRemoteControlActive = false
     @Published public private(set) var connectedDeviceId: String?
@@ -23,8 +22,6 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     @Published public private(set) var lastPacketAt: Date?
     @Published public private(set) var packetsPerSecond: Double = 0
     @Published public private(set) var uptimeSeconds: Int = 0
-    @Published public private(set) var videoFramesEncoded: UInt64 = 0
-    @Published public private(set) var audioSamplesEncoded: UInt64 = 0
     @Published public private(set) var lastGamepad = GamepadState()
     @Published public private(set) var mouseEventCount: UInt64 = 0
     @Published public private(set) var lastMouseDx: Int16 = 0
@@ -41,20 +38,6 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
             }
         }
     }
-    @Published public var bitrateMbps: Double = 6.0 {
-        didSet {
-            videoEncoder.updateBitrate(Int(bitrateMbps * 1_000_000))
-        }
-    }
-    @Published public var resolution720p: Bool = true
-    @Published public var audioEnabled: Bool = true
-    @Published public var inputOnlyMode: Bool = true {
-        didSet {
-            if inputOnlyMode {
-                Task { await captureService.stopCapture() }
-            }
-        }
-    }
     @Published public var selectedEmulator: EmulatorId = .nxplay {
         didSet {
             let loaded = KeyMapProfile.loadSaved(for: selectedEmulator)
@@ -66,9 +49,6 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     @Published public var activeKeyMap: KeyMapProfile = .loadSaved(for: .nxplay)
 
     public let advertiser = HostDiscoveryAdvertiser()
-    public let captureService = ScreenCaptureService()
-    public let videoEncoder = VideoToolboxEncoder()
-    public let audioEncoder = OpusAudioEncoder()
     public let inputInjector = InputInjector()
     public let permissions = PermissionsManager()
     public let powerLogin = PowerAndLoginManager()
@@ -87,7 +67,6 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     private var peerDeviceNames: [String: String] = [:]
 
     public init() {
-        captureService.delegate = self
         inputInjector.activeProfile = activeKeyMap
         refreshPairedDevices()
         installEmergencyHotkey()
@@ -111,10 +90,22 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     }
 
     private func wireNetworkCallbacks() {
-        advertiser.onPaired = { [weak self] _, peerIp, rawDeviceName in
+        advertiser.onPaired = { [weak self] key, peerIp, rawDeviceName in
             guard let self else { return }
             self.inputInjector.isAuthenticatedSessionActive = true
             let resolvedName = rawDeviceName ?? "Android (\(peerIp))"
+            let keyB64 = key.withUnsafeBytes { Data($0).base64EncodedString() }
+            self.trustedStore.saveDevice(
+                TrustedDevice(
+                    id: peerIp,
+                    name: resolvedName,
+                    publicKeyBase64: "",
+                    pairedAt: Date(),
+                    sessionKeyBase64: keyB64,
+                    lastIp: peerIp
+                )
+            )
+            self.refreshPairedDevices()
             self.powerLogin.setConnected(true)
             DispatchQueue.main.async {
                 let now = Date()
@@ -176,6 +167,7 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
         }
         advertiser.onClockPing = { [weak self] peerIp, peerPort in
             guard let self else { return }
+            self.inputInjector.isAuthenticatedSessionActive = true
             self.powerLogin.setConnected(true)
             DispatchQueue.main.async {
                 let now = Date()
@@ -240,6 +232,13 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
 
     public func refreshPairedDevices() {
         let list = trustedStore.loadDevices()
+        for dev in list {
+            if let ip = dev.lastIp, !ip.isEmpty {
+                peerDeviceNames[ip] = dev.name
+            } else {
+                peerDeviceNames[dev.id] = dev.name
+            }
+        }
         DispatchQueue.main.async { self.pairedDevices = list }
     }
 
@@ -452,6 +451,12 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     public func startHost() {
         Task {
             advertiser.start()
+            if let latest = trustedStore.loadDevices().last,
+               let b64 = latest.sessionKeyBase64,
+               let keyData = Data(base64Encoded: b64) {
+                advertiser.restoreSessionKey(keyData)
+                inputInjector.isAuthenticatedSessionActive = true
+            }
             await MainActor.run {
                 self.isRunning = true
             }
@@ -462,8 +467,6 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     public func stopHost() {
         advertiser.sendDisconnectNotice()
         Task {
-            await captureService.stopCapture()
-            videoEncoder.teardown()
             advertiser.stop()
             inputInjector.isAuthenticatedSessionActive = false
             inputInjector.releaseAllKeys()
@@ -481,15 +484,5 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
             }
             HostLogger.shared.log("PokePad Host stopped")
         }
-    }
-
-    public func didCaptureVideoFrame(_ sampleBuffer: CMSampleBuffer) {
-        videoEncoder.encode(sampleBuffer: sampleBuffer)
-        DispatchQueue.main.async { self.videoFramesEncoded &+= 1 }
-    }
-
-    public func didCaptureAudioSample(_ sampleBuffer: CMSampleBuffer) {
-        audioEncoder.encode(sampleBuffer: sampleBuffer)
-        DispatchQueue.main.async { self.audioSamplesEncoded &+= 1 }
     }
 }
