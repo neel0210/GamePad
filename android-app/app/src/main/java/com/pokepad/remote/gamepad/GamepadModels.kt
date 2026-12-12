@@ -26,6 +26,8 @@ enum class ControlElementId(val label: String, val buttonMask: Int) {
     ZR("ZR", ButtonMask.ZR),
     START("START", ButtonMask.START),
     SELECT("SELECT", ButtonMask.SELECT),
+    L3("L3", ButtonMask.L3),
+    R3("R3", ButtonMask.R3),
     HOME("HOME", ButtonMask.HOME),
     NDS_TOUCH("Touch Screen", 0),
     FAST_FORWARD("FF", 0),
@@ -61,6 +63,26 @@ data class ControllerProfileConfig(
 
 object ControllerLayoutEngine {
     fun defaultPlacements(type: ConsoleLayoutType, portrait: Boolean = false): List<ControlPlacement> {
+        if (type == ConsoleLayoutType.SWITCH) {
+            return listOf(
+                ControlPlacement(ControlElementId.L, if (portrait) 0.11f else 0.09f, if (portrait) 0.42f else 0.28f, 0.9f),
+                ControlPlacement(ControlElementId.ZL, if (portrait) 0.25f else 0.21f, if (portrait) 0.42f else 0.28f, 0.9f),
+                ControlPlacement(ControlElementId.R, if (portrait) 0.89f else 0.91f, if (portrait) 0.42f else 0.28f, 0.9f),
+                ControlPlacement(ControlElementId.ZR, if (portrait) 0.75f else 0.79f, if (portrait) 0.42f else 0.28f, 0.9f),
+                ControlPlacement(ControlElementId.DPAD, if (portrait) 0.18f else 0.13f, if (portrait) 0.62f else 0.56f, 1.0f),
+                ControlPlacement(ControlElementId.LEFT_STICK, if (portrait) 0.30f else 0.29f, if (portrait) 0.79f else 0.78f, 1.0f),
+                ControlPlacement(ControlElementId.L3, if (portrait) 0.40f else 0.39f, if (portrait) 0.61f else 0.57f, 0.82f),
+                ControlPlacement(ControlElementId.X, if (portrait) 0.81f else 0.82f, if (portrait) 0.52f else 0.46f, 0.98f),
+                ControlPlacement(ControlElementId.Y, if (portrait) 0.70f else 0.73f, if (portrait) 0.61f else 0.58f, 0.98f),
+                ControlPlacement(ControlElementId.A, if (portrait) 0.91f else 0.91f, if (portrait) 0.61f else 0.58f, 0.98f),
+                ControlPlacement(ControlElementId.B, if (portrait) 0.81f else 0.82f, if (portrait) 0.70f else 0.70f, 0.98f),
+                ControlPlacement(ControlElementId.RIGHT_STICK, if (portrait) 0.69f else 0.70f, if (portrait) 0.79f else 0.79f, 1.0f),
+                ControlPlacement(ControlElementId.R3, if (portrait) 0.60f else 0.61f, if (portrait) 0.61f else 0.57f, 0.82f),
+                ControlPlacement(ControlElementId.SELECT, 0.43f, 0.88f, 0.85f),
+                ControlPlacement(ControlElementId.HOME, 0.50f, 0.88f, 0.75f),
+                ControlPlacement(ControlElementId.START, 0.57f, 0.88f, 0.85f)
+            )
+        }
         val base = mutableListOf(
             ControlPlacement(ControlElementId.DPAD, if (portrait) 0.22f else 0.14f, if (portrait) 0.72f else 0.66f, 1.05f),
             ControlPlacement(ControlElementId.A, if (portrait) 0.87f else 0.90f, if (portrait) 0.64f else 0.60f, 1.0f),
@@ -71,23 +93,14 @@ object ControllerLayoutEngine {
             ControlPlacement(ControlElementId.FAST_FORWARD, 0.50f, 0.24f, 0.78f),
             ControlPlacement(ControlElementId.LOAD_STATE, 0.60f, 0.24f, 0.78f)
         )
-        if (type == ConsoleLayoutType.GBA || type == ConsoleLayoutType.NDS || type == ConsoleLayoutType.SWITCH) {
+        if (type == ConsoleLayoutType.GBA || type == ConsoleLayoutType.NDS) {
             base.add(ControlPlacement(ControlElementId.L, 0.10f, 0.29f, 0.9f))
             base.add(ControlPlacement(ControlElementId.R, 0.90f, 0.29f, 0.9f))
         }
-        if (type == ConsoleLayoutType.NDS || type == ConsoleLayoutType.SWITCH) {
+        if (type == ConsoleLayoutType.NDS) {
             base.add(ControlPlacement(ControlElementId.X, if (portrait) 0.73f else 0.80f, if (portrait) 0.54f else 0.44f, 1.0f))
             base.add(ControlPlacement(ControlElementId.Y, if (portrait) 0.59f else 0.71f, if (portrait) 0.64f else 0.56f, 1.0f))
-        }
-        if (type == ConsoleLayoutType.NDS) {
             base.add(ControlPlacement(ControlElementId.NDS_TOUCH, 0.50f, if (portrait) 0.44f else 0.52f, 1.0f, 0.35f))
-        }
-        if (type == ConsoleLayoutType.SWITCH) {
-            base.add(ControlPlacement(ControlElementId.ZL, 0.22f, 0.29f, 0.85f))
-            base.add(ControlPlacement(ControlElementId.ZR, 0.78f, 0.29f, 0.85f))
-            base.add(ControlPlacement(ControlElementId.LEFT_STICK, 0.26f, 0.82f, 0.95f))
-            base.add(ControlPlacement(ControlElementId.RIGHT_STICK, 0.70f, 0.83f, 0.95f))
-            base.add(ControlPlacement(ControlElementId.HOME, 0.50f, 0.87f, 0.75f))
         }
         return base
     }

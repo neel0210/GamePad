@@ -44,7 +44,7 @@ impl KeymapProfile {
 
     pub fn hint(self) -> &'static str {
         match self {
-            KeymapProfile::NxPlay => "WASD + J(A) K(B) U(X) I(Y) Q(L) E(R) Z(ZL) C(ZR) Enter(+) Tab(-)",
+            KeymapProfile::NxPlay => "WASD(L-Stick) Arrows(D-Pad) Shift+Arrows(R-Stick) + J(A) K(B) U(X) I(Y) F(L3) G(R3) Q(L) E(R) Z(ZL) C(ZR) Enter(+) Tab(-)",
             KeymapProfile::Mgba => "Arrows + X(A) Z(B) S(X) A(Y) Q(L) W(R) Enter Shift",
             KeymapProfile::OpenEmu => "Arrows + K(A) J(B) I(X) U(Y) Q(L) E(R) Enter Space",
             KeymapProfile::MelonDs => "Arrows + L(A) K(B) I(X) J(Y) Q(L) W(R) Enter Shift",
@@ -383,18 +383,41 @@ pub fn reset_old_accessibility_entries() -> bool {
     }
 }
 
-pub fn compose_effective_buttons(gp: GamepadState) -> u32 {
+pub fn compose_effective_buttons_for_profile(gp: GamepadState, profile: KeymapProfile) -> u32 {
     let mut b = gp.buttons;
     const STICK_THRESH: i16 = 8_000;
-    if gp.left_stick_y < -STICK_THRESH {
-        b |= 1u32 << 11; // UP
-    } else if gp.left_stick_y > STICK_THRESH {
-        b |= 1u32 << 12; // DOWN
-    }
-    if gp.left_stick_x < -STICK_THRESH {
-        b |= 1u32 << 13; // LEFT
-    } else if gp.left_stick_x > STICK_THRESH {
-        b |= 1u32 << 14; // RIGHT
+    if profile == KeymapProfile::NxPlay {
+        if gp.left_stick_y < -STICK_THRESH {
+            b |= 1u32 << 21; // LSTICK_UP
+        } else if gp.left_stick_y > STICK_THRESH {
+            b |= 1u32 << 22; // LSTICK_DOWN
+        }
+        if gp.left_stick_x < -STICK_THRESH {
+            b |= 1u32 << 23; // LSTICK_LEFT
+        } else if gp.left_stick_x > STICK_THRESH {
+            b |= 1u32 << 24; // LSTICK_RIGHT
+        }
+        if gp.right_stick_y < -STICK_THRESH {
+            b |= 1u32 << 25; // RSTICK_UP
+        } else if gp.right_stick_y > STICK_THRESH {
+            b |= 1u32 << 26; // RSTICK_DOWN
+        }
+        if gp.right_stick_x < -STICK_THRESH {
+            b |= 1u32 << 27; // RSTICK_LEFT
+        } else if gp.right_stick_x > STICK_THRESH {
+            b |= 1u32 << 28; // RSTICK_RIGHT
+        }
+    } else {
+        if gp.left_stick_y < -STICK_THRESH {
+            b |= 1u32 << 11; // UP
+        } else if gp.left_stick_y > STICK_THRESH {
+            b |= 1u32 << 12; // DOWN
+        }
+        if gp.left_stick_x < -STICK_THRESH {
+            b |= 1u32 << 13; // LEFT
+        } else if gp.left_stick_x > STICK_THRESH {
+            b |= 1u32 << 14; // RIGHT
+        }
     }
     if gp.left_trigger > 64 {
         b |= 1u32 << 6; // ZL
@@ -491,7 +514,7 @@ impl InputInjector {
     }
 
     pub fn apply_gamepad_state(&mut self, gp: GamepadState, enabled: bool, profile: KeymapProfile) {
-        self.apply_gamepad(compose_effective_buttons(gp), enabled, profile);
+        self.apply_gamepad(compose_effective_buttons_for_profile(gp, profile), enabled, profile);
     }
 
     pub fn apply_gamepad(&mut self, buttons: u32, enabled: bool, profile: KeymapProfile) {
@@ -517,12 +540,13 @@ impl InputInjector {
                 return;
             };
             self.prev_buttons = buttons;
-            for bit in 0..=20 {
+            for bit in 0..=28 {
                 let mask = 1u32 << bit;
                 if (changed & mask) != 0 {
                     if let Some(code) = map_button_to_mac_keycode(bit, profile) {
                         let down = (buttons & mask) != 0;
-                        poster.post_key(code, down, false);
+                        let shift_held = (25..=28).contains(&bit);
+                        poster.post_key(code, down, shift_held);
                     }
                 }
             }
@@ -538,7 +562,7 @@ impl InputInjector {
             };
             self.prev_buttons = buttons;
             let mut failed = false;
-            for bit in 0..=20 {
+            for bit in 0..=28 {
                 let mask = 1u32 << bit;
                 if (changed & mask) != 0 {
                     if let Some(key) = map_button_to_enigo_key(bit, profile) {
@@ -662,7 +686,7 @@ impl InputInjector {
         #[cfg(target_os = "macos")]
         {
             if let Some(poster) = self.mac_poster.as_ref() {
-                for bit in 0..=20 {
+                for bit in 0..=28 {
                     if (active & (1u32 << bit)) != 0 {
                         if let Some(code) = map_button_to_mac_keycode(bit, profile) {
                             poster.post_key(code, false, false);
@@ -675,7 +699,7 @@ impl InputInjector {
         #[cfg(not(target_os = "macos"))]
         {
             if let Some(enigo) = self.enigo.as_mut() {
-                for bit in 0..=20 {
+                for bit in 0..=28 {
                     if (active & (1u32 << bit)) != 0 {
                         if let Some(key) = map_button_to_enigo_key(bit, profile) {
                             let _ = enigo.key(key, Direction::Release);
@@ -735,16 +759,24 @@ fn map_button_to_mac_keycode(bit: u32, profile: KeymapProfile) -> Option<u16> {
             8 => Some(KVK_RETURN), // Plus (+)
             9 => Some(KVK_TAB),    // Minus (-)
             10 => Some(KVK_H),
-            11 => Some(KVK_W),     // Left Stick Up (moves character + menus)
-            12 => Some(KVK_S),     // Left Stick Down
-            13 => Some(KVK_A),     // Left Stick Left
-            14 => Some(KVK_D),     // Left Stick Right
-            15 => Some(KVK_F),     // L3
+            11 => Some(KVK_UP),    // D-Pad Up
+            12 => Some(KVK_DOWN),  // D-Pad Down
+            13 => Some(KVK_LEFT),  // D-Pad Left
+            14 => Some(KVK_RIGHT), // D-Pad Right
+            15 => Some(KVK_F),     // L3 (Dash)
             16 => Some(KVK_G),     // R3
             17 => Some(KVK_F1),
             18 => Some(KVK_F2),
             19 => Some(KVK_F12),
             20 => Some(KVK_ESCAPE),
+            21 => Some(KVK_W),     // Left Stick Up
+            22 => Some(KVK_S),     // Left Stick Down
+            23 => Some(KVK_A),     // Left Stick Left
+            24 => Some(KVK_D),     // Left Stick Right
+            25 => Some(KVK_UP),    // Right Stick Up (Shift+Up)
+            26 => Some(KVK_DOWN),  // Right Stick Down (Shift+Down)
+            27 => Some(KVK_LEFT),  // Right Stick Left (Shift+Left)
+            28 => Some(KVK_RIGHT), // Right Stick Right (Shift+Right)
             _ => None,
         },
         KeymapProfile::Mgba => match bit {
@@ -894,16 +926,20 @@ fn map_button_to_enigo_key(bit: u32, profile: KeymapProfile) -> Option<Key> {
             8 => Some(Key::Return),
             9 => Some(Key::Tab),
             10 => Some(letter('h')),
-            11 => Some(letter('w')),
-            12 => Some(letter('s')),
-            13 => Some(letter('a')),
-            14 => Some(letter('d')),
+            11 => Some(Key::UpArrow),
+            12 => Some(Key::DownArrow),
+            13 => Some(Key::LeftArrow),
+            14 => Some(Key::RightArrow),
             15 => Some(letter('f')),
             16 => Some(letter('g')),
             17 => Some(Key::F1),
             18 => Some(Key::F2),
             19 => Some(Key::F12),
             20 => Some(Key::Escape),
+            21 => Some(letter('w')),
+            22 => Some(letter('s')),
+            23 => Some(letter('a')),
+            24 => Some(letter('d')),
             _ => None,
         },
         KeymapProfile::Mgba => match bit {

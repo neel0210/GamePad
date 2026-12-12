@@ -88,7 +88,6 @@ fun GamepadOverlay(
     var leftStickY by remember { mutableIntStateOf(0) }
     var rightStickX by remember { mutableIntStateOf(0) }
     var rightStickY by remember { mutableIntStateOf(0) }
-    var rightStickMoved by remember { mutableStateOf(false) }
     var showShortcutWheel by remember { mutableStateOf(false) }
     var lastTouchMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var isDimmed by remember { mutableStateOf(false) }
@@ -143,9 +142,6 @@ fun GamepadOverlay(
                                         val hit = findHitControl(change.position, placements, widthPx, heightPx, density.density)
                                         if (hit != null) {
                                             pointerAssignments[change.id] = hit
-                                            if (hit == ControlElementId.RIGHT_STICK) {
-                                                rightStickMoved = false
-                                            }
                                             if (editMode) onControlSelected(hit) else onHaptic()
                                         }
                                         hit
@@ -169,7 +165,7 @@ fun GamepadOverlay(
                                             } else if (assigned == ControlElementId.LEFT_STICK && placement != null) {
                                                 val cx = placement.xNorm * widthPx
                                                 val cy = placement.yNorm * heightPx
-                                                val radius = 32f * placement.scale * density.density
+                                                val radius = 44f * placement.scale * density.density
                                                 val dx = ((change.position.x - cx) / radius).coerceIn(-1f, 1f)
                                                 val dy = ((change.position.y - cy) / radius).coerceIn(-1f, 1f)
                                                 nextLx = (dx * 32767f).roundToInt().coerceIn(-32767, 32767)
@@ -177,19 +173,11 @@ fun GamepadOverlay(
                                             } else if (assigned == ControlElementId.RIGHT_STICK && placement != null) {
                                                 val cx = placement.xNorm * widthPx
                                                 val cy = placement.yNorm * heightPx
-                                                val radius = 32f * placement.scale * density.density
+                                                val radius = 44f * placement.scale * density.density
                                                 val dx = ((change.position.x - cx) / radius).coerceIn(-1f, 1f)
                                                 val dy = ((change.position.y - cy) / radius).coerceIn(-1f, 1f)
                                                 nextRx = (dx * 32767f).roundToInt().coerceIn(-32767, 32767)
                                                 nextRy = (dy * 32767f).roundToInt().coerceIn(-32767, 32767)
-                                                if (change.previousPressed) {
-                                                    val mdx = (change.position.x - change.previousPosition.x).roundToInt().coerceIn(-120, 120)
-                                                    val mdy = (change.position.y - change.previousPosition.y).roundToInt().coerceIn(-120, 120)
-                                                    if (mdx != 0 || mdy != 0) {
-                                                        rightStickMoved = true
-                                                        onMouseMove(mdx.toShort(), mdy.toShort())
-                                                    }
-                                                }
                                             } else if (assigned == ControlElementId.NDS_TOUCH && placement != null) {
                                                 val boxW = 220f * placement.scale * density.density
                                                 val boxH = 165f * placement.scale * density.density
@@ -210,8 +198,6 @@ fun GamepadOverlay(
                                     val prev = pointerAssignments.remove(change.id)
                                     if (!editMode && prev == ControlElementId.NDS_TOUCH) {
                                         onNdsTouch(TouchEventPayload(TouchEventPayload.ACTION_UP, change.id.value.toByte(), 0, 0))
-                                    } else if (!editMode && prev == ControlElementId.RIGHT_STICK && !rightStickMoved) {
-                                        onMouseClick()
                                     }
                                 }
                             }
@@ -239,12 +225,15 @@ fun GamepadOverlay(
         ) {
             placements.forEach { p ->
                 val baseSizeDp = when (p.id) {
-                    ControlElementId.DPAD -> 124.dp
+                    ControlElementId.DPAD -> 118.dp
+                    ControlElementId.LEFT_STICK, ControlElementId.RIGHT_STICK -> 88.dp
                     ControlElementId.NDS_TOUCH -> 210.dp
                     ControlElementId.START, ControlElementId.SELECT,
+                    ControlElementId.L3, ControlElementId.R3,
+                    ControlElementId.HOME,
                     ControlElementId.FAST_FORWARD, ControlElementId.SAVE_STATE,
-                    ControlElementId.LOAD_STATE -> 50.dp
-                    else -> 60.dp
+                    ControlElementId.LOAD_STATE -> 48.dp
+                    else -> 58.dp
                 }
                 val effectiveScale = p.scale * previewScale
                 val isPill = p.id == ControlElementId.START ||
@@ -261,17 +250,25 @@ fun GamepadOverlay(
                 }
                 val xPx = (p.xNorm * widthPx - with(density) { itemW.toPx() } / 2f).roundToInt()
                 val yPx = (p.yNorm * heightPx - with(density) { itemH.toPx() } / 2f).roundToInt()
-                val isControlPressed = if (p.id == ControlElementId.DPAD) {
-                    dpadMask != 0
-                } else {
-                    p.id.buttonMask != 0 && (buttonsMask and p.id.buttonMask) != 0
+                val isControlPressed = when (p.id) {
+                    ControlElementId.DPAD -> dpadMask != 0
+                    ControlElementId.LEFT_STICK -> leftStickX != 0 || leftStickY != 0
+                    ControlElementId.RIGHT_STICK -> rightStickX != 0 || rightStickY != 0
+                    else -> p.id.buttonMask != 0 && (buttonsMask and p.id.buttonMask) != 0
+                }
+                val stickNorm = when (p.id) {
+                    ControlElementId.LEFT_STICK -> Offset(leftStickX / 32767f, leftStickY / 32767f)
+                    ControlElementId.RIGHT_STICK -> Offset(rightStickX / 32767f, rightStickY / 32767f)
+                    else -> Offset.Zero
                 }
 
                 ControlVisual(
                     placement = p,
+                    isSwitch = profile.consoleType == ConsoleLayoutType.SWITCH,
                     compact = previewScale < 0.75f,
                     isPressed = isControlPressed,
                     pressedDpadMask = if (p.id == ControlElementId.DPAD) dpadMask else 0,
+                    stickOffset = stickNorm,
                     modifier = Modifier
                         .offset { IntOffset(xPx, yPx) }
                         .size(itemW, itemH)
@@ -341,9 +338,9 @@ private fun findHitControl(
             }
             else -> {
                 val radius = when {
-                    p.id == ControlElementId.DPAD -> 68f
-                    isStick -> 30f
-                    else -> 42f
+                    p.id == ControlElementId.DPAD -> 64f
+                    isStick -> 50f
+                    else -> 40f
                 } * p.scale * density
                 val d = hypot(pos.x - cx, pos.y - cy)
                 if (d <= radius) d / radius else null
@@ -366,12 +363,40 @@ private fun findHitControl(
 @Composable
 private fun ControlVisual(
     placement: ControlPlacement,
+    isSwitch: Boolean = false,
     compact: Boolean = false,
     isPressed: Boolean = false,
     pressedDpadMask: Int = 0,
+    stickOffset: Offset = Offset.Zero,
     modifier: Modifier = Modifier
 ) {
     when (placement.id) {
+        ControlElementId.LEFT_STICK, ControlElementId.RIGHT_STICK -> {
+            Canvas(modifier = modifier) {
+                val r = size.minDimension / 2f
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                drawCircle(color = PokePalette.CardSurface.copy(alpha = 0.82f))
+                drawCircle(
+                    color = if (isPressed) PokePalette.PokeRed.copy(alpha = 0.85f) else PokePalette.CardBorder,
+                    style = Stroke(width = if (isPressed) 2f else 1.5f)
+                )
+                val maxTravel = r * 0.42f
+                val kx = cx + stickOffset.x.coerceIn(-1f, 1f) * maxTravel
+                val ky = cy + stickOffset.y.coerceIn(-1f, 1f) * maxTravel
+                drawCircle(
+                    color = if (isPressed) PokePalette.PokeRed.copy(alpha = 0.35f) else PokePalette.CardSurfaceElevated,
+                    radius = r * 0.48f,
+                    center = Offset(kx, ky)
+                )
+                drawCircle(
+                    color = if (isPressed) PokePalette.PokeRed else PokePalette.TextSecondary.copy(alpha = 0.6f),
+                    radius = r * 0.48f,
+                    center = Offset(kx, ky),
+                    style = Stroke(width = 1.5f)
+                )
+            }
+        }
         ControlElementId.DPAD -> {
             Canvas(modifier = modifier) {
                 val r = size.minDimension / 2f
@@ -479,6 +504,16 @@ private fun ControlVisual(
                 PokePalette.CardBorder
             }
 
+            val displayLabel = if (isSwitch) {
+                when (placement.id) {
+                    ControlElementId.START -> "+"
+                    ControlElementId.SELECT -> "-"
+                    else -> placement.id.label
+                }
+            } else {
+                placement.id.label
+            }
+
             Box(
                 modifier = modifier
                     .clip(shape)
@@ -487,7 +522,7 @@ private fun ControlVisual(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = placement.id.label,
+                    text = displayLabel,
                     color = when {
                         isPressed -> Color.White
                         placement.id in listOf(ControlElementId.A, ControlElementId.B, ControlElementId.X, ControlElementId.Y) -> accentColor

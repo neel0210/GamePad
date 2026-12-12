@@ -13,7 +13,7 @@ public enum EmulatorId: String, CaseIterable, Codable, Identifiable, Sendable {
 
     public var hint: String {
         switch self {
-        case .nxplay: return "WASD + J(A) K(B) U(X) I(Y) Q(L) E(R) Z(ZL) C(ZR) Enter(+) Tab(-)"
+        case .nxplay: return "WASD(L-Stick) Arrows(D-Pad) Shift+Arrows(R-Stick) + J(A) K(B) U(X) I(Y) F(L3) G(R3) Q(L) E(R) Z(ZL) C(ZR) Return(+) Tab(-)"
         case .openemu: return "Arrows + K(A) J(B) S(X) A(Y) Q(L) W(R) 1(ZL) 2(ZR) Enter Shift"
         case .mgba, .melonds, .ryujinx, .citra:
             return "Arrows + X(A) Z(B) S(X) A(Y) Q(L) W(R) 1(ZL) 2(ZR) Enter Shift"
@@ -58,7 +58,7 @@ public enum GamepadButton: Int, CaseIterable, Codable, Sendable {
     }
 
     public static let editableButtons: [GamepadButton] = [
-        .a, .b, .x, .y, .l, .r, .zl, .zr, .start, .select,
+        .a, .b, .x, .y, .l, .r, .zl, .zr, .l3, .r3, .start, .select,
         .dpadUp, .dpadDown, .dpadLeft, .dpadRight
     ]
 }
@@ -89,6 +89,9 @@ public struct KeyMapProfile: Codable, Equatable, Sendable {
             GamepadButton.dpadDown.rawValue: UInt16(kVK_DownArrow),
             GamepadButton.dpadLeft.rawValue: UInt16(kVK_LeftArrow),
             GamepadButton.dpadRight.rawValue: UInt16(kVK_RightArrow),
+            GamepadButton.l3.rawValue: UInt16(kVK_ANSI_F),
+            GamepadButton.r3.rawValue: UInt16(kVK_ANSI_G),
+            GamepadButton.home.rawValue: UInt16(kVK_ANSI_H),
             GamepadButton.saveState.rawValue: UInt16(kVK_F1),
             GamepadButton.loadState.rawValue: UInt16(kVK_F2),
             GamepadButton.screenshot.rawValue: UInt16(kVK_F12)
@@ -104,12 +107,13 @@ public struct KeyMapProfile: Codable, Equatable, Sendable {
             map[GamepadButton.zr.rawValue] = UInt16(kVK_ANSI_C)
             map[GamepadButton.start.rawValue] = UInt16(kVK_Return)
             map[GamepadButton.select.rawValue] = UInt16(kVK_Tab)
-            map[GamepadButton.dpadUp.rawValue] = UInt16(kVK_ANSI_W)
-            map[GamepadButton.dpadDown.rawValue] = UInt16(kVK_ANSI_S)
-            map[GamepadButton.dpadLeft.rawValue] = UInt16(kVK_ANSI_A)
-            map[GamepadButton.dpadRight.rawValue] = UInt16(kVK_ANSI_D)
+            map[GamepadButton.dpadUp.rawValue] = UInt16(kVK_UpArrow)
+            map[GamepadButton.dpadDown.rawValue] = UInt16(kVK_DownArrow)
+            map[GamepadButton.dpadLeft.rawValue] = UInt16(kVK_LeftArrow)
+            map[GamepadButton.dpadRight.rawValue] = UInt16(kVK_RightArrow)
             map[GamepadButton.l3.rawValue] = UInt16(kVK_ANSI_F)
             map[GamepadButton.r3.rawValue] = UInt16(kVK_ANSI_G)
+            map[GamepadButton.home.rawValue] = UInt16(kVK_ANSI_H)
         } else if emulator == .openemu {
             map[GamepadButton.a.rawValue] = UInt16(kVK_ANSI_K)
             map[GamepadButton.b.rawValue] = UInt16(kVK_ANSI_J)
@@ -123,8 +127,21 @@ public struct KeyMapProfile: Codable, Equatable, Sendable {
 
     public static func loadSaved(for emulator: EmulatorId) -> KeyMapProfile {
         if let data = UserDefaults.standard.data(forKey: storageKey(for: emulator)),
-           let decoded = try? JSONDecoder().decode(KeyMapProfile.self, from: data),
+           var decoded = try? JSONDecoder().decode(KeyMapProfile.self, from: data),
            decoded.emulator == emulator {
+            let defaults = defaultProfile(for: emulator)
+            for (k, v) in defaults.bindings where decoded.bindings[k] == nil {
+                decoded.bindings[k] = v
+            }
+            if emulator == .nxplay &&
+                decoded.bindings[GamepadButton.dpadUp.rawValue] == UInt16(kVK_ANSI_W) &&
+                decoded.bindings[GamepadButton.dpadDown.rawValue] == UInt16(kVK_ANSI_S) {
+                decoded.bindings[GamepadButton.dpadUp.rawValue] = UInt16(kVK_UpArrow)
+                decoded.bindings[GamepadButton.dpadDown.rawValue] = UInt16(kVK_DownArrow)
+                decoded.bindings[GamepadButton.dpadLeft.rawValue] = UInt16(kVK_LeftArrow)
+                decoded.bindings[GamepadButton.dpadRight.rawValue] = UInt16(kVK_RightArrow)
+                save(decoded)
+            }
             return decoded
         }
         return defaultProfile(for: emulator)

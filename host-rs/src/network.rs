@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use rand::Rng;
 
 use crate::crypto::{build_nonce, decrypt, derive_session_key, encrypt, generate_keypair, pairing_proof};
-use crate::input::{compose_effective_buttons, InputInjector, KeymapProfile, MouseInput};
+use crate::input::{compose_effective_buttons_for_profile, InputInjector, KeymapProfile, MouseInput};
 use crate::protocol::{
     GamepadState, PacketHeader, CH_CONTROL, CH_INPUT, FLAG_ENCRYPTED, HEADER_SIZE,
     INPUT_GAMEPAD_STATE, INPUT_MOUSE_EVENT, MSG_CLIPBOARD_SYNC, MSG_CLOCK_SYNC_PING,
@@ -470,7 +470,7 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
                             st.last_input_seq = hdr.sequence;
                         }
                         injector.apply_gamepad_state(gp, inj_enabled, profile);
-                        st.last_buttons = compose_effective_buttons(gp);
+                        st.last_buttons = compose_effective_buttons_for_profile(gp, profile);
                         st.last_gamepad = gp;
                         st.last_input_at = Some(Instant::now());
                     }

@@ -6,6 +6,13 @@ import Foundation
 public struct KeyTransition: Equatable, Sendable {
     public let keyCode: UInt16
     public let isDown: Bool
+    public let shiftHeld: Bool
+
+    public init(keyCode: UInt16, isDown: Bool, shiftHeld: Bool = false) {
+        self.keyCode = keyCode
+        self.isDown = isDown
+        self.shiftHeld = shiftHeld
+    }
 }
 
 public final class InputInjector {
@@ -20,7 +27,16 @@ public final class InputInjector {
 
     public init() {}
 
-    /// Computes exact key transitions between previous and next button bitmasks.
+    private static let lStickUpBit: UInt32 = 1 << 21
+    private static let lStickDownBit: UInt32 = 1 << 22
+    private static let lStickLeftBit: UInt32 = 1 << 23
+    private static let lStickRightBit: UInt32 = 1 << 24
+    private static let rStickUpBit: UInt32 = 1 << 25
+    private static let rStickDownBit: UInt32 = 1 << 26
+    private static let rStickLeftBit: UInt32 = 1 << 27
+    private static let rStickRightBit: UInt32 = 1 << 28
+
+    /// Computes exact key transitions between previous and next button/stick bitmasks.
     public func computeTransitions(from oldMask: UInt32, to newMask: UInt32) -> [KeyTransition] {
         let changed = oldMask ^ newMask
         guard changed != 0 else { return [] }
@@ -30,6 +46,21 @@ public final class InputInjector {
             if (changed & mask) != 0, let keyCode = activeProfile.bindings[button.rawValue] {
                 let isDown = (newMask & mask) != 0
                 out.append(KeyTransition(keyCode: keyCode, isDown: isDown))
+            }
+        }
+        if activeProfile.emulator == .nxplay {
+            let stickMap: [(UInt32, UInt16, Bool)] = [
+                (Self.lStickUpBit, UInt16(kVK_ANSI_W), false),
+                (Self.lStickDownBit, UInt16(kVK_ANSI_S), false),
+                (Self.lStickLeftBit, UInt16(kVK_ANSI_A), false),
+                (Self.lStickRightBit, UInt16(kVK_ANSI_D), false),
+                (Self.rStickUpBit, UInt16(kVK_UpArrow), true),
+                (Self.rStickDownBit, UInt16(kVK_DownArrow), true),
+                (Self.rStickLeftBit, UInt16(kVK_LeftArrow), true),
+                (Self.rStickRightBit, UInt16(kVK_RightArrow), true),
+            ]
+            for (bit, code, shift) in stickMap where (changed & bit) != 0 {
+                out.append(KeyTransition(keyCode: code, isDown: (newMask & bit) != 0, shiftHeld: shift))
             }
         }
         return out
@@ -44,17 +75,30 @@ public final class InputInjector {
             guard let self else { return }
             var effectiveButtons = state.buttons
             let stickThresh: Int16 = 8000
-            if state.leftStickY < -stickThresh { effectiveButtons |= GamepadButton.dpadUp.bitMask }
-            else if state.leftStickY > stickThresh { effectiveButtons |= GamepadButton.dpadDown.bitMask }
-            if state.leftStickX < -stickThresh { effectiveButtons |= GamepadButton.dpadLeft.bitMask }
-            else if state.leftStickX > stickThresh { effectiveButtons |= GamepadButton.dpadRight.bitMask }
+            if self.activeProfile.emulator == .nxplay {
+                if state.leftStickY < -stickThresh { effectiveButtons |= Self.lStickUpBit }
+                else if state.leftStickY > stickThresh { effectiveButtons |= Self.lStickDownBit }
+                if state.leftStickX < -stickThresh { effectiveButtons |= Self.lStickLeftBit }
+                else if state.leftStickX > stickThresh { effectiveButtons |= Self.lStickRightBit }
+
+                if state.rightStickY < -stickThresh { effectiveButtons |= Self.rStickUpBit }
+                else if state.rightStickY > stickThresh { effectiveButtons |= Self.rStickDownBit }
+                if state.rightStickX < -stickThresh { effectiveButtons |= Self.rStickLeftBit }
+                else if state.rightStickX > stickThresh { effectiveButtons |= Self.rStickRightBit }
+            } else {
+                if state.leftStickY < -stickThresh { effectiveButtons |= GamepadButton.dpadUp.bitMask }
+                else if state.leftStickY > stickThresh { effectiveButtons |= GamepadButton.dpadDown.bitMask }
+                if state.leftStickX < -stickThresh { effectiveButtons |= GamepadButton.dpadLeft.bitMask }
+                else if state.leftStickX > stickThresh { effectiveButtons |= GamepadButton.dpadRight.bitMask }
+            }
             if state.leftTrigger > 64 { effectiveButtons |= GamepadButton.zl.bitMask }
             if state.rightTrigger > 64 { effectiveButtons |= GamepadButton.zr.bitMask }
 
             let transitions = self.computeTransitions(from: self.previousButtons, to: effectiveButtons)
             self.previousButtons = effectiveButtons
             for t in transitions {
-                self.postKeyEvent(keyCode: CGKeyCode(t.keyCode), keyDown: t.isDown)
+                let flags: CGEventFlags = t.shiftHeld ? [.maskShift] : []
+                self.postKeyEvent(keyCode: CGKeyCode(t.keyCode), keyDown: t.isDown, flags: flags)
             }
         }
     }
@@ -70,9 +114,14 @@ public final class InputInjector {
         }
     }
 
+    private static func isAccessibilityTrustedNow() -> Bool {
+        let noPrompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false] as CFDictionary
+        return AXIsProcessTrustedWithOptions(noPrompt) || AXIsProcessTrusted()
+    }
+
     public func postKeyEvent(keyCode: CGKeyCode, keyDown: Bool, flags: CGEventFlags = []) {
         guard isAuthenticatedSessionActive, isInjectionEnabled else { return }
-        guard AXIsProcessTrusted() else {
+        guard Self.isAccessibilityTrustedNow() else {
             if !warnedAccessibility {
                 warnedAccessibility = true
                 HostLogger.shared.log("Accessibility permission required for key injection", level: .warn)
@@ -92,7 +141,7 @@ public final class InputInjector {
     }
 
     public func tapTestKey() -> Bool {
-        guard AXIsProcessTrusted() else {
+        guard Self.isAccessibilityTrustedNow() else {
             HostLogger.shared.log("Test key blocked — grant Accessibility in System Settings", level: .warn)
             return false
         }

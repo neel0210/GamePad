@@ -29,8 +29,9 @@ private let systemButtons: [(UInt32, String)] = [(8, "START"), (9, "SELECT"), (1
 private let buttonLabels: [(UInt32, String)] = [
     (0, "A"), (1, "B"), (2, "X"), (3, "Y"),
     (4, "L"), (5, "R"), (6, "ZL"), (7, "ZR"),
-    (8, "START"), (9, "SELECT"),
+    (8, "START"), (9, "SELECT"), (10, "HOME"),
     (11, "UP"), (12, "DOWN"), (13, "LEFT"), (14, "RIGHT"),
+    (15, "L3"), (16, "R3"),
     (17, "SAVE"), (18, "LOAD"), (19, "SHOT"),
 ]
 
