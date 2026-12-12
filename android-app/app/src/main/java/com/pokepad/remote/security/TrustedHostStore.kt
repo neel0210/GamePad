@@ -19,16 +19,21 @@ class TrustedHostStore(context: Context) {
     private val prefs: SharedPreferences
 
     init {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        prefs = EncryptedSharedPreferences.create(
-            context,
-            "pokepad_trusted_hosts",
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
+        prefs = runCatching {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            EncryptedSharedPreferences.create(
+                context,
+                "pokepad_trusted_hosts",
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }.getOrElse {
+            context.deleteSharedPreferences("pokepad_trusted_hosts")
+            context.getSharedPreferences("pokepad_trusted_hosts_fallback", Context.MODE_PRIVATE)
+        }
     }
 
     var autoReconnect: Boolean
@@ -44,16 +49,15 @@ class TrustedHostStore(context: Context) {
         val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
         val out = mutableListOf<TrustedHost>()
         for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            out.add(
-                TrustedHost(
-                    id = o.getString("id"),
-                    name = o.getString("name"),
-                    address = o.getString("address"),
-                    port = o.getInt("port"),
-                    sessionKeyBase64 = o.getString("sessionKeyBase64")
-                )
-            )
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id")
+            val name = o.optString("name")
+            val address = o.optString("address")
+            val port = o.optInt("port", -1)
+            val key = o.optString("sessionKeyBase64")
+            if (id.isNotEmpty() && address.isNotEmpty() && port > 0 && key.isNotEmpty()) {
+                out.add(TrustedHost(id = id, name = name, address = address, port = port, sessionKeyBase64 = key))
+            }
         }
         return out
     }

@@ -37,6 +37,7 @@ class PhysicalControllerMapper {
     private var rightTrigger = 0
 
     var deadZone: Float = 0.15f
+    var onStateChanged: ((GamepadState) -> Unit)? = null
 
     fun remap(androidKeyCode: Int, targetMask: Int) {
         keyMap[androidKeyCode] = targetMask
@@ -55,6 +56,7 @@ class PhysicalControllerMapper {
             KeyEvent.ACTION_UP -> pressedButtonsMask = pressedButtonsMask and mask.inv()
             else -> return false
         }
+        onStateChanged?.invoke(snapshot())
         return true
     }
 
@@ -87,6 +89,7 @@ class PhysicalControllerMapper {
         if (hatY < -0.5f) dpad = dpad or ButtonMask.DPAD_UP
         if (hatY > 0.5f) dpad = dpad or ButtonMask.DPAD_DOWN
         hatDpadMask = dpad
+        onStateChanged?.invoke(snapshot())
         return true
     }
 

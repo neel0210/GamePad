@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pokepad.remote.data.RemoteTheme
 
 object PokePalette {
     val BgDeep = Color(0xFF0E0F12)
@@ -39,6 +40,54 @@ object PokePalette {
     val TextSecondary = Color(0xFFA1A6B3)
     val TextMuted = Color(0xFF6F7685)
 }
+
+object RayquazaPalette {
+    val BgDeep = Color(0xFF06130E)
+    val HeaderBg = Color(0xFF0A1B14)
+    val CardSurface = Color(0xFF0D2118)
+    val CardSurfaceElevated = Color(0xFF132E22)
+    val CardBorder = Color(0xFF1E4B39)
+    val EmeraldGlow = Color(0xFF2ECC71)
+    val EmeraldDeep = Color(0xFF1B8A50)
+    val GoldRing = Color(0xFFF2C94C)
+    val CrimsonFin = Color(0xFFE63946)
+    val OzoneTeal = Color(0xFF38D9A9)
+    val TextPrimary = Color(0xFFECFDF5)
+    val TextSecondary = Color(0xFF9AC2B0)
+    val TextMuted = Color(0xFF5D8775)
+}
+
+private val RayquazaDarkColors = darkColorScheme(
+    primary = RayquazaPalette.EmeraldGlow,
+    onPrimary = Color(0xFF032112),
+    primaryContainer = Color(0xFF11422A),
+    onPrimaryContainer = Color(0xFFC5F9DC),
+    secondary = RayquazaPalette.GoldRing,
+    onSecondary = Color(0xFF261D00),
+    secondaryContainer = Color(0xFF3E300A),
+    onSecondaryContainer = Color(0xFFFCE49D),
+    tertiary = RayquazaPalette.CrimsonFin,
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFF4A181E),
+    onTertiaryContainer = Color(0xFFFFDAD6),
+    error = RayquazaPalette.CrimsonFin,
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFF45161B),
+    onErrorContainer = Color(0xFFFFDAD6),
+    background = RayquazaPalette.BgDeep,
+    onBackground = RayquazaPalette.TextPrimary,
+    surface = RayquazaPalette.CardSurface,
+    onSurface = RayquazaPalette.TextPrimary,
+    surfaceVariant = RayquazaPalette.CardSurfaceElevated,
+    onSurfaceVariant = RayquazaPalette.TextSecondary,
+    surfaceContainerLowest = Color(0xFF040D09),
+    surfaceContainerLow = RayquazaPalette.CardSurface,
+    surfaceContainer = RayquazaPalette.HeaderBg,
+    surfaceContainerHigh = RayquazaPalette.CardSurfaceElevated,
+    surfaceContainerHighest = Color(0xFF193C2D),
+    outline = RayquazaPalette.CardBorder,
+    outlineVariant = Color(0xFF16382A)
+)
 
 private val PokePadDarkColors = darkColorScheme(
     primary = PokePalette.PokeRed,
@@ -169,10 +218,13 @@ fun PokeballBadge(
 @Composable
 fun PokePadTheme(
     dynamicColor: Boolean = false,
+    remoteTheme: RemoteTheme = RemoteTheme.RAYQUAZA,
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         dynamicDarkColorScheme(LocalContext.current)
+    } else if (remoteTheme == RemoteTheme.RAYQUAZA) {
+        RayquazaDarkColors
     } else {
         PokePadDarkColors
     }

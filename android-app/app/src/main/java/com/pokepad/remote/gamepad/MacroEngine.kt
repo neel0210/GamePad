@@ -108,6 +108,7 @@ class MacroEngine(
                 } while (loop && isActive)
             } finally {
                 macroOverrideMask = 0
+                onMaskUpdated(0)
                 _assistState.value = _assistState.value.copy(isPlayingMacro = false)
             }
         }
@@ -122,6 +123,10 @@ class MacroEngine(
 
     fun tickTurboPhase() {
         turboPhaseOn = !turboPhaseOn
+    }
+
+    fun resetTurboPhase() {
+        turboPhaseOn = false
     }
 
     /**

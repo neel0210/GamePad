@@ -65,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -74,6 +75,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.pokepad.remote.R
+import com.pokepad.remote.data.RemoteTheme
 import com.pokepad.remote.discovery.DiscoveredHost
 import com.pokepad.remote.discovery.QrPairingParser
 import com.pokepad.remote.discovery.TransportType
@@ -84,6 +86,7 @@ import com.pokepad.remote.gamepad.PokemonProfileCatalog
 import com.pokepad.remote.service.ConnectionState
 import com.pokepad.remote.ui.theme.PokePalette
 import com.pokepad.remote.ui.theme.PokeballBadge
+import com.pokepad.remote.ui.theme.RayquazaPalette
 import com.pokepad.remote.update.UpdateState
 
 sealed class NavRoute(val route: String, val label: String) {
@@ -790,18 +793,30 @@ fun RemoteViewScreen(
         }
     }
 
+    val isRayquaza = settings.remoteTheme == RemoteTheme.RAYQUAZA
+    val remoteBg = if (isRayquaza) RayquazaPalette.BgDeep else PokePalette.BgDeep
+    val hudBg = if (isRayquaza) RayquazaPalette.HeaderBg else PokePalette.HeaderBg
+    val hudBorder = if (isRayquaza) RayquazaPalette.CardBorder else PokePalette.CardBorder
+    val hudText = if (isRayquaza) RayquazaPalette.TextPrimary else PokePalette.TextPrimary
+    val fpsColor = if (isRayquaza) RayquazaPalette.GoldRing else PokePalette.PokeEmeraldBright
+    val exitBg = if (isRayquaza) RayquazaPalette.CrimsonFin else PokePalette.PokeRedBtn
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(PokePalette.BgDeep)
+            .background(remoteBg)
     ) {
         val controllerProfile by viewModel.controllerProfile.collectAsState()
         val pokemonProfile by viewModel.activePokemonProfile.collectAsState()
+        val savedPresets by viewModel.savedPresets.collectAsState()
         var editLayoutMode by remember { mutableStateOf(false) }
+        var showSavePresetDialog by remember { mutableStateOf(false) }
+        var presetNameInput by remember { mutableStateOf("") }
         GamepadOverlay(
             profile = controllerProfile,
             macroEngine = viewModel.macroEngine,
             activeGameProfile = pokemonProfile,
+            remoteTheme = settings.remoteTheme,
             editMode = editLayoutMode,
             onPlacementMoved = viewModel::moveControlPlacement,
             onButtonMaskChanged = viewModel::sendButtonMask,
@@ -812,22 +827,39 @@ fun RemoteViewScreen(
             onHaptic = { viewModel.triggerHaptic() }
         )
 
-        if (editLayoutMode) {
-            Button(
-                onClick = { editLayoutMode = false },
-                colors = ButtonDefaults.buttonColors(containerColor = PokePalette.PokeGold, contentColor = Color(0xFF1F1600)),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(12.dp)
-            ) {
-                Text("Done Editing", fontWeight = FontWeight.Bold, maxLines = 1)
-            }
-        }
-
         val stats by viewModel.transportStats.collectAsState()
         var showDebugOverlay by remember { mutableStateOf(false) }
         var showRemoteSettings by remember { mutableStateOf(false) }
         var confirmResetLayout by remember { mutableStateOf(false) }
+
+        if (editLayoutMode) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = { editLayoutMode = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = fpsColor, contentColor = Color(0xFF0A1B14))
+                ) {
+                    Text("Done", fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { showSavePresetDialog = true },
+                    border = BorderStroke(1.dp, hudBorder)
+                ) {
+                    Text("Save preset", maxLines = 1, color = hudText)
+                }
+                OutlinedButton(
+                    onClick = { confirmResetLayout = true },
+                    border = BorderStroke(1.dp, exitBg.copy(alpha = 0.7f))
+                ) {
+                    Text("Reset", maxLines = 1, color = hudText)
+                }
+            }
+        }
 
         if (!stats.hostAlive) {
             Row(
@@ -853,18 +885,18 @@ fun RemoteViewScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 12.dp)
-                    .background(PokePalette.HeaderBg.copy(alpha = 0.90f), RoundedCornerShape(10.dp))
-                    .border(1.dp, PokePalette.CardBorder, RoundedCornerShape(10.dp))
+                    .background(hudBg.copy(alpha = 0.90f), RoundedCornerShape(10.dp))
+                    .border(1.dp, hudBorder, RoundedCornerShape(10.dp))
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Text(
-                    text = "Transport: Wi-Fi | RTT: ${"%.1f".format(stats.wifiRttMs)}ms",
-                    color = PokePalette.PokeEmeraldBright,
+                    text = "Transport: Wi-Fi UDP | RTT: ${"%.1f".format(stats.wifiRttMs)} ms",
+                    color = fpsColor,
                     style = MaterialTheme.typography.labelSmall
                 )
                 Text(
-                    text = "Input Latency: ${"%.1f".format(stats.inputLatencyMs)}ms | Loss: ${"%.1f".format(stats.packetLossPct)}%",
-                    color = PokePalette.PokeEmeraldBright,
+                    text = "Display: ${stats.fps} FPS | Link: ${if (stats.hostAlive) "Live" else "Lost"}",
+                    color = hudText,
                     style = MaterialTheme.typography.labelSmall
                 )
             }
@@ -880,11 +912,11 @@ fun RemoteViewScreen(
             if (settings.showFpsBadge) {
                 Text(
                     text = "${stats.fps} FPS",
-                    color = PokePalette.PokeEmeraldBright,
+                    color = fpsColor,
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier
-                        .background(PokePalette.HeaderBg.copy(alpha = 0.88f), RoundedCornerShape(50))
-                        .border(1.dp, PokePalette.CardBorder, RoundedCornerShape(50))
+                        .background(hudBg.copy(alpha = 0.88f), RoundedCornerShape(50))
+                        .border(1.dp, hudBorder, RoundedCornerShape(50))
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }
@@ -892,27 +924,27 @@ fun RemoteViewScreen(
                 onClick = { showRemoteSettings = true },
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(PokePalette.HeaderBg.copy(alpha = 0.85f))
-                    .border(1.dp, PokePalette.CardBorder, CircleShape)
+                    .background(hudBg.copy(alpha = 0.85f))
+                    .border(1.dp, hudBorder, CircleShape)
             ) {
                 Icon(
                     imageVector = Icons.Default.Settings,
                     contentDescription = "Remote Settings",
-                    tint = PokePalette.TextPrimary
+                    tint = hudText
                 )
             }
             OutlinedButton(
                 onClick = { showDebugOverlay = !showDebugOverlay },
-                border = BorderStroke(1.dp, PokePalette.CardBorder)
+                border = BorderStroke(1.dp, hudBorder)
             ) {
-                Text(if (showDebugOverlay) "Hide Stats" else "Stats", maxLines = 1, color = PokePalette.TextPrimary)
+                Text(if (showDebugOverlay) "Hide Stats" else "Stats", maxLines = 1, color = hudText)
             }
             Button(
                 onClick = {
                     viewModel.disconnect()
                     onExit()
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = PokePalette.PokeRedBtn, contentColor = Color.White)
+                colors = ButtonDefaults.buttonColors(containerColor = exitBg, contentColor = Color.White)
             ) {
                 Text("Exit", maxLines = 1)
             }
@@ -921,11 +953,11 @@ fun RemoteViewScreen(
         if (showRemoteSettings) {
             AlertDialog(
                 onDismissRequest = { showRemoteSettings = false },
-                containerColor = PokePalette.CardSurface,
+                containerColor = if (isRayquaza) RayquazaPalette.CardSurface else PokePalette.CardSurface,
                 title = {
                     Text(
                         "Remote settings",
-                        color = PokePalette.TextPrimary,
+                        color = hudText,
                         fontWeight = FontWeight.SemiBold
                     )
                 },
@@ -989,6 +1021,16 @@ fun RemoteViewScreen(
                                 }
                             )
                         }
+                        Text("Remote theme", style = MaterialTheme.typography.labelMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RemoteTheme.entries.forEach { t ->
+                                FilterChip(
+                                    selected = settings.remoteTheme == t,
+                                    onClick = { viewModel.setRemoteTheme(t) },
+                                    label = { Text(t.label, maxLines = 1) }
+                                )
+                            }
+                        }
                         Text("Stick Deadzone: ${(settings.stickDeadzone * 100).toInt()}%")
                         Slider(
                             value = settings.stickDeadzone,
@@ -1011,12 +1053,15 @@ fun RemoteViewScreen(
                         ) {
                             Text("Sync Clipboard to Host", maxLines = 1)
                         }
-                        OutlinedButton(
-                            onClick = { confirmResetLayout = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Reset Default Layout", maxLines = 1)
-                        }
+                        LayoutPresetControls(
+                            savedPresets = savedPresets,
+                            onSaveClick = { showSavePresetDialog = true },
+                            onResetClick = { confirmResetLayout = true },
+                            onApplyPreset = viewModel::applyPreset,
+                            onDeletePreset = viewModel::deletePreset
+                        )
+                        val uriHandler = LocalUriHandler.current
+                        val buildSha = remember { viewModel.currentBuildSha() }
                         Text("Game Profile", style = MaterialTheme.typography.titleSmall)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1030,10 +1075,53 @@ fun RemoteViewScreen(
                                 )
                             }
                         }
+                        Text("About", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "PokePad Remote 0.1.0 ($buildSha) · By Neel (Neel0210)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = { uriHandler.openUri(POKEPAD_REPO_URL) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("GitHub: neel0210/PokePad", maxLines = 1)
+                        }
                     }
                 },
                 confirmButton = {
                     Button(onClick = { showRemoteSettings = false }) { Text("Done", maxLines = 1) }
+                }
+            )
+        }
+
+        if (showSavePresetDialog) {
+            AlertDialog(
+                onDismissRequest = { showSavePresetDialog = false },
+                containerColor = if (isRayquaza) RayquazaPalette.CardSurface else PokePalette.CardSurface,
+                title = { Text("Save preset", color = hudText) },
+                text = {
+                    OutlinedTextField(
+                        value = presetNameInput,
+                        onValueChange = { presetNameInput = it },
+                        label = { Text("Preset name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        viewModel.savePreset(presetNameInput)
+                        presetNameInput = ""
+                        showSavePresetDialog = false
+                    }) {
+                        Text("Save", maxLines = 1)
+                    }
+                },
+                dismissButton = {
+                    OutlinedButton(onClick = { showSavePresetDialog = false }) {
+                        Text("Cancel", maxLines = 1)
+                    }
                 }
             )
         }
@@ -1059,11 +1147,59 @@ fun RemoteViewScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun LayoutPresetControls(
+    savedPresets: List<MainViewModel.LayoutPreset>,
+    onSaveClick: () -> Unit,
+    onResetClick: () -> Unit,
+    onApplyPreset: (String) -> Unit,
+    onDeletePreset: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onSaveClick, modifier = Modifier.weight(1f)) {
+                Text("Save preset", maxLines = 1)
+            }
+            OutlinedButton(onClick = onResetClick, modifier = Modifier.weight(1f)) {
+                Text("Reset layout", maxLines = 1)
+            }
+        }
+        if (savedPresets.isNotEmpty()) {
+            Text("Saved presets", style = MaterialTheme.typography.titleSmall)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                savedPresets.forEach { preset ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        FilterChip(
+                            selected = false,
+                            onClick = { onApplyPreset(preset.name) },
+                            label = { Text(preset.name, maxLines = 1) }
+                        )
+                        IconButton(
+                            onClick = { onDeletePreset(preset.name) },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Text("×", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 fun SettingsScreen(viewModel: MainViewModel) {
     val settings by viewModel.settings.collectAsState()
     val profile by viewModel.controllerProfile.collectAsState()
     val activeProfile by viewModel.activePokemonProfile.collectAsState()
+    val savedPresets by viewModel.savedPresets.collectAsState()
     var selectedControl by remember { mutableStateOf<ControlElementId?>(null) }
+    var showSavePresetDialog by remember { mutableStateOf(false) }
+    var presetNameInput by remember { mutableStateOf("") }
+    var confirmResetLayout by remember { mutableStateOf(false) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val wide = maxWidth >= 640.dp
@@ -1121,6 +1257,19 @@ fun SettingsScreen(viewModel: MainViewModel) {
                     ) {
                         Text("Auto-reconnect")
                         Switch(checked = settings.autoReconnect, onCheckedChange = viewModel::setAutoReconnect)
+                    }
+                    Text("Theme", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        RemoteTheme.entries.forEach { t ->
+                            FilterChip(
+                                selected = settings.remoteTheme == t,
+                                onClick = { viewModel.setRemoteTheme(t) },
+                                label = { Text(t.label, maxLines = 1) }
+                            )
+                        }
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         Row(
@@ -1214,13 +1363,21 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(220.dp)
-                    .background(PokePalette.BgDeep, RoundedCornerShape(12.dp))
-                    .border(1.dp, PokePalette.CardBorder, RoundedCornerShape(12.dp))
+                    .background(
+                        if (settings.remoteTheme == RemoteTheme.RAYQUAZA) RayquazaPalette.BgDeep else PokePalette.BgDeep,
+                        RoundedCornerShape(12.dp)
+                    )
+                    .border(
+                        1.dp,
+                        if (settings.remoteTheme == RemoteTheme.RAYQUAZA) RayquazaPalette.CardBorder else PokePalette.CardBorder,
+                        RoundedCornerShape(12.dp)
+                    )
             ) {
                 GamepadOverlay(
                     profile = profile,
                     macroEngine = viewModel.macroEngine,
                     activeGameProfile = activeProfile,
+                    remoteTheme = settings.remoteTheme,
                     editMode = true,
                     onPlacementMoved = viewModel::moveControlPlacement,
                     onControlSelected = { selectedControl = it }
@@ -1246,6 +1403,56 @@ fun SettingsScreen(viewModel: MainViewModel) {
                     )
                 }
             }
+            LayoutPresetControls(
+                savedPresets = savedPresets,
+                onSaveClick = { showSavePresetDialog = true },
+                onResetClick = { confirmResetLayout = true },
+                onApplyPreset = viewModel::applyPreset,
+                onDeletePreset = viewModel::deletePreset
+            )
+        }
+
+        if (showSavePresetDialog) {
+            AlertDialog(
+                onDismissRequest = { showSavePresetDialog = false },
+                title = { Text("Save preset") },
+                text = {
+                    OutlinedTextField(
+                        value = presetNameInput,
+                        onValueChange = { presetNameInput = it },
+                        label = { Text("Preset name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        viewModel.savePreset(presetNameInput)
+                        presetNameInput = ""
+                        showSavePresetDialog = false
+                    }) { Text("Save", maxLines = 1) }
+                },
+                dismissButton = {
+                    OutlinedButton(onClick = { showSavePresetDialog = false }) { Text("Cancel", maxLines = 1) }
+                }
+            )
+        }
+
+        if (confirmResetLayout) {
+            AlertDialog(
+                onDismissRequest = { confirmResetLayout = false },
+                title = { Text("Reset Button Layout?") },
+                text = { Text("Restore default control positions and sizes for the active layout.") },
+                confirmButton = {
+                    Button(onClick = {
+                        viewModel.resetLayout()
+                        confirmResetLayout = false
+                    }) { Text("Reset", maxLines = 1) }
+                },
+                dismissButton = {
+                    OutlinedButton(onClick = { confirmResetLayout = false }) { Text("Cancel", maxLines = 1) }
+                }
+            )
         }
 
         if (wide) {
@@ -1295,6 +1502,8 @@ fun SettingsScreen(viewModel: MainViewModel) {
     }
 }
 
+private const val POKEPAD_REPO_URL = "https://github.com/neel0210/PokePad"
+
 @Composable
 fun AboutScreen(
     viewModel: MainViewModel,
@@ -1302,6 +1511,7 @@ fun AboutScreen(
 ) {
     val updateState by viewModel.updateState.collectAsState()
     val buildSha = remember { viewModel.currentBuildSha() }
+    val uriHandler = LocalUriHandler.current
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
@@ -1317,10 +1527,18 @@ fun AboutScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("PokePad Remote 0.1.0 ($buildSha)", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Local Wi-Fi controller encrypted with X25519 and ChaCha20-Poly1305. Zero accounts or analytics.",
+                        "Open-source, non-profit Wi-Fi gamepad remote encrypted with X25519 and ChaCha20-Poly1305. Zero ads, telemetry, or accounts.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Text(
+                        "Developer: Neel (Neel0210)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    OutlinedButton(onClick = { uriHandler.openUri(POKEPAD_REPO_URL) }) {
+                        Text("GitHub: github.com/neel0210/PokePad", maxLines = 1)
+                    }
                 }
             }
             SectionCard {

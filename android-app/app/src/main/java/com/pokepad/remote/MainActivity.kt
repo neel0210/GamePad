@@ -70,7 +70,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val settings by viewModel.settings.collectAsState()
-            PokePadTheme(dynamicColor = settings.dynamicColor) {
+            PokePadTheme(
+                dynamicColor = settings.dynamicColor,
+                remoteTheme = settings.remoteTheme
+            ) {
                 PokePadApp(viewModel)
             }
         }

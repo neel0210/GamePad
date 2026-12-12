@@ -6,6 +6,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pokepad.remote.data.AppSettings
+import com.pokepad.remote.data.RemoteTheme
 import com.pokepad.remote.data.SettingsRepository
 import com.pokepad.remote.discovery.DiscoveredHost
 import com.pokepad.remote.discovery.HostDiscoveryManager
@@ -18,6 +19,7 @@ import com.pokepad.remote.protocol.MouseEventPayload
 import com.pokepad.remote.protocol.TouchEventPayload
 import com.pokepad.remote.gamepad.ConsoleLayoutType
 import com.pokepad.remote.gamepad.ControlElementId
+import com.pokepad.remote.gamepad.ControlPlacement
 import com.pokepad.remote.gamepad.ControllerLayoutEngine
 import com.pokepad.remote.gamepad.ControllerProfileConfig
 import com.pokepad.remote.gamepad.MacroEngine
@@ -80,6 +82,20 @@ class MainViewModel @Inject constructor(
     private val _controllerProfile = MutableStateFlow(loadLayoutConfig())
     val controllerProfile: StateFlow<ControllerProfileConfig> = _controllerProfile.asStateFlow()
 
+    data class LayoutPreset(
+        val name: String,
+        val consoleType: ConsoleLayoutType,
+        val leftHanded: Boolean,
+        val mirrored: Boolean,
+        val deadZone: Float,
+        val stickSensitivity: Float,
+        val remoteTheme: RemoteTheme,
+        val placements: List<ControlPlacement>
+    )
+
+    private val _savedPresets = MutableStateFlow(loadPresetsList())
+    val savedPresets: StateFlow<List<LayoutPreset>> = _savedPresets.asStateFlow()
+
     private var latestButtonsMask: Int = 0
     private var latestLx: Short = 0
     private var latestLy: Short = 0
@@ -100,6 +116,16 @@ class MainViewModel @Inject constructor(
     init {
         sessionClient.onHostDisconnected = { reason ->
             handleRemoteDisconnect(reason)
+        }
+        physicalMapper.onStateChanged = { state ->
+            if (connectionState.value == ConnectionState.CONNECTED) {
+                latestButtonsMask = state.buttons
+                latestLx = state.leftStickX
+                latestLy = state.leftStickY
+                latestRx = state.rightStickX
+                latestRy = state.rightStickY
+                sessionClient.sendGamepad(state)
+            }
         }
         checkForUpdates()
     }
@@ -150,7 +176,11 @@ class MainViewModel @Inject constructor(
 
     fun resetLayout() {
         val type = _controllerProfile.value.consoleType
-        val next = _controllerProfile.value.copy(placements = ControllerLayoutEngine.defaultPlacements(type))
+        val next = ControllerProfileConfig(
+            consoleType = type,
+            placements = ControllerLayoutEngine.defaultPlacements(type)
+        )
+        physicalMapper.deadZone = next.deadZone
         _controllerProfile.value = next
         layoutPrefs.edit().remove("placements").apply()
     }
@@ -159,7 +189,56 @@ class MainViewModel @Inject constructor(
         val updated = _controllerProfile.value.placements.map {
             if (it.id == id) it.copy(scale = scale, opacity = opacity) else it
         }
-        _controllerProfile.value = _controllerProfile.value.copy(placements = updated)
+        val next = _controllerProfile.value.copy(placements = updated)
+        _controllerProfile.value = next
+        saveLayoutConfig(next)
+    }
+
+    fun savePreset(rawName: String) {
+        val name = rawName.trim().take(32).ifEmpty {
+            "Preset ${_savedPresets.value.size + 1}"
+        }
+        val cfg = _controllerProfile.value
+        val curSettings = settings.value
+        val preset = LayoutPreset(
+            name = name,
+            consoleType = cfg.consoleType,
+            leftHanded = cfg.leftHanded,
+            mirrored = cfg.mirrored,
+            deadZone = cfg.deadZone,
+            stickSensitivity = curSettings.stickSensitivity,
+            remoteTheme = curSettings.remoteTheme,
+            placements = cfg.placements
+        )
+        val updated = _savedPresets.value.filterNot { it.name.equals(name, ignoreCase = true) } + preset
+        _savedPresets.value = updated
+        persistPresetsList(updated)
+    }
+
+    fun applyPreset(name: String) {
+        val preset = _savedPresets.value.firstOrNull { it.name == name } ?: return
+        val nextCfg = ControllerProfileConfig(
+            consoleType = preset.consoleType,
+            leftHanded = preset.leftHanded,
+            mirrored = preset.mirrored,
+            deadZone = preset.deadZone,
+            placements = preset.placements
+        )
+        physicalMapper.deadZone = preset.deadZone
+        _controllerProfile.value = nextCfg
+        saveLayoutConfig(nextCfg)
+        settingsRepository.update {
+            it.copy(
+                stickSensitivity = preset.stickSensitivity,
+                remoteTheme = preset.remoteTheme
+            )
+        }
+    }
+
+    fun deletePreset(name: String) {
+        val updated = _savedPresets.value.filterNot { it.name == name }
+        _savedPresets.value = updated
+        persistPresetsList(updated)
     }
 
     fun selectPokemonGame(title: String) {
@@ -315,6 +394,7 @@ class MainViewModel @Inject constructor(
         settingsRepository.update { it.copy(autoReconnect = value) }
     }
     fun setDynamicColor(value: Boolean) = settingsRepository.update { it.copy(dynamicColor = value) }
+    fun setRemoteTheme(theme: RemoteTheme) = settingsRepository.update { it.copy(remoteTheme = theme) }
     fun setStickDeadzone(value: Float) = settingsRepository.update { it.copy(stickDeadzone = value.coerceIn(0f, 0.35f)) }
     fun setStickSensitivity(value: Float) = settingsRepository.update { it.copy(stickSensitivity = value.coerceIn(0.5f, 2.0f)) }
 
@@ -324,28 +404,118 @@ class MainViewModel @Inject constructor(
             ?: return ControllerProfileConfig(consoleType = ConsoleLayoutType.SWITCH, placements = defaults)
         val parsed = runCatching {
             val arr = JSONArray(raw)
-            val map = mutableMapOf<ControlElementId, Pair<Float, Float>>()
+            val map = mutableMapOf<ControlElementId, ControlPlacement>()
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val id = ControlElementId.entries.firstOrNull { it.name == obj.optString("id") } ?: continue
-                map[id] = obj.optDouble("x", 0.5).toFloat() to obj.optDouble("y", 0.5).toFloat()
+                map[id] = ControlPlacement(
+                    id = id,
+                    xNorm = obj.optDouble("x", 0.5).toFloat(),
+                    yNorm = obj.optDouble("y", 0.5).toFloat(),
+                    scale = obj.optDouble("scale", 1.0).toFloat(),
+                    opacity = obj.optDouble("opacity", 0.75).toFloat()
+                )
             }
-            defaults.map { p -> map[p.id]?.let { (x, y) -> p.copy(xNorm = x, yNorm = y) } ?: p }
+            defaults.map { p ->
+                map[p.id]?.let { saved ->
+                    p.copy(
+                        xNorm = saved.xNorm,
+                        yNorm = saved.yNorm,
+                        scale = saved.scale,
+                        opacity = saved.opacity
+                    )
+                } ?: p
+            }
         }.getOrDefault(defaults)
         return ControllerProfileConfig(consoleType = ConsoleLayoutType.SWITCH, placements = parsed)
     }
 
     private fun saveLayoutConfig(cfg: ControllerProfileConfig) {
+        layoutPrefs.edit().putString("placements", encodePlacements(cfg.placements).toString()).apply()
+    }
+
+    private fun encodePlacements(placements: List<ControlPlacement>): JSONArray {
         val arr = JSONArray()
-        cfg.placements.forEach { p ->
+        placements.forEach { p ->
             arr.put(
                 JSONObject().apply {
                     put("id", p.id.name)
                     put("x", p.xNorm.toDouble())
                     put("y", p.yNorm.toDouble())
+                    put("scale", p.scale.toDouble())
+                    put("opacity", p.opacity.toDouble())
                 }
             )
         }
-        layoutPrefs.edit().putString("placements", arr.toString()).apply()
+        return arr
+    }
+
+    private fun decodePlacements(arr: JSONArray?, type: ConsoleLayoutType): List<ControlPlacement> {
+        val defaults = ControllerLayoutEngine.defaultPlacements(type)
+        if (arr == null) return defaults
+        val map = mutableMapOf<ControlElementId, ControlPlacement>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = ControlElementId.entries.firstOrNull { it.name == obj.optString("id") } ?: continue
+            map[id] = ControlPlacement(
+                id = id,
+                xNorm = obj.optDouble("x", 0.5).toFloat(),
+                yNorm = obj.optDouble("y", 0.5).toFloat(),
+                scale = obj.optDouble("scale", 1.0).toFloat(),
+                opacity = obj.optDouble("opacity", 0.75).toFloat()
+            )
+        }
+        return defaults.map { p -> map[p.id] ?: p }
+    }
+
+    private fun loadPresetsList(): List<LayoutPreset> {
+        val raw = layoutPrefs.getString("saved_presets_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val name = obj.optString("name").trim()
+                    if (name.isEmpty()) continue
+                    val console = ConsoleLayoutType.entries.firstOrNull {
+                        it.name == obj.optString("consoleType")
+                    } ?: ConsoleLayoutType.SWITCH
+                    val theme = RemoteTheme.entries.firstOrNull {
+                        it.name == obj.optString("remoteTheme")
+                    } ?: RemoteTheme.RAYQUAZA
+                    add(
+                        LayoutPreset(
+                            name = name,
+                            consoleType = console,
+                            leftHanded = obj.optBoolean("leftHanded", false),
+                            mirrored = obj.optBoolean("mirrored", false),
+                            deadZone = obj.optDouble("deadZone", 0.15).toFloat(),
+                            stickSensitivity = obj.optDouble("stickSensitivity", 1.0).toFloat(),
+                            remoteTheme = theme,
+                            placements = decodePlacements(obj.optJSONArray("placements"), console)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun persistPresetsList(list: List<LayoutPreset>) {
+        val arr = JSONArray()
+        list.forEach { p ->
+            arr.put(
+                JSONObject().apply {
+                    put("name", p.name)
+                    put("consoleType", p.consoleType.name)
+                    put("leftHanded", p.leftHanded)
+                    put("mirrored", p.mirrored)
+                    put("deadZone", p.deadZone.toDouble())
+                    put("stickSensitivity", p.stickSensitivity.toDouble())
+                    put("remoteTheme", p.remoteTheme.name)
+                    put("placements", encodePlacements(p.placements))
+                }
+            )
+        }
+        layoutPrefs.edit().putString("saved_presets_json", arr.toString()).apply()
     }
 }

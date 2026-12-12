@@ -6,6 +6,8 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -70,6 +72,10 @@ class HostDiscoveryManager(private val context: Context) {
     val localWifiIp: StateFlow<String?> = _localWifiIp.asStateFlow()
 
     private val scanScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val scanDispatcher = Dispatchers.IO.limitedParallelism(32)
+    private var subnetScanJob: Job? = null
+    private val hostsLock = Any()
     private var discoveryListener: NsdManager.DiscoveryListener? = null
 
     fun startDiscovery() {
@@ -78,17 +84,18 @@ class HostDiscoveryManager(private val context: Context) {
     }
 
     fun scanWifiSubnet(port: Int = 47890) {
-        scanScope.launch {
+        subnetScanJob?.cancel()
+        subnetScanJob = scanScope.launch {
             val localIp = findLocalWifiIpv4()
             _localWifiIp.value = localIp
             val prefix = localIp?.substringBeforeLast('.') ?: return@launch
             (1..254).map { hostByte ->
-                async {
+                async(scanDispatcher) {
                     val candidate = "$prefix.$hostByte"
                     if (candidate == localIp) return@async
                     val reachable = runCatching {
                         Socket().use { s ->
-                            s.connect(InetSocketAddress(candidate, port), 220)
+                            s.connect(InetSocketAddress(candidate, port), 180)
                             true
                         }
                     }.getOrDefault(false)
@@ -157,8 +164,10 @@ class HostDiscoveryManager(private val context: Context) {
             }
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                _hosts.value = _hosts.value.filterNot {
-                    it.transport == TransportType.WIFI && it.name == serviceInfo.serviceName
+                synchronized(hostsLock) {
+                    _hosts.value = _hosts.value.filterNot {
+                        it.transport == TransportType.WIFI && it.name == serviceInfo.serviceName
+                    }
                 }
             }
         }
@@ -176,9 +185,11 @@ class HostDiscoveryManager(private val context: Context) {
     }
 
     private fun upsertHost(host: DiscoveredHost) {
-        val current = _hosts.value.toMutableList()
-        val idx = current.indexOfFirst { it.id == host.id }
-        if (idx >= 0) current[idx] = host else current.add(host)
-        _hosts.value = current
+        synchronized(hostsLock) {
+            val current = _hosts.value.toMutableList()
+            val idx = current.indexOfFirst { it.id == host.id }
+            if (idx >= 0) current[idx] = host else current.add(host)
+            _hosts.value = current
+        }
     }
 }

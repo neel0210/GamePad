@@ -267,13 +267,15 @@ class RemoteSessionClient @Inject constructor(
     private fun sendClockSyncPing() {
         val sock = udpSocket ?: return
         val addr = hostAddress ?: return
-        val seq = ++controlSeq
-        val t1 = System.nanoTime() / 1000L
-        val hdr = PacketHeader(Channel.CONTROL, ControlMsg.CLOCK_SYNC_PING, 0, seq, t1, 8)
-        val bb = ByteBuffer.allocate(ProtocolConstants.HEADER_SIZE + 8).order(ByteOrder.BIG_ENDIAN)
-        hdr.writeTo(bb)
-        bb.putLong(t1)
-        sendProtectedUdp(sock, addr, hostPort, bb.array())
+        scope.launch(inputDispatcher) {
+            val seq = ++controlSeq
+            val t1 = System.nanoTime() / 1000L
+            val hdr = PacketHeader(Channel.CONTROL, ControlMsg.CLOCK_SYNC_PING, 0, seq, t1, 8)
+            val bb = ByteBuffer.allocate(ProtocolConstants.HEADER_SIZE + 8).order(ByteOrder.BIG_ENDIAN)
+            hdr.writeTo(bb)
+            bb.putLong(t1)
+            sendProtectedUdp(sock, addr, hostPort, bb.array())
+        }
     }
 
     private fun sendKeyframeRequest(lastGoodFrameId: Int) {
@@ -289,18 +291,7 @@ class RemoteSessionClient @Inject constructor(
     }
 
     private fun sendProtectedUdp(sock: DatagramSocket, addr: InetAddress, port: Int, plainPacket: ByteArray) {
-        val key = sessionKey
-        val wire = if (key != null) {
-            val hdrBytes = plainPacket.copyOfRange(0, ProtocolConstants.HEADER_SIZE)
-            hdrBytes[5] = (hdrBytes[5].toInt() or ProtocolConstants.FLAG_ENCRYPTED.toInt()).toByte()
-            val hdr = PacketHeader.readFrom(ByteBuffer.wrap(hdrBytes))
-            val pt = plainPacket.copyOfRange(ProtocolConstants.HEADER_SIZE, plainPacket.size)
-            val nonce = CryptoEngine.buildNonce(hdr.channel.id, CryptoEngine.DIRECTION_PHONE_TO_MAC, hdr.sequence)
-            val ct = CryptoEngine.encrypt(key, nonce, pt, hdrBytes)
-            hdrBytes + ct
-        } else {
-            plainPacket
-        }
+        val wire = buildProtectedUdpBytes(plainPacket, sessionKey)
         runCatching { sock.send(DatagramPacket(wire, wire.size, addr, port)) }
     }
 
@@ -384,12 +375,13 @@ class RemoteSessionClient @Inject constructor(
     }
 
     private fun buildProtectedUdpBytes(plainPacket: ByteArray, key: ByteArray?): ByteArray {
-        if (key == null) return plainPacket
+        if (key == null || plainPacket.size < ProtocolConstants.HEADER_SIZE) return plainPacket
         val hdrBytes = plainPacket.copyOfRange(0, ProtocolConstants.HEADER_SIZE)
         hdrBytes[5] = (hdrBytes[5].toInt() or ProtocolConstants.FLAG_ENCRYPTED.toInt()).toByte()
-        val hdr = PacketHeader.readFrom(ByteBuffer.wrap(hdrBytes))
+        val channelId = hdrBytes[3]
+        val sequence = ByteBuffer.wrap(hdrBytes, 6, 8).order(ByteOrder.BIG_ENDIAN).long
         val pt = plainPacket.copyOfRange(ProtocolConstants.HEADER_SIZE, plainPacket.size)
-        val nonce = CryptoEngine.buildNonce(hdr.channel.id, CryptoEngine.DIRECTION_PHONE_TO_MAC, hdr.sequence)
+        val nonce = CryptoEngine.buildNonce(channelId, CryptoEngine.DIRECTION_PHONE_TO_MAC, sequence)
         val ct = CryptoEngine.encrypt(key, nonce, pt, hdrBytes)
         return hdrBytes + ct
     }

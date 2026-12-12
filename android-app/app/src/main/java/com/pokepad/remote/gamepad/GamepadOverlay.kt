@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -52,17 +53,61 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pokepad.remote.data.RemoteTheme
 import com.pokepad.remote.protocol.ButtonMask
 import com.pokepad.remote.protocol.TouchEventPayload
 import com.pokepad.remote.ui.theme.PokePalette
+import com.pokepad.remote.ui.theme.RayquazaPalette
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+
+private data class OverlayStyle(
+    val bgDeep: Color,
+    val surface: Color,
+    val elevated: Color,
+    val border: Color,
+    val accent: Color,
+    val secondary: Color,
+    val highlight: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val textMuted: Color
+)
+
+private fun styleForTheme(theme: RemoteTheme): OverlayStyle = if (theme == RemoteTheme.RAYQUAZA) {
+    OverlayStyle(
+        bgDeep = RayquazaPalette.BgDeep,
+        surface = RayquazaPalette.CardSurface,
+        elevated = RayquazaPalette.CardSurfaceElevated,
+        border = RayquazaPalette.CardBorder,
+        accent = RayquazaPalette.EmeraldGlow,
+        secondary = RayquazaPalette.GoldRing,
+        highlight = RayquazaPalette.CrimsonFin,
+        textPrimary = RayquazaPalette.TextPrimary,
+        textSecondary = RayquazaPalette.TextSecondary,
+        textMuted = RayquazaPalette.TextMuted
+    )
+} else {
+    OverlayStyle(
+        bgDeep = PokePalette.BgDeep,
+        surface = PokePalette.CardSurface,
+        elevated = PokePalette.CardSurfaceElevated,
+        border = PokePalette.CardBorder,
+        accent = PokePalette.PokeRed,
+        secondary = PokePalette.PokeGold,
+        highlight = PokePalette.PokeRedBtn,
+        textPrimary = PokePalette.TextPrimary,
+        textSecondary = PokePalette.TextSecondary,
+        textMuted = PokePalette.TextMuted
+    )
+}
 
 @Composable
 fun GamepadOverlay(
     profile: ControllerProfileConfig,
     macroEngine: MacroEngine,
     activeGameProfile: PokemonGameProfile?,
+    remoteTheme: RemoteTheme = RemoteTheme.RAYQUAZA,
     editMode: Boolean = false,
     onPlacementMoved: (ControlElementId, Float, Float) -> Unit = { _, _, _ -> },
     onControlSelected: (ControlElementId) -> Unit = {},
@@ -73,6 +118,7 @@ fun GamepadOverlay(
     onNdsTouch: (TouchEventPayload) -> Unit = {},
     onHaptic: () -> Unit = {}
 ) {
+    val style = remember(remoteTheme) { styleForTheme(remoteTheme) }
     val placements = remember(profile) {
         ControllerLayoutEngine.applyMirrorOrLeftHanded(
             profile.placements,
@@ -91,15 +137,48 @@ fun GamepadOverlay(
     var showShortcutWheel by remember { mutableStateOf(false) }
     var lastTouchMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var isDimmed by remember { mutableStateOf(false) }
+    val assistState by macroEngine.assistState.collectAsState()
     val scope = rememberCoroutineScope()
 
     DisposableEffect(Unit) {
         onDispose {
             pointerAssignments.clear()
+            macroEngine.resetTurboPhase()
             if (lastSentMask != 0) {
                 lastSentMask = 0
                 onButtonMaskChanged(0)
             }
+        }
+    }
+
+    LaunchedEffect(assistState.autoRunHoldB, editMode) {
+        if (editMode) return@LaunchedEffect
+        val combined = macroEngine.composeEffectiveMask(dpadMask or buttonsMask)
+        if (combined != lastSentMask) {
+            lastSentMask = combined
+            onButtonMaskChanged(combined)
+        }
+    }
+
+    LaunchedEffect(assistState.turboA, editMode) {
+        if (editMode) return@LaunchedEffect
+        if (!assistState.turboA) {
+            macroEngine.resetTurboPhase()
+            val combined = macroEngine.composeEffectiveMask(dpadMask or buttonsMask)
+            if (combined != lastSentMask) {
+                lastSentMask = combined
+                onButtonMaskChanged(combined)
+            }
+            return@LaunchedEffect
+        }
+        while (true) {
+            macroEngine.tickTurboPhase()
+            val combined = macroEngine.composeEffectiveMask(dpadMask or buttonsMask)
+            if (combined != lastSentMask) {
+                lastSentMask = combined
+                onButtonMaskChanged(combined)
+            }
+            kotlinx.coroutines.delay(85L)
         }
     }
 
@@ -118,6 +197,10 @@ fun GamepadOverlay(
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
         val previewScale = if (editMode) (maxHeight.value / 380f).coerceIn(0.45f, 1f) else 1f
+
+        if (remoteTheme == RemoteTheme.RAYQUAZA) {
+            RayquazaBackdropCanvas(modifier = Modifier.fillMaxSize())
+        }
 
         // Multi-touch input surface (handles 5+ simultaneous pointers with no ghost presses)
         Box(
@@ -264,6 +347,7 @@ fun GamepadOverlay(
 
                 ControlVisual(
                     placement = p,
+                    style = style,
                     isSwitch = profile.consoleType == ConsoleLayoutType.SWITCH,
                     compact = previewScale < 0.75f,
                     isPressed = isControlPressed,
@@ -280,6 +364,7 @@ fun GamepadOverlay(
         if (!editMode) {
             PokemonAssistBar(
                 macroEngine = macroEngine,
+                style = style,
                 showWheel = showShortcutWheel,
                 onToggleWheel = { showShortcutWheel = !showShortcutWheel },
                 onPlayMacro = {
@@ -361,8 +446,73 @@ private fun findHitControl(
 }
 
 @Composable
+private fun RayquazaBackdropCanvas(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val center = Offset(w * 0.5f, h * 0.5f)
+        val outerR = minOf(w, h) * 0.42f
+
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    RayquazaPalette.EmeraldDeep.copy(alpha = 0.24f),
+                    RayquazaPalette.BgDeep
+                ),
+                center = center,
+                radius = maxOf(w, h) * 0.65f
+            )
+        )
+        drawCircle(
+            color = RayquazaPalette.GoldRing.copy(alpha = 0.14f),
+            radius = outerR,
+            center = center,
+            style = Stroke(width = 2.2f)
+        )
+        drawCircle(
+            color = RayquazaPalette.EmeraldGlow.copy(alpha = 0.14f),
+            radius = outerR * 0.76f,
+            center = center,
+            style = Stroke(width = 1.4f)
+        )
+        drawCircle(
+            color = RayquazaPalette.GoldRing.copy(alpha = 0.10f),
+            radius = outerR * 0.34f,
+            center = center,
+            style = Stroke(width = 1.6f)
+        )
+        val chevW = outerR * 0.42f
+        val chevH = outerR * 0.30f
+        val delta = Path().apply {
+            moveTo(center.x, center.y - chevH)
+            lineTo(center.x + chevW, center.y + chevH * 0.68f)
+            lineTo(center.x - chevW, center.y + chevH * 0.68f)
+            close()
+        }
+        drawPath(
+            path = delta,
+            color = RayquazaPalette.GoldRing.copy(alpha = 0.10f),
+            style = Stroke(width = 2f)
+        )
+        drawLine(
+            color = RayquazaPalette.CrimsonFin.copy(alpha = 0.18f),
+            start = Offset(w * 0.04f, h * 0.18f),
+            end = Offset(w * 0.12f, h * 0.18f),
+            strokeWidth = 3f
+        )
+        drawLine(
+            color = RayquazaPalette.CrimsonFin.copy(alpha = 0.18f),
+            start = Offset(w * 0.88f, h * 0.18f),
+            end = Offset(w * 0.96f, h * 0.18f),
+            strokeWidth = 3f
+        )
+    }
+}
+
+@Composable
 private fun ControlVisual(
     placement: ControlPlacement,
+    style: OverlayStyle,
     isSwitch: Boolean = false,
     compact: Boolean = false,
     isPressed: Boolean = false,
@@ -376,33 +526,33 @@ private fun ControlVisual(
                 val r = size.minDimension / 2f
                 val cx = size.width / 2f
                 val cy = size.height / 2f
-                drawCircle(color = PokePalette.CardSurface.copy(alpha = 0.82f))
+                drawCircle(color = style.surface.copy(alpha = 0.86f))
                 drawCircle(
-                    color = if (isPressed) PokePalette.PokeRed.copy(alpha = 0.85f) else PokePalette.CardBorder,
+                    color = if (isPressed) style.secondary.copy(alpha = 0.9f) else style.border,
                     style = Stroke(width = if (isPressed) 2f else 1.5f)
                 )
                 val maxTravel = r * 0.42f
                 val kx = cx + stickOffset.x.coerceIn(-1f, 1f) * maxTravel
                 val ky = cy + stickOffset.y.coerceIn(-1f, 1f) * maxTravel
                 drawCircle(
-                    color = if (isPressed) PokePalette.PokeRed.copy(alpha = 0.35f) else PokePalette.CardSurfaceElevated,
+                    color = if (isPressed) style.accent.copy(alpha = 0.35f) else style.elevated,
                     radius = r * 0.48f,
                     center = Offset(kx, ky)
                 )
                 drawCircle(
-                    color = if (isPressed) PokePalette.PokeRed else PokePalette.TextSecondary.copy(alpha = 0.6f),
+                    color = if (isPressed) style.secondary else style.textSecondary.copy(alpha = 0.65f),
                     radius = r * 0.48f,
                     center = Offset(kx, ky),
-                    style = Stroke(width = 1.5f)
+                    style = Stroke(width = 1.6f)
                 )
             }
         }
         ControlElementId.DPAD -> {
             Canvas(modifier = modifier) {
                 val r = size.minDimension / 2f
-                drawCircle(color = PokePalette.CardSurface.copy(alpha = 0.85f))
+                drawCircle(color = style.surface.copy(alpha = 0.86f))
                 drawCircle(
-                    color = if (isPressed) PokePalette.PokeRed.copy(alpha = 0.7f) else PokePalette.CardBorder,
+                    color = if (isPressed) style.secondary.copy(alpha = 0.85f) else style.border,
                     style = Stroke(width = if (isPressed) 2f else 1.5f)
                 )
                 val cx = size.width / 2f
@@ -424,36 +574,36 @@ private fun ControlVisual(
                     lineTo(cx - armHalfW, cy - armHalfW)
                     close()
                 }
-                drawPath(path = cross, color = PokePalette.CardSurfaceElevated)
+                drawPath(path = cross, color = style.elevated)
                 drawPath(
                     path = cross,
-                    color = PokePalette.TextPrimary.copy(alpha = 0.14f),
+                    color = style.textPrimary.copy(alpha = 0.16f),
                     style = Stroke(width = 1.2f)
                 )
                 val pipRadius = r * 0.055f
                 val pipDist = armHalfL * 0.72f
                 drawCircle(
-                    color = if ((pressedDpadMask and ButtonMask.DPAD_UP) != 0) PokePalette.PokeRed else Color.White.copy(alpha = 0.2f),
+                    color = if ((pressedDpadMask and ButtonMask.DPAD_UP) != 0) style.secondary else Color.White.copy(alpha = 0.22f),
                     radius = pipRadius,
                     center = Offset(cx, cy - pipDist)
                 )
                 drawCircle(
-                    color = if ((pressedDpadMask and ButtonMask.DPAD_DOWN) != 0) PokePalette.PokeRed else Color.White.copy(alpha = 0.2f),
+                    color = if ((pressedDpadMask and ButtonMask.DPAD_DOWN) != 0) style.secondary else Color.White.copy(alpha = 0.22f),
                     radius = pipRadius,
                     center = Offset(cx, cy + pipDist)
                 )
                 drawCircle(
-                    color = if ((pressedDpadMask and ButtonMask.DPAD_LEFT) != 0) PokePalette.PokeRed else Color.White.copy(alpha = 0.2f),
+                    color = if ((pressedDpadMask and ButtonMask.DPAD_LEFT) != 0) style.secondary else Color.White.copy(alpha = 0.22f),
                     radius = pipRadius,
                     center = Offset(cx - pipDist, cy)
                 )
                 drawCircle(
-                    color = if ((pressedDpadMask and ButtonMask.DPAD_RIGHT) != 0) PokePalette.PokeRed else Color.White.copy(alpha = 0.2f),
+                    color = if ((pressedDpadMask and ButtonMask.DPAD_RIGHT) != 0) style.secondary else Color.White.copy(alpha = 0.22f),
                     radius = pipRadius,
                     center = Offset(cx + pipDist, cy)
                 )
                 drawCircle(
-                    color = PokePalette.BgDeep,
+                    color = style.bgDeep,
                     radius = r * 0.12f,
                     center = Offset(cx, cy)
                 )
@@ -462,17 +612,17 @@ private fun ControlVisual(
         ControlElementId.NDS_TOUCH -> {
             Box(
                 modifier = modifier
-                    .background(PokePalette.CardSurface.copy(alpha = 0.78f), RoundedCornerShape(12.dp))
+                    .background(style.surface.copy(alpha = 0.78f), RoundedCornerShape(12.dp))
                     .border(
                         width = 1.dp,
-                        color = PokePalette.CardBorder,
+                        color = style.border,
                         shape = RoundedCornerShape(12.dp)
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     "Touch",
-                    color = PokePalette.TextMuted,
+                    color = style.textMuted,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -487,21 +637,22 @@ private fun ControlVisual(
                 placement.id == ControlElementId.ZR
             val shape = if (isPill) RoundedCornerShape(8.dp) else CircleShape
             val accentColor = when (placement.id) {
-                ControlElementId.A -> PokePalette.PokeRed
-                ControlElementId.B -> PokePalette.PokeGold
-                ControlElementId.X -> PokePalette.PokeBlue
-                ControlElementId.Y -> PokePalette.PokeEmerald
-                else -> PokePalette.TextPrimary
+                ControlElementId.A -> style.highlight
+                ControlElementId.B -> style.secondary
+                ControlElementId.X -> style.accent
+                ControlElementId.Y -> if (style.accent == RayquazaPalette.EmeraldGlow) RayquazaPalette.OzoneTeal else PokePalette.PokeEmerald
+                ControlElementId.L3 -> style.secondary
+                else -> style.textPrimary
             }
             val fillCol = if (isPressed) {
-                accentColor.copy(alpha = 0.28f)
+                accentColor.copy(alpha = 0.30f)
             } else {
-                PokePalette.CardSurfaceElevated.copy(alpha = 0.88f)
+                style.elevated.copy(alpha = 0.90f)
             }
-            val borderCol = if (isPressed) {
-                accentColor.copy(alpha = 0.9f)
-            } else {
-                PokePalette.CardBorder
+            val borderCol = when {
+                isPressed -> accentColor.copy(alpha = 0.95f)
+                placement.id == ControlElementId.L3 -> style.secondary.copy(alpha = 0.55f)
+                else -> style.border
             }
 
             val displayLabel = if (isSwitch) {
@@ -525,8 +676,8 @@ private fun ControlVisual(
                     text = displayLabel,
                     color = when {
                         isPressed -> Color.White
-                        placement.id in listOf(ControlElementId.A, ControlElementId.B, ControlElementId.X, ControlElementId.Y) -> accentColor
-                        else -> PokePalette.TextPrimary
+                        placement.id in listOf(ControlElementId.A, ControlElementId.B, ControlElementId.X, ControlElementId.Y, ControlElementId.L3) -> accentColor
+                        else -> style.textPrimary
                     },
                     fontSize = if (compact) 8.sp else 12.sp,
                     maxLines = 1,
@@ -542,6 +693,7 @@ private fun ControlVisual(
 @Composable
 private fun PokemonAssistBar(
     macroEngine: MacroEngine,
+    style: OverlayStyle,
     showWheel: Boolean,
     onToggleWheel: () -> Unit,
     onPlayMacro: () -> Unit,
@@ -558,39 +710,43 @@ private fun PokemonAssistBar(
             HudPillButton(
                 label = "Run(B)",
                 active = assist.autoRunHoldB,
-                activeColor = PokePalette.PokeEmerald
+                activeColor = style.accent,
+                style = style
             ) { macroEngine.toggleAutoRun() }
             HudPillButton(
                 label = "Turbo A",
                 active = assist.turboA,
-                activeColor = PokePalette.PokeGold
+                activeColor = style.secondary,
+                style = style
             ) { macroEngine.toggleTurboA() }
             HudPillButton(
                 label = "Shortcuts",
                 active = showWheel,
-                activeColor = PokePalette.PokeBlue
+                activeColor = PokePalette.PokeBlue,
+                style = style
             ) { onToggleWheel() }
             HudPillButton(
                 label = if (assist.isRecordingMacro) "Stop Rec" else "Rec",
                 active = assist.isRecordingMacro,
-                activeColor = PokePalette.PokeRedBtn
+                activeColor = style.highlight,
+                style = style
             ) {
                 if (assist.isRecordingMacro) macroEngine.stopRecording() else macroEngine.startRecording()
             }
             if (assist.isPlayingMacro) {
-                HudPillButton("Stop Macro", active = true, activeColor = PokePalette.PokeRedBtn) {
+                HudPillButton("Stop Macro", active = true, activeColor = style.highlight, style = style) {
                     macroEngine.stopPlayback()
                 }
             } else if (assist.recordedStepCount > 0 && !assist.isRecordingMacro) {
-                HudPillButton("Play (${assist.recordedStepCount})", active = false) { onPlayMacro() }
+                HudPillButton("Play (${assist.recordedStepCount})", active = false, style = style) { onPlayMacro() }
             }
         }
 
         if (showWheel) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = PokePalette.CardSurface.copy(alpha = 0.96f),
-                modifier = Modifier.border(1.dp, PokePalette.CardBorder, RoundedCornerShape(10.dp))
+                color = style.surface.copy(alpha = 0.96f),
+                modifier = Modifier.border(1.dp, style.border, RoundedCornerShape(10.dp))
             ) {
                 Row(
                     modifier = Modifier.padding(8.dp),
@@ -599,10 +755,10 @@ private fun PokemonAssistBar(
                     PokemonShortcut.entries.forEach { sc ->
                         Text(
                             text = sc.label,
-                            color = PokePalette.TextPrimary,
+                            color = style.textPrimary,
                             modifier = Modifier
-                                .background(PokePalette.CardSurfaceElevated, RoundedCornerShape(6.dp))
-                                .border(1.dp, PokePalette.CardBorder, RoundedCornerShape(6.dp))
+                                .background(style.elevated, RoundedCornerShape(6.dp))
+                                .border(1.dp, style.border, RoundedCornerShape(6.dp))
                                 .clickable { onTriggerShortcut(sc) }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                             fontSize = 12.sp,
@@ -619,17 +775,22 @@ private fun PokemonAssistBar(
 private fun HudPillButton(
     label: String,
     active: Boolean,
-    activeColor: Color = PokePalette.PokeRed,
+    style: OverlayStyle,
+    activeColor: Color = style.accent,
     onClick: () -> Unit
 ) {
-    val textColor = if (active && activeColor == PokePalette.PokeGold) Color(0xFF1F1600) else PokePalette.TextPrimary
+    val textColor = if (active && (activeColor == PokePalette.PokeGold || activeColor == RayquazaPalette.GoldRing || activeColor == RayquazaPalette.EmeraldGlow)) {
+        Color(0xFF0A1B14)
+    } else {
+        style.textPrimary
+    }
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(if (active) activeColor else PokePalette.CardSurface.copy(alpha = 0.90f))
+            .background(if (active) activeColor else style.surface.copy(alpha = 0.90f))
             .border(
                 width = 1.dp,
-                color = if (active) Color.Transparent else PokePalette.CardBorder,
+                color = if (active) Color.Transparent else style.border,
                 shape = RoundedCornerShape(8.dp)
             )
             .clickable(onClick = onClick)

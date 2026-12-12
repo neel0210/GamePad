@@ -149,10 +149,12 @@ fun QrScannerScreen(
                 }
             }
             var handled by remember { mutableStateOf(false) }
+            var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
             DisposableEffect(Unit) {
                 onDispose {
                     runCatching { boundCamera?.cameraControl?.enableTorch(false) }
+                    runCatching { boundProvider?.unbindAll() }
                     analyzerExecutor.shutdown()
                 }
             }
@@ -219,6 +221,7 @@ fun QrScannerScreen(
                             }
                         runCatching {
                             provider.unbindAll()
+                            boundProvider = provider
                             boundCamera = provider.bindToLifecycle(
                                 lifecycleOwner,
                                 CameraSelector.DEFAULT_BACK_CAMERA,

@@ -9,6 +9,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
 
+enum class RemoteTheme(val label: String) {
+    RAYQUAZA("Rayquaza"),
+    CLASSIC("Classic")
+}
+
 data class AppSettings(
     val vibrationDisabled: Boolean = false,
     val hapticStrength: Float = 0.6f,
@@ -20,6 +25,7 @@ data class AppSettings(
     val autoReconnect: Boolean = true,
     val target720p: Boolean = true,
     val dynamicColor: Boolean = false,
+    val remoteTheme: RemoteTheme = RemoteTheme.RAYQUAZA,
     val stickDeadzone: Float = 0.08f,
     val stickSensitivity: Float = 1.0f
 )
@@ -38,6 +44,9 @@ class SettingsRepository @Inject constructor(context: Context) {
         val preset = runCatching {
             ConsoleAspectPreset.valueOf(prefs.getString("aspectPreset", ConsoleAspectPreset.AUTO.name)!!)
         }.getOrDefault(ConsoleAspectPreset.AUTO)
+        val remoteTheme = runCatching {
+            RemoteTheme.valueOf(prefs.getString("remoteTheme", RemoteTheme.RAYQUAZA.name)!!)
+        }.getOrDefault(RemoteTheme.RAYQUAZA)
         return AppSettings(
             vibrationDisabled = prefs.getBoolean("vibrationDisabled", false),
             hapticStrength = prefs.getFloat("hapticStrength", 0.6f),
@@ -49,6 +58,7 @@ class SettingsRepository @Inject constructor(context: Context) {
             autoReconnect = prefs.getBoolean("autoReconnect", true),
             target720p = prefs.getBoolean("target720p", true),
             dynamicColor = prefs.getBoolean("dynamicColor", false),
+            remoteTheme = remoteTheme,
             stickDeadzone = prefs.getFloat("stickDeadzone", 0.08f),
             stickSensitivity = prefs.getFloat("stickSensitivity", 1.0f)
         )
@@ -68,6 +78,7 @@ class SettingsRepository @Inject constructor(context: Context) {
             .putBoolean("autoReconnect", next.autoReconnect)
             .putBoolean("target720p", next.target720p)
             .putBoolean("dynamicColor", next.dynamicColor)
+            .putString("remoteTheme", next.remoteTheme.name)
             .putFloat("stickDeadzone", next.stickDeadzone)
             .putFloat("stickSensitivity", next.stickSensitivity)
             .apply()
