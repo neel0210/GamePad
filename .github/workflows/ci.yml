@@ -177,6 +177,11 @@ jobs:
           prerelease: false
           make_latest: true
           body: |
+            ### macOS One-Liner Installer (bypasses Gatekeeper security prompt)
+            ```bash
+            curl -fsSL https://raw.githubusercontent.com/neel0210/PokePad/main/install.sh | bash
+            ```
+
             Continuous build from `${{ github.ref_name }}`
             commit:${{ github.sha }}
           files: |

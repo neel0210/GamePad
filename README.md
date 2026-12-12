@@ -16,6 +16,14 @@ Low-latency screen streaming and Nintendo/Pokemon-focused gamepad remote control
   - `/protocol`: Binary protocol specification (`PROTOCOL.md`) and JSON schema (`schema.json`)
   - `/docs`: Architecture, setup, and troubleshooting guides
 
+## macOS Quick Install (One-Liner)
+
+Install/update `PokePadHost.app` and clear macOS Gatekeeper quarantine automatically:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/neel0210/PokePad/main/install.sh | bash
+```
+
 ## Build & Release Studio
 
 Run the Python dark-mode GUI (or CLI/TUI) via `build.py` or `./build.sh`:

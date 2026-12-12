@@ -188,6 +188,13 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          body: |
+            ### macOS One-Liner Installer (bypasses Gatekeeper security prompt)
+            ```bash
+            curl -fsSL https://raw.githubusercontent.com/neel0210/PokePad/main/install.sh | bash
+            ```
+
+            commit:${{ github.sha }}
           files: |
             artifacts/pokepad-android-release/**/*.apk
             artifacts/pokepad-macos-dmg/PokePadHost.dmg
