@@ -84,6 +84,7 @@ import com.pokepad.remote.gamepad.PokemonProfileCatalog
 import com.pokepad.remote.service.ConnectionState
 import com.pokepad.remote.ui.theme.PokePalette
 import com.pokepad.remote.ui.theme.PokeballBadge
+import com.pokepad.remote.update.UpdateState
 
 sealed class NavRoute(val route: String, val label: String) {
     data object Home : NavRoute("home", "Home")
@@ -1229,7 +1230,13 @@ fun SettingsScreen(viewModel: MainViewModel) {
 }
 
 @Composable
-fun AboutScreen(onOpenTroubleshooting: () -> Unit = {}) {
+fun AboutScreen(
+    viewModel: MainViewModel,
+    onOpenTroubleshooting: () -> Unit = {}
+) {
+    val updateState by viewModel.updateState.collectAsState()
+    val buildSha = remember { viewModel.currentBuildSha() }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
             modifier = Modifier
@@ -1242,12 +1249,88 @@ fun AboutScreen(onOpenTroubleshooting: () -> Unit = {}) {
             PokePadHeader(title = "About")
             SectionCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("PokePad Remote 0.1.0", style = MaterialTheme.typography.titleSmall)
+                    Text("PokePad Remote 0.1.0 ($buildSha)", style = MaterialTheme.typography.titleSmall)
                     Text(
                         "Local Wi-Fi controller encrypted with X25519 and ChaCha20-Poly1305. Zero accounts or analytics.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+            SectionCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Updates", style = MaterialTheme.typography.titleSmall)
+                    when (val st = updateState) {
+                        is UpdateState.Idle -> {
+                            Text(
+                                "Check GitHub Releases for newer APK builds.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        is UpdateState.Checking -> {
+                            Text(
+                                "Checking for updates...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        is UpdateState.UpToDate -> {
+                            Text(
+                                st.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PokePalette.PokeEmerald
+                            )
+                        }
+                        is UpdateState.Available -> {
+                            Text(
+                                "Available: ${st.label}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        is UpdateState.Downloading -> {
+                            Text(
+                                "Downloading APK (${(st.progress * 100).toInt()}%)...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LinearProgressIndicator(
+                                progress = { st.progress },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        is UpdateState.InstallPrompted -> {
+                            Text(
+                                st.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PokePalette.PokeEmerald
+                            )
+                        }
+                        is UpdateState.Error -> {
+                            Text(
+                                st.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val busy = updateState is UpdateState.Checking || updateState is UpdateState.Downloading
+                        OutlinedButton(
+                            onClick = { viewModel.checkForUpdates() },
+                            enabled = !busy
+                        ) {
+                            Text("Check updates", maxLines = 1)
+                        }
+                        val available = updateState as? UpdateState.Available
+                        if (available != null) {
+                            Button(onClick = { viewModel.installUpdate(available.downloadUrl) }) {
+                                Text("Install update", maxLines = 1)
+                            }
+                        }
+                    }
                 }
             }
             Button(onClick = onOpenTroubleshooting) {

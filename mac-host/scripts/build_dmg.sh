@@ -35,7 +35,10 @@ if [[ -f "$ICON_PNG" ]] && command -v iconutil >/dev/null 2>&1; then
   rm -rf "$ICONSET_DIR"
 fi
 
-cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
+BUILD_SHA="${POKEPAD_BUILD_SHA:-${GITHUB_SHA:-$(git -C "$MAC_HOST_DIR" rev-parse --short HEAD 2>/dev/null || echo dev)}}"
+BUILD_SHA="${BUILD_SHA:0:7}"
+
+cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -52,6 +55,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
     <string>0.1.0</string>
+    <key>PokePadBuildSHA</key>
+    <string>${BUILD_SHA}</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>LSUIElement</key>

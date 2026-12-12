@@ -30,6 +30,8 @@ import com.pokepad.remote.security.TrustedHost
 import com.pokepad.remote.security.TrustedHostStore
 import com.pokepad.remote.service.ConnectionState
 import com.pokepad.remote.service.RemoteSessionService
+import com.pokepad.remote.update.AppUpdater
+import com.pokepad.remote.update.UpdateState
 import com.pokepad.remote.video.ConsoleAspectPreset
 import com.pokepad.remote.video.ScalingMode
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -51,7 +53,8 @@ class MainViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val latencyTracker: TransportLatencyTracker,
     private val sessionClient: RemoteSessionClient,
-    private val haptics: HapticFeedbackManager
+    private val haptics: HapticFeedbackManager,
+    private val appUpdater: AppUpdater
 ) : ViewModel() {
 
     val hosts: StateFlow<List<DiscoveredHost>> = discoveryManager.hosts
@@ -60,6 +63,15 @@ class MainViewModel @Inject constructor(
     val connectionState: StateFlow<ConnectionState> = RemoteSessionService.state
     val activeHostName: StateFlow<String?> = RemoteSessionService.activeHostName
     val transportStats: StateFlow<TransportStats> = latencyTracker.stats
+    val updateState: StateFlow<UpdateState> = appUpdater.state
+
+    fun currentBuildSha(): String = appUpdater.currentBuildSha()
+    fun checkForUpdates() {
+        viewModelScope.launch { appUpdater.checkForUpdates() }
+    }
+    fun installUpdate(url: String) {
+        viewModelScope.launch { appUpdater.downloadAndInstall(url) }
+    }
 
     val macroEngine = MacroEngine()
     val physicalMapper = PhysicalControllerMapper()

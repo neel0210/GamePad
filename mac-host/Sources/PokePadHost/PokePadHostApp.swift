@@ -89,7 +89,8 @@ struct MainHostWindowView: View {
                     SettingsTabView(
                         controller: controller,
                         captureService: controller.captureService,
-                        powerLogin: controller.powerLogin
+                        powerLogin: controller.powerLogin,
+                        updater: controller.updater
                     )
                     .padding(16)
                     .background(PokeTheme.cardSurface)
@@ -1010,6 +1011,7 @@ struct SettingsTabView: View {
     @ObservedObject var controller: HostController
     @ObservedObject var captureService: ScreenCaptureService
     @ObservedObject var powerLogin: PowerAndLoginManager
+    @ObservedObject var updater: AppUpdater
 
     var body: some View {
         ScrollView {
@@ -1129,11 +1131,64 @@ struct SettingsTabView: View {
                     Button("Local Network") { controller.permissions.openLocalNetworkPane() }
                         .font(.caption)
                 }
+                Divider()
+                Text("Updates")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(PokeTheme.textPrimary)
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("PokePad Host \(updater.currentVersion) (\(updater.currentBuildSha))")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundColor(PokeTheme.textPrimary)
+                        Text(updateStatusLabel)
+                            .font(.caption)
+                            .foregroundColor(updateStatusColor)
+                    }
+                    Spacer()
+                    switch updater.status {
+                    case .checking, .downloading:
+                        ProgressView()
+                            .controlSize(.small)
+                    case .available(_, _, let url):
+                        Button("Install update") { updater.downloadAndInstall(from: url) }
+                            .buttonStyle(.borderedProminent)
+                            .tint(PokeTheme.pokeRed)
+                    default:
+                        Button("Check for updates") { updater.checkForUpdates() }
+                            .font(.caption)
+                    }
+                }
+                .padding(10)
+                .background(PokeTheme.cardInset)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(PokeTheme.cardBorder, lineWidth: 1))
+                .cornerRadius(8)
+
                 Spacer(minLength: 4)
             }
         }
         .task {
             await captureService.refreshAvailableWindows()
+        }
+    }
+
+    private var updateStatusLabel: String {
+        switch updater.status {
+        case .idle: return "Ready to check GitHub releases"
+        case .checking: return "Checking GitHub..."
+        case .upToDate(let ref): return "Up to date (\(ref))"
+        case .available(let ver, _, _): return "Update available: \(ver)"
+        case .downloading(let p): return "Downloading (\(Int(p * 100))%)"
+        case .readyToRelaunch: return "Relaunching..."
+        case .error(let msg): return msg
+        }
+    }
+
+    private var updateStatusColor: Color {
+        switch updater.status {
+        case .available: return PokeTheme.pokeAmber
+        case .upToDate: return PokeTheme.statusGreen
+        case .error: return PokeTheme.pokeRed
+        default: return PokeTheme.textMuted
         }
     }
 }

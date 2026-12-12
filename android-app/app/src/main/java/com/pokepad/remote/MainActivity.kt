@@ -240,7 +240,10 @@ fun PokePadApp(viewModel: MainViewModel = hiltViewModel()) {
             }
             composable(NavRoute.Settings.route) { SettingsScreen(viewModel) }
             composable(NavRoute.About.route) {
-                AboutScreen(onOpenTroubleshooting = { navController.navigate(NavRoute.Troubleshooting.route) })
+                AboutScreen(
+                    viewModel = viewModel,
+                    onOpenTroubleshooting = { navController.navigate(NavRoute.Troubleshooting.route) }
+                )
             }
             composable(NavRoute.Troubleshooting.route) {
                 TroubleshootingScreen(onBack = { navController.popBackStack() })

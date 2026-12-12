@@ -27,6 +27,13 @@ android {
         versionName = "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        val buildSha = System.getenv("POKEPAD_BUILD_SHA")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.take(7)
+            ?: "dev"
+        resValue("string", "pokepad_build_sha", buildSha)
     }
 
     signingConfigs {

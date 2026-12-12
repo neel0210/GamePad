@@ -6,6 +6,7 @@ mod input;
 mod network;
 mod protocol;
 mod qr_art;
+mod updater;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -98,6 +99,7 @@ struct PokePadHostApp {
     log_errors_only: bool,
     dark_titlebar_applied: bool,
     last_clipboard_seq: u64,
+    update_state: Arc<Mutex<updater::UpdateState>>,
 }
 
 impl PokePadHostApp {
@@ -113,6 +115,7 @@ impl PokePadHostApp {
             log_errors_only: false,
             dark_titlebar_applied: false,
             last_clipboard_seq: 0,
+            update_state: Arc::new(Mutex::new(updater::UpdateState::Idle)),
         }
     }
 
@@ -490,6 +493,93 @@ impl PokePadHostApp {
                 st.last_gamepad = Default::default();
                 st.push_log("Session disconnected".to_string());
             }
+        });
+
+        ui.add_space(16.0);
+        self.show_updates_card(ui);
+    }
+
+    fn show_updates_card(&self, ui: &mut egui::Ui) {
+        let state_snapshot = self.update_state.lock().unwrap().clone();
+        card_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                section_heading(ui, "Updates");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{} ({})", env!("CARGO_PKG_VERSION"), updater::current_short_sha()))
+                            .monospace()
+                            .size(11.5)
+                            .color(TEXT_MUTED),
+                    );
+                });
+            });
+            ui.add_space(8.0);
+
+            match &state_snapshot {
+                updater::UpdateState::Idle => {
+                    ui.label(
+                        egui::RichText::new("Check GitHub Releases for newer builds.")
+                            .size(12.0)
+                            .color(TEXT_SECONDARY),
+                    );
+                }
+                updater::UpdateState::Checking => {
+                    status_dot_label(ui, "Checking for updates...", AMBER);
+                }
+                updater::UpdateState::UpToDate(msg) => {
+                    status_dot_label(ui, msg, STATUS_GREEN);
+                }
+                updater::UpdateState::Available { label, .. } => {
+                    status_dot_label(ui, &format!("Available: {label}"), AMBER);
+                }
+                updater::UpdateState::Installing => {
+                    status_dot_label(ui, "Downloading & installing...", AMBER);
+                }
+                updater::UpdateState::Done(msg) => {
+                    status_dot_label(ui, msg, STATUS_GREEN);
+                }
+                updater::UpdateState::Error(msg) => {
+                    ui.label(
+                        egui::RichText::new(msg)
+                            .size(12.0)
+                            .color(POKE_RED),
+                    );
+                }
+            }
+
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                let busy = matches!(
+                    state_snapshot,
+                    updater::UpdateState::Checking | updater::UpdateState::Installing
+                );
+                if ui
+                    .add_enabled(
+                        !busy,
+                        egui::Button::new("Check updates").corner_radius(8.0),
+                    )
+                    .clicked()
+                {
+                    updater::check_for_updates(
+                        Arc::clone(&self.update_state),
+                        Arc::clone(&self.shared),
+                    );
+                }
+                if let updater::UpdateState::Available { url, .. } = state_snapshot {
+                    let install_btn = egui::Button::new(
+                        egui::RichText::new("Install update").color(egui::Color32::WHITE),
+                    )
+                    .fill(POKE_RED_BTN)
+                    .corner_radius(8.0);
+                    if ui.add(install_btn).clicked() {
+                        updater::install_update(
+                            url,
+                            Arc::clone(&self.update_state),
+                            Arc::clone(&self.shared),
+                        );
+                    }
+                }
+            });
         });
     }
 
@@ -1058,6 +1148,7 @@ fn load_app_icon() -> Option<egui::IconData> {
 }
 
 fn main() -> eframe::Result<()> {
+    updater::cleanup_old_exe();
     let shared = Arc::new(Mutex::new(SharedHostState::new(47890)));
     {
         let cfg = HostConfig::load();

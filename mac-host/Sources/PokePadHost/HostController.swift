@@ -74,6 +74,7 @@ public final class HostController: ObservableObject, ScreenCaptureDelegate {
     public let powerLogin = PowerAndLoginManager()
     public let emulatorLauncher = EmulatorLauncher()
     public let trustedStore = TrustedDeviceStore()
+    public let updater = AppUpdater()
 
     private var hotkeyMonitor: Any?
     private var healthTimer: Timer?
