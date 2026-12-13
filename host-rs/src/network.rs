@@ -103,8 +103,11 @@ pub struct SharedHostState {
     pub injection_enabled: bool,
     pub reinit_injector: bool,
     pub keymap_profile: KeymapProfile,
+    pub auto_switch_keymap: bool,
     pub custom_keys: HashMap<u32, String>,
+    pub profile_overrides: HashMap<String, HashMap<u32, String>>,
     pub custom_keys_dirty: bool,
+    pub last_ui_repaint: Instant,
     pub keep_awake: bool,
     pub clipboard_sync: bool,
     pub test_key_requested: bool,
@@ -170,8 +173,11 @@ impl SharedHostState {
             injection_enabled: true,
             reinit_injector: false,
             keymap_profile: KeymapProfile::default_for_os(),
+            auto_switch_keymap: true,
             custom_keys: HashMap::new(),
+            profile_overrides: HashMap::new(),
             custom_keys_dirty: false,
+            last_ui_repaint: Instant::now() - Duration::from_secs(1),
             keep_awake: true,
             clipboard_sync: false,
             test_key_requested: false,
@@ -256,14 +262,50 @@ impl SharedHostState {
         }
     }
 
+    pub fn switch_keymap(&mut self, next: KeymapProfile) {
+        if self.keymap_profile == next {
+            return;
+        }
+        let prev_id = self.keymap_profile.id().to_string();
+        if self.custom_keys.is_empty() {
+            self.profile_overrides.remove(&prev_id);
+        } else {
+            self.profile_overrides.insert(prev_id, self.custom_keys.clone());
+        }
+        self.keymap_profile = next;
+        self.custom_keys = self
+            .profile_overrides
+            .get(next.id())
+            .cloned()
+            .unwrap_or_default();
+        self.custom_keys_dirty = true;
+    }
+
+    pub fn notify_ui_throttled(&mut self) {
+        let now = Instant::now();
+        if now.duration_since(self.last_ui_repaint) >= Duration::from_millis(33) {
+            self.last_ui_repaint = now;
+            if let Some(ctx) = &self.ui_ctx {
+                ctx.request_repaint();
+            }
+        }
+    }
+
     pub fn save_to_config(&mut self) {
+        let cur_id = self.keymap_profile.id().to_string();
+        if self.custom_keys.is_empty() {
+            self.profile_overrides.remove(&cur_id);
+        } else {
+            self.profile_overrides.insert(cur_id, self.custom_keys.clone());
+        }
         let cfg = HostConfig {
             keymap_label: self.keymap_profile.label().to_string(),
+            auto_switch_keymap: self.auto_switch_keymap,
             injection_enabled: self.injection_enabled,
             launch_at_login: self.launch_at_login,
             keep_awake: self.keep_awake,
             clipboard_sync: self.clipboard_sync,
-            custom_keys: crate::config::format_custom_keys(&self.custom_keys),
+            custom_keys: crate::config::format_profile_overrides(&self.profile_overrides),
             host_id_hex: encode_hex(&self.host_id),
             last_peer_ip: self.connected_peer.clone().unwrap_or_default(),
             last_device_name: self.connected_device_name.clone().unwrap_or_default(),
@@ -299,7 +341,7 @@ impl SharedHostState {
             self.timed_out_logged = false;
             self.push_log(format!("Connection resumed from {peer_ip}"));
         }
-        self.notify_ui();
+        self.notify_ui_throttled();
     }
 
     pub fn disconnect_session(&mut self, reason: &str) {

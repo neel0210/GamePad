@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import Foundation
+import UniformTypeIdentifiers
 
 public enum ConnectionHealth: String {
     case standby = "Standby"
@@ -76,6 +77,14 @@ public final class HostController: ObservableObject {
             HostLogger.shared.log("Keymap switched to \(selectedEmulator.rawValue)")
         }
     }
+    private static let autoSwitchKey = "gamepad.autoSwitchKeymap"
+    @Published public var autoSwitchKeymap: Bool = {
+        UserDefaults.standard.object(forKey: autoSwitchKey) as? Bool ?? true
+    }() {
+        didSet {
+            UserDefaults.standard.set(autoSwitchKeymap, forKey: Self.autoSwitchKey)
+        }
+    }
     @Published public var activeKeyMap: KeyMapProfile = {
         let initial: EmulatorId = UserDefaults.standard.string(forKey: selectedEmulatorKey)
             .flatMap(EmulatorId.fromSaved) ?? .ryujinx
@@ -94,8 +103,10 @@ public final class HostController: ObservableObject {
     private var globalHotkeyMonitor: Any?
     private var localHotkeyMonitor: Any?
     private var termObserver: NSObjectProtocol?
+    private var appSwitchObserver: NSObjectProtocol?
     private var healthTimer: Timer?
     private var prevPacketCount: UInt64 = 0
+    private var lastUiGamepadPush: CFAbsoluteTime = 0
     private var lastInputAt: Date?
     private var timedOutLogged: Bool = false
     private var unpairedWarned: Bool = false
@@ -106,6 +117,7 @@ public final class HostController: ObservableObject {
         advertiser.localAppVersion = updater.currentVersion
         refreshPairedDevices()
         installEmergencyHotkey()
+        installAppSwitchObserver()
         startHealthTimer()
         wireNetworkCallbacks()
         permissions.onAccessibilityGranted = { [weak self] in
@@ -198,13 +210,18 @@ public final class HostController: ObservableObject {
             self.powerLogin.setConnected(true)
             DispatchQueue.main.async {
                 let now = Date()
+                let mono = CFAbsoluteTimeGetCurrent()
                 let pt = peerPort > 0 ? peerPort : (self.advertiser.listeningPort == 0 ? 47890 : self.advertiser.listeningPort)
                 let ep = "\(peerIp):\(pt)"
                 if self.connectedPeerEndpoint != ep {
                     self.connectedPeerEndpoint = ep
                 }
-                self.lastButtons = state.buttons
-                self.lastGamepad = state
+                let buttonsChanged = self.lastButtons != state.buttons
+                if buttonsChanged || mono - self.lastUiGamepadPush >= 0.033 {
+                    self.lastUiGamepadPush = mono
+                    self.lastButtons = state.buttons
+                    self.lastGamepad = state
+                }
                 self.packetCount &+= 1
                 self.lastPacketAt = now
                 self.lastInputAt = now
@@ -213,7 +230,9 @@ public final class HostController: ObservableObject {
                     self.timedOutLogged = false
                     HostLogger.shared.log("Connection resumed from \(self.connectedDeviceName ?? peerIp)")
                 }
-                self.connectionHealth = .connected
+                if self.connectionHealth != .connected {
+                    self.connectionHealth = .connected
+                }
             }
         }
         advertiser.onMouseInput = { [weak self] action, button, dx, dy, sx, sy, peerIp, peerPort in
@@ -343,6 +362,48 @@ public final class HostController: ObservableObject {
         activeKeyMap = reset
         inputInjector.activeProfile = reset
         HostLogger.shared.log("Reset keymap for \(selectedEmulator.rawValue)")
+    }
+
+    public func exportKeyMapJSON() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "gamepad-keymap-\(selectedEmulator.shortLabel.lowercased()).json"
+        panel.allowedContentTypes = [.json]
+        if panel.runModal() == .OK, let url = panel.url,
+           let data = try? JSONEncoder().encode(activeKeyMap) {
+            try? data.write(to: url, options: .atomic)
+            HostLogger.shared.log("Exported keymap to \(url.lastPathComponent)")
+        }
+    }
+
+    public func importKeyMapJSON() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url,
+           let data = try? Data(contentsOf: url),
+           let decoded = try? JSONDecoder().decode(KeyMapProfile.self, from: data) {
+            KeyMapProfile.save(decoded)
+            selectedEmulator = decoded.emulator
+            activeKeyMap = decoded
+            inputInjector.activeProfile = decoded
+            HostLogger.shared.log("Imported keymap for \(decoded.emulator.rawValue)")
+        }
+    }
+
+    private func installAppSwitchObserver() {
+        appSwitchObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let self, self.autoSwitchKeymap,
+                  let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  let name = app.localizedName,
+                  let detected = EmulatorId.fromAppName(name),
+                  self.selectedEmulator != detected else { return }
+            self.selectedEmulator = detected
+            HostLogger.shared.log("Auto-switched keymap → \(detected.rawValue) (\(name))")
+        }
     }
 
     public func revokeDevice(id: String) {

@@ -1,0 +1,18 @@
+PackageIdentifier: neel0210.GamePadHost
+PackageVersion: 0.25
+PackageLocale: en-US
+Publisher: neel0210
+PublisherUrl: https://github.com/neel0210
+PackageName: GamePad Host
+PackageUrl: https://gamepad-remote.pages.dev/
+License: MIT
+LicenseUrl: https://github.com/neel0210/GamePad/blob/main/LICENSE
+ShortDescription: Encrypted Wi-Fi gamepad, keyboard, and mouse host for Android
+Installers:
+  - Architecture: x64
+    InstallerType: portable
+    InstallerUrl: https://github.com/neel0210/GamePad/releases/latest/download/gamepad-host.exe
+    Commands:
+      - gamepad-host
+ManifestType: singleton
+ManifestVersion: 1.6.0

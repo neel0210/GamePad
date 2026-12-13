@@ -321,12 +321,16 @@ class RemoteSessionClient @Inject constructor(
         udpSocket = sock
 
         txJob = scope.launch {
+            val txPkt = DatagramPacket(ByteArray(0), 0)
             while (isActive && generation.get() == gen) {
                 val item = runCatching { txQueue.poll(150L, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull()
                     ?: continue
                 val frame = item.first
                 val addr = peerAddress ?: continue
-                runCatching { sock.send(DatagramPacket(frame, frame.size, addr, peerPort)) }
+                txPkt.setData(frame, 0, frame.size)
+                txPkt.address = addr
+                txPkt.port = peerPort
+                runCatching { sock.send(txPkt) }
             }
         }
 

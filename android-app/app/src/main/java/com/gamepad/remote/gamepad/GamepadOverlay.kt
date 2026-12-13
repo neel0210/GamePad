@@ -554,6 +554,7 @@ private fun ControlVisual(
             }
         }
         ControlElementId.DPAD -> {
+            val cross = remember { Path() }
             Canvas(modifier = modifier) {
                 val r = size.minDimension / 2f
                 drawCircle(color = style.surface.copy(alpha = 0.86f))
@@ -565,7 +566,8 @@ private fun ControlVisual(
                 val cy = size.height / 2f
                 val armHalfW = size.width * 0.145f
                 val armHalfL = size.width * 0.39f
-                val cross = Path().apply {
+                cross.reset()
+                cross.apply {
                     moveTo(cx - armHalfW, cy - armHalfL)
                     lineTo(cx + armHalfW, cy - armHalfL)
                     lineTo(cx + armHalfW, cy - armHalfW)

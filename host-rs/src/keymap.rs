@@ -159,6 +159,39 @@ impl KeymapProfile {
             _ => None,
         }
     }
+
+    pub fn from_app_name(app_name: &str) -> Option<Self> {
+        let low = app_name.to_ascii_lowercase();
+        if low.contains("ryujinx") {
+            Some(KeymapProfile::Ryujinx)
+        } else if low.contains("eden") || low.contains("citron") || low.contains("sudachi") || low.contains("yuzu") {
+            Some(KeymapProfile::Yuzu)
+        } else if low.contains("nx play") || low == "nx" {
+            Some(KeymapProfile::NxPlay)
+        } else if low.contains("azahar") || low.contains("citra") || low.contains("lime3ds") {
+            Some(KeymapProfile::Citra)
+        } else if low.contains("melonds") {
+            Some(KeymapProfile::MelonDs)
+        } else if low.contains("mgba") {
+            Some(KeymapProfile::Mgba)
+        } else if low.contains("retroarch") {
+            Some(KeymapProfile::RetroArch)
+        } else if low.contains("openemu") {
+            Some(KeymapProfile::OpenEmu)
+        } else if low.contains("dolphin") {
+            Some(KeymapProfile::Dolphin)
+        } else if low.contains("pcsx2") {
+            Some(KeymapProfile::Pcsx2)
+        } else if low.contains("duckstation") {
+            Some(KeymapProfile::DuckStation)
+        } else if low.contains("ppsspp") {
+            Some(KeymapProfile::Ppsspp)
+        } else if low.contains("rpcs3") {
+            Some(KeymapProfile::Rpcs3)
+        } else {
+            None
+        }
+    }
 }
 
 pub fn compose_effective_buttons_for_profile(gp: GamepadState, profile: KeymapProfile) -> u32 {
