@@ -100,10 +100,16 @@ fn parse_version_tuple(tag_or_ver: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
+pub fn compare_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    let va = parse_version_tuple(a)?;
+    let vb = parse_version_tuple(b)?;
+    Some(va.cmp(&vb))
+}
+
 fn allow_release_version(tag: &str, local_ver: &str) -> bool {
-    match (parse_version_tuple(tag), parse_version_tuple(local_ver)) {
-        (Some(remote), Some(local)) => remote >= local,
-        _ => tag == "latest",
+    match compare_versions(tag, local_ver) {
+        Some(ord) => ord != std::cmp::Ordering::Less,
+        None => tag == "latest",
     }
 }
 

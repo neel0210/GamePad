@@ -29,6 +29,7 @@ struct FrameSnapshot {
     port: u16,
     peer: Option<String>,
     device_name: Option<String>,
+    peer_version: Option<String>,
     peer_port: Option<u16>,
     conn_status: ConnectionStatus,
     inj_enabled: bool,
@@ -111,6 +112,7 @@ struct GamePadHostApp {
     packets_per_sec: u64,
     tray: Option<TrayController>,
     allow_quit: bool,
+    dismissed_peer_ver: Option<String>,
     update_state: Arc<Mutex<updater::UpdateState>>,
     fixing_firewall: bool,
     firewall_result: Arc<Mutex<Option<Result<FirewallStatus, String>>>>,
@@ -156,6 +158,7 @@ impl GamePadHostApp {
             packets_per_sec: 0,
             tray,
             allow_quit: false,
+            dismissed_peer_ver: None,
             update_state,
             fixing_firewall: false,
             firewall_result: Arc::new(Mutex::new(None)),
@@ -293,6 +296,7 @@ impl eframe::App for GamePadHostApp {
                 port: st.port,
                 peer: st.connected_peer.clone(),
                 device_name: st.connected_device_name.clone(),
+                peer_version: st.peer_version.clone(),
                 peer_port: st.connected_port,
                 conn_status: st.connection_status(),
                 inj_enabled: st.injection_enabled,
@@ -431,6 +435,9 @@ impl eframe::App for GamePadHostApp {
                                     ui.add_space(12.0);
                                 }
                                 self.show_update_banner(ui);
+                                if let Some(ref peer_ver) = snap.peer_version {
+                                    self.show_peer_version_banner(ui, peer_ver);
+                                }
                                 if cfg!(target_os = "windows") && self.firewall_status == FirewallStatus::Blocked {
                                     self.show_firewall_banner(ui, snap.port);
                                 }
@@ -555,6 +562,45 @@ impl GamePadHostApp {
                             );
                         }
                     });
+                }
+            });
+        });
+        ui.add_space(12.0);
+    }
+
+    fn show_peer_version_banner(&mut self, ui: &mut egui::Ui, peer_ver: &str) {
+        if self.dismissed_peer_ver.as_deref() == Some(peer_ver) {
+            return;
+        }
+        let host_ver = updater::current_app_version();
+        let Some(ord) = updater::compare_versions(host_ver, peer_ver) else {
+            return;
+        };
+        if ord == std::cmp::Ordering::Equal {
+            return;
+        }
+        let host_is_older = ord == std::cmp::Ordering::Less;
+        let msg = if host_is_older {
+            format!("Host v{host_ver} is older than Remote v{peer_ver} — update GamePad Host")
+        } else {
+            format!("Android Remote v{peer_ver} is older than Host v{host_ver} — update phone app")
+        };
+        card_frame().show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                status_dot_label(ui, &msg, AMBER);
+                if host_is_older
+                    && ui
+                        .add(
+                            egui::Button::new(egui::RichText::new("Check update").color(egui::Color32::WHITE))
+                                .fill(ACCENT_RED)
+                                .corner_radius(8.0),
+                        )
+                        .clicked()
+                {
+                    updater::check_for_updates(Arc::clone(&self.update_state), Arc::clone(&self.shared));
+                }
+                if ui.add(outlined_button("Dismiss")).clicked() {
+                    self.dismissed_peer_ver = Some(peer_ver.to_string());
                 }
             });
         });

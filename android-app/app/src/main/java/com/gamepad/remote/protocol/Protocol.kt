@@ -40,6 +40,7 @@ object ControlMsg {
     const val HEARTBEAT: Byte = 0x0B
     const val DISCONNECT: Byte = 0x0C
     const val CLIPBOARD_SYNC: Byte = 0x0E
+    const val VERSION_INFO: Byte = 0x0F
 }
 
 object InputMsg {

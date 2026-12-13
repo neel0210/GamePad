@@ -45,6 +45,11 @@ class AppUpdater @Inject constructor(
     fun currentBuildSha(): String =
         runCatching { context.getString(R.string.gamepad_build_sha) }.getOrDefault("dev")
 
+    fun currentVersionName(): String =
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.21"
+        }.getOrDefault("0.21")
+
     suspend fun checkForUpdates() {
         if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading) return
         _state.value = UpdateState.Checking
@@ -261,18 +266,23 @@ class AppUpdater @Inject constructor(
             return parts.map { it.toIntOrNull() ?: return null }
         }
 
+        internal fun compareVersions(a: String, b: String): Int? {
+            val va = parseVersionTuple(a) ?: return null
+            val vb = parseVersionTuple(b) ?: return null
+            val maxLen = maxOf(va.size, vb.size)
+            for (i in 0 until maxLen) {
+                val x = va.getOrElse(i) { 0 }
+                val y = vb.getOrElse(i) { 0 }
+                if (x > y) return 1
+                if (x < y) return -1
+            }
+            return 0
+        }
+
         internal fun allowReleaseVersion(tag: String, localVersion: String): Boolean {
             if (tag == "latest") return true
-            val remote = parseVersionTuple(tag) ?: return false
-            val local = parseVersionTuple(localVersion) ?: return false
-            val maxLen = maxOf(remote.size, local.size)
-            for (i in 0 until maxLen) {
-                val r = remote.getOrElse(i) { 0 }
-                val l = local.getOrElse(i) { 0 }
-                if (r > l) return true
-                if (r < l) return false
-            }
-            return true
+            val cmp = compareVersions(tag, localVersion) ?: return false
+            return cmp >= 0
         }
 
         internal fun selectSignedApkAssets(assets: List<Pair<String, String>>): Pair<String, String>? {
