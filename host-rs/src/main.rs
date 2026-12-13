@@ -1692,7 +1692,7 @@ fn main() -> eframe::Result<()> {
                 st.push_log(err);
             }
         }
-        if let Some(&prof) = KeymapProfile::ALL.iter().find(|p| p.label() == cfg.keymap_label) {
+        if let Some(prof) = KeymapProfile::from_saved_label(&cfg.keymap_label) {
             st.keymap_profile = prof;
         }
     }

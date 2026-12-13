@@ -442,7 +442,7 @@ struct OnePageHostView: View {
                 }
 
                 if launcher.games.isEmpty {
-                    Text("Supports .gb, .gbc, .gba, .nds, .3ds, .cia, .nsp, .xci.")
+                    Text("Switch, 3DS, DS, GBA, GC/Wii, PS1–PS3, PSP & retro ROMs.")
                         .font(.caption)
                         .foregroundColor(HostTheme.textSecondary)
                 } else {
@@ -554,18 +554,7 @@ struct OnePageHostView: View {
     }
 
     private func currentBindingCode(for target: MapperTarget) -> UInt16? {
-        if let saved = controller.activeKeyMap.bindings[target.rawBit] { return saved }
-        switch target.rawBit {
-        case 21: return UInt16(kVK_ANSI_W)
-        case 22: return UInt16(kVK_ANSI_S)
-        case 23: return UInt16(kVK_ANSI_A)
-        case 24: return UInt16(kVK_ANSI_D)
-        case 25: return UInt16(kVK_UpArrow)
-        case 26: return UInt16(kVK_DownArrow)
-        case 27: return UInt16(kVK_LeftArrow)
-        case 28: return UInt16(kVK_RightArrow)
-        default: return nil
-        }
+        controller.activeKeyMap.bindings[target.rawBit]
     }
 
     private func installKeyCapture() {

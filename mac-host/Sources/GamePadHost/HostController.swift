@@ -60,15 +60,27 @@ public final class HostController: ObservableObject {
             }
         }
     }
-    @Published public var selectedEmulator: EmulatorId = .nxplay {
+    private static let selectedEmulatorKey = "gamepad.selectedEmulator"
+    @Published public var selectedEmulator: EmulatorId = {
+        if let raw = UserDefaults.standard.string(forKey: selectedEmulatorKey),
+           let saved = EmulatorId.fromSaved(raw) {
+            return saved
+        }
+        return .ryujinx
+    }() {
         didSet {
+            UserDefaults.standard.set(selectedEmulator.rawValue, forKey: Self.selectedEmulatorKey)
             let loaded = KeyMapProfile.loadSaved(for: selectedEmulator)
             activeKeyMap = loaded
             inputInjector.activeProfile = loaded
             HostLogger.shared.log("Keymap switched to \(selectedEmulator.rawValue)")
         }
     }
-    @Published public var activeKeyMap: KeyMapProfile = .loadSaved(for: .nxplay)
+    @Published public var activeKeyMap: KeyMapProfile = {
+        let initial: EmulatorId = UserDefaults.standard.string(forKey: selectedEmulatorKey)
+            .flatMap(EmulatorId.fromSaved) ?? .ryujinx
+        return .loadSaved(for: initial)
+    }()
 
     public let advertiser = HostDiscoveryAdvertiser()
     public let inputInjector = InputInjector()

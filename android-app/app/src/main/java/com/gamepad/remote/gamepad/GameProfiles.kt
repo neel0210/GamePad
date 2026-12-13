@@ -26,6 +26,13 @@ data class GameProfile(
 object GameProfileCatalog {
     val allProfiles: List<GameProfile> = listOf(
         GameProfile(
+            id = "standard",
+            title = "Universal / Standard",
+            matchKeywords = listOf(),
+            consoleType = ConsoleLayoutType.SWITCH,
+            shortcuts = emptyMap()
+        ),
+        GameProfile(
             id = "gen9_sv",
             title = "Scarlet / Violet",
             matchKeywords = listOf("scarlet", "violet", "violate", "gen 9", "gen9", "paldea", "sv"),

@@ -739,7 +739,9 @@ impl InputInjector {
                 if (changed & mask) != 0 {
                     if let Some(code) = resolve_mac_keycode(bit, profile, &self.overrides) {
                         let down = (buttons & mask) != 0;
-                        let shift_held = (25..=28).contains(&bit);
+                        let shift_held = profile.uses_right_stick_shift()
+                            && (25..=28).contains(&bit)
+                            && !self.overrides.contains_key(&bit);
                         poster.post_key(code, down, shift_held);
                     }
                 }
@@ -754,8 +756,9 @@ impl InputInjector {
             let Some(enigo) = self.enigo.as_mut() else {
                 return;
             };
-            let prev_rs = (self.prev_buttons & (0b1111u32 << 25)) != 0;
-            let next_rs = (buttons & (0b1111u32 << 25)) != 0;
+            let use_rs_shift = profile.uses_right_stick_shift();
+            let prev_rs = use_rs_shift && (self.prev_buttons & (0b1111u32 << 25)) != 0;
+            let next_rs = use_rs_shift && (buttons & (0b1111u32 << 25)) != 0;
             self.prev_buttons = buttons;
             let mut failed = false;
             if next_rs && !prev_rs && enigo.key(Key::Shift, Direction::Press).is_err() {
@@ -908,7 +911,7 @@ impl InputInjector {
                         }
                     }
                 }
-                if (active & (0b1111u32 << 25)) != 0 {
+                if profile.uses_right_stick_shift() && (active & (0b1111u32 << 25)) != 0 {
                     let _ = enigo.key(Key::Shift, Direction::Release);
                 }
             }

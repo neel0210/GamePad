@@ -22,8 +22,16 @@ public final class EmulatorLauncher: ObservableObject {
     private let gamesFolderKey = "gamepad.gamesFolderPath"
     private let gameEmulatorsKey = "gamepad.gameEmulatorOverrides"
     @Published public private(set) var gameEmulatorOverrides: [String: String] = [:]
-    private let supportedApps = ["NX", "Ryujinx", "Sudachi", "Yuzu", "mGBA", "melonDS", "OpenEmu", "Citra", "Azahar", "Lime3DS"]
-    private let supportedExtensions: Set<String> = ["gb", "gbc", "gba", "nds", "3ds", "cia", "nsp", "xci"]
+    private let supportedApps = [
+        "NX", "Ryujinx", "Eden", "Citron", "Sudachi", "Yuzu",
+        "Azahar", "Citra", "Lime3DS", "melonDS", "mGBA",
+        "RetroArch", "OpenEmu", "Dolphin", "PCSX2", "DuckStation", "PPSSPP", "RPCS3"
+    ]
+    private let supportedExtensions: Set<String> = [
+        "gb", "gbc", "gba", "nds", "3ds", "cia", "nsp", "xci",
+        "iso", "gcm", "rvz", "wbfs", "cso", "pbp", "chd", "bin", "cue",
+        "sfc", "smc", "nes", "n64", "z64"
+    ]
 
     public init() {
         gameEmulatorOverrides = (UserDefaults.standard.dictionary(forKey: gameEmulatorsKey) as? [String: String]) ?? [:]
@@ -96,15 +104,19 @@ public final class EmulatorLauncher: ObservableObject {
     }
 
     public func emulatorChoice(for game: LocalGameFile) -> EmulatorId {
-        if let raw = gameEmulatorOverrides[game.id], let found = EmulatorId(rawValue: raw) {
+        if let raw = gameEmulatorOverrides[game.id], let found = EmulatorId.fromSaved(raw) {
             return found
         }
         switch game.ext.uppercased() {
         case "GB", "GBC", "GBA": return .mgba
         case "NDS": return .melonds
         case "3DS", "CIA": return .citra
-        case "NSP", "XCI": return .nxplay
-        default: return .openemu
+        case "NSP", "XCI": return .ryujinx
+        case "GCM", "RVZ", "WBFS": return .dolphin
+        case "CSO", "PBP": return .ppsspp
+        case "CHD", "BIN", "CUE": return .duckstation
+        case "ISO": return .pcsx2
+        default: return .retroarch
         }
     }
 
@@ -115,12 +127,20 @@ public final class EmulatorLauncher: ObservableObject {
 
     public func installedApp(for emulator: EmulatorId) -> InstalledEmulator? {
         let keywords: [String] = switch emulator {
-        case .nxplay: ["NX", "Sudachi", "Yuzu", "Ryujinx"]
-        case .mgba: ["mGBA", "OpenEmu"]
-        case .melonds: ["melonDS", "OpenEmu"]
-        case .openemu: ["OpenEmu"]
-        case .ryujinx: ["Ryujinx", "NX"]
-        case .citra: ["Citra", "Azahar", "Lime3DS"]
+        case .nxplay: ["NX", "Ryujinx", "Eden", "Citron", "Sudachi", "Yuzu"]
+        case .ryujinx: ["Ryujinx", "NX", "Eden", "Citron", "Sudachi"]
+        case .yuzu: ["Eden", "Citron", "Sudachi", "Yuzu", "Ryujinx"]
+        case .citra: ["Azahar", "Citra", "Lime3DS"]
+        case .melonds: ["melonDS", "OpenEmu", "RetroArch"]
+        case .mgba: ["mGBA", "OpenEmu", "RetroArch"]
+        case .retroarch: ["RetroArch", "OpenEmu"]
+        case .openemu: ["OpenEmu", "RetroArch"]
+        case .dolphin: ["Dolphin"]
+        case .pcsx2: ["PCSX2"]
+        case .duckstation: ["DuckStation", "RetroArch"]
+        case .ppsspp: ["PPSSPP", "RetroArch"]
+        case .rpcs3: ["RPCS3"]
+        case .wasd: []
         }
         for kw in keywords {
             if let match = installedEmulators.first(where: { $0.name.localizedCaseInsensitiveContains(kw) }) {

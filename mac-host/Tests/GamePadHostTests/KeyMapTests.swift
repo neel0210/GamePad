@@ -63,16 +63,23 @@ final class KeyMapTests: XCTestCase {
         let launcher = EmulatorLauncher()
         let gba = LocalGameFile(id: "gba-test", title: "Emerald", ext: "GBA", fileURL: URL(fileURLWithPath: "/tmp/Emerald.gba"))
         let nsp = LocalGameFile(id: "nsp-test", title: "Violet", ext: "NSP", fileURL: URL(fileURLWithPath: "/tmp/Violet.nsp"))
+        let rvz = LocalGameFile(id: "rvz-test", title: "Melee", ext: "RVZ", fileURL: URL(fileURLWithPath: "/tmp/Melee.rvz"))
+        let iso = LocalGameFile(id: "iso-test", title: "GT4", ext: "ISO", fileURL: URL(fileURLWithPath: "/tmp/GT4.iso"))
         XCTAssertEqual(launcher.emulatorChoice(for: gba), .mgba)
-        XCTAssertEqual(launcher.emulatorChoice(for: nsp), .nxplay)
+        XCTAssertEqual(launcher.emulatorChoice(for: nsp), .ryujinx)
+        XCTAssertEqual(launcher.emulatorChoice(for: rvz), .dolphin)
+        XCTAssertEqual(launcher.emulatorChoice(for: iso), .pcsx2)
     }
 
-    func testRyujinxMapsLeftStickToWasdSeparateFromDpad() {
+    func testRyujinxAndDolphinStickBindingsAndNoRightStickShift() {
         let injector = InputInjector()
         injector.activeProfile = .defaultProfile(for: .ryujinx)
         XCTAssertTrue(EmulatorId.ryujinx.supportsAnalogSticks)
+        XCTAssertFalse(EmulatorId.ryujinx.usesRightStickShift)
         let stickTrans = injector.computeTransitions(from: 0, to: (UInt32(1) << 21) | (UInt32(1) << 24))
         XCTAssertEqual(stickTrans.map(\.keyCode).sorted(), [2, 13]) // D=2, W=13
+        let rStickTrans = injector.computeTransitions(from: 0, to: UInt32(1) << 25)
+        XCTAssertEqual(rStickTrans.map(\.shiftHeld), [false])
         let dpadTrans = injector.computeTransitions(from: 0, to: GamepadButton.dpadUp.bitMask)
         XCTAssertEqual(dpadTrans.map(\.keyCode), [126]) // UpArrow=126
     }

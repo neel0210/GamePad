@@ -1,162 +1,207 @@
 {
-  "version": 1,
-  "profiles": {
-    "nxplay": {
-      "label": "Switch / NX Play",
-      "buttons": {
-        "a": "J",
-        "b": "K",
-        "x": "U",
-        "y": "I",
-        "l": "Q",
-        "r": "E",
-        "zl": "Z",
-        "zr": "C",
-        "start": "Return",
-        "select": "Tab",
-        "home": "H",
-        "dpadUp": "Up",
-        "dpadDown": "Down",
-        "dpadLeft": "Left",
-        "dpadRight": "Right",
-        "l3": "F",
-        "r3": "G",
-        "saveState": "F1",
-        "loadState": "F2",
-        "screenshot": "F12"
-      },
-      "leftStick": { "up": "W", "down": "S", "left": "A", "right": "D" },
-      "rightStick": { "up": "Shift+Up", "down": "Shift+Down", "left": "Shift+Left", "right": "Shift+Right" }
+  "version": 2,
+  "bits": {
+    "a": 0, "b": 1, "x": 2, "y": 3,
+    "l": 4, "r": 5, "zl": 6, "zr": 7,
+    "start": 8, "select": 9, "home": 10,
+    "dpadUp": 11, "dpadDown": 12, "dpadLeft": 13, "dpadRight": 14,
+    "l3": 15, "r3": 16,
+    "saveState": 17, "loadState": 18, "screenshot": 19, "menu": 20,
+    "lsUp": 21, "lsDown": 22, "lsLeft": 23, "lsRight": 24,
+    "rsUp": 25, "rsDown": 26, "rsLeft": 27, "rsRight": 28
+  },
+  "keys": [
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+    "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+    "Up", "Down", "Left", "Right",
+    "Return", "Tab", "Space", "Escape", "Backspace", "Delete",
+    "Shift", "RShift", "Ctrl", "Alt",
+    "Home", "End", "PageUp", "PageDown",
+    "Minus", "Equal", "LeftBracket", "RightBracket", "Semicolon", "Quote",
+    "Comma", "Period", "Slash", "Backslash", "Grave",
+    "Num0", "Num1", "Num2", "Num3", "Num4", "Num5", "Num6", "Num7", "Num8", "Num9"
+  ],
+  "profiles": [
+    {
+      "id": "nxplay",
+      "label": "NX Play",
+      "platforms": ["macos"],
+      "rightStickShift": true,
+      "bindings": {
+        "a": "J", "b": "K", "x": "U", "y": "I",
+        "l": "Q", "r": "E", "zl": "Z", "zr": "C",
+        "start": "Return", "select": "Tab", "home": "H",
+        "dpadUp": "Up", "dpadDown": "Down", "dpadLeft": "Left", "dpadRight": "Right",
+        "l3": "F", "r3": "G",
+        "saveState": "F1", "loadState": "F2", "screenshot": "F12", "menu": "Escape",
+        "lsUp": "W", "lsDown": "S", "lsLeft": "A", "lsRight": "D",
+        "rsUp": "Up", "rsDown": "Down", "rsLeft": "Left", "rsRight": "Right"
+      }
     },
-    "ryujinx": {
+    {
+      "id": "ryujinx",
       "label": "Ryujinx",
-      "buttons": {
-        "a": "J",
-        "b": "K",
-        "x": "U",
-        "y": "I",
-        "l": "Q",
-        "r": "E",
-        "zl": "Z",
-        "zr": "C",
-        "start": "Return",
-        "select": "Tab",
-        "home": "H",
-        "dpadUp": "Up",
-        "dpadDown": "Down",
-        "dpadLeft": "Left",
-        "dpadRight": "Right",
-        "l3": "F",
-        "r3": "G",
-        "saveState": "F1",
-        "loadState": "F2",
-        "screenshot": "F12"
-      },
-      "leftStick": { "up": "W", "down": "S", "left": "A", "right": "D" },
-      "rightStick": { "up": "Shift+Up", "down": "Shift+Down", "left": "Shift+Left", "right": "Shift+Right" }
-    },
-    "citra": {
-      "label": "Citra / Azahar",
-      "buttons": {
-        "a": "J",
-        "b": "K",
-        "x": "U",
-        "y": "I",
-        "l": "Q",
-        "r": "E",
-        "zl": "Z",
-        "zr": "C",
-        "start": "Return",
-        "select": "Tab",
-        "home": "H",
-        "dpadUp": "Up",
-        "dpadDown": "Down",
-        "dpadLeft": "Left",
-        "dpadRight": "Right",
-        "l3": "F",
-        "r3": "G",
-        "saveState": "F1",
-        "loadState": "F2",
-        "screenshot": "F12"
-      },
-      "leftStick": { "up": "W", "down": "S", "left": "A", "right": "D" },
-      "rightStick": { "up": "Shift+Up", "down": "Shift+Down", "left": "Shift+Left", "right": "Shift+Right" }
-    },
-    "mgba": {
-      "label": "mGBA / RetroArch",
-      "buttons": {
-        "a": "X",
-        "b": "Z",
-        "x": "S",
-        "y": "A",
-        "l": "Q",
-        "r": "W",
-        "zl": "1",
-        "zr": "2",
-        "start": "Return",
-        "select": "Shift",
-        "dpadUp": "Up",
-        "dpadDown": "Down",
-        "dpadLeft": "Left",
-        "dpadRight": "Right"
+      "platforms": ["macos", "windows"],
+      "bindings": {
+        "a": "Z", "b": "X", "x": "C", "y": "V",
+        "l": "E", "r": "U", "zl": "Q", "zr": "O",
+        "start": "Equal", "select": "Minus",
+        "dpadUp": "Up", "dpadDown": "Down", "dpadLeft": "Left", "dpadRight": "Right",
+        "l3": "F", "r3": "H",
+        "lsUp": "W", "lsDown": "S", "lsLeft": "A", "lsRight": "D",
+        "rsUp": "I", "rsDown": "K", "rsLeft": "J", "rsRight": "L"
       }
     },
-    "openemu": {
-      "label": "OpenEmu",
-      "buttons": {
-        "a": "K",
-        "b": "J",
-        "x": "I",
-        "y": "U",
-        "l": "Q",
-        "r": "E",
-        "zl": "1",
-        "zr": "2",
-        "start": "Return",
-        "select": "Space",
-        "dpadUp": "Up",
-        "dpadDown": "Down",
-        "dpadLeft": "Left",
-        "dpadRight": "Right"
+    {
+      "id": "yuzu",
+      "label": "Eden / Citron / Sudachi",
+      "platforms": ["macos", "windows"],
+      "bindings": {
+        "a": "C", "b": "X", "x": "V", "y": "Z",
+        "l": "Q", "r": "E", "zl": "R", "zr": "T",
+        "start": "M", "select": "N",
+        "dpadUp": "Up", "dpadDown": "Down", "dpadLeft": "Left", "dpadRight": "Right",
+        "l3": "F", "r3": "G",
+        "lsUp": "W", "lsDown": "S", "lsLeft": "A", "lsRight": "D",
+        "rsUp": "I", "rsDown": "K", "rsLeft": "J", "rsRight": "L"
       }
     },
-    "melonds": {
+    {
+      "id": "citra",
+      "label": "Azahar / Citra",
+      "platforms": ["macos", "windows"],
+      "bindings": {
+        "a": "A", "b": "S", "x": "Z", "y": "X",
+        "l": "Q", "r": "W", "zl": "1", "zr": "2",
+        "start": "M", "select": "N", "home": "B",
+        "dpadUp": "T", "dpadDown": "G", "dpadLeft": "F", "dpadRight": "H",
+        "lsUp": "Up", "lsDown": "Down", "lsLeft": "Left", "lsRight": "Right",
+        "rsUp": "I", "rsDown": "K", "rsLeft": "J", "rsRight": "L"
+      }
+    },
+    {
+      "id": "melonds",
       "label": "melonDS",
-      "buttons": {
-        "a": "L",
-        "b": "K",
-        "x": "I",
-        "y": "J",
-        "l": "Q",
-        "r": "W",
-        "zl": "1",
-        "zr": "2",
-        "start": "Return",
-        "select": "Shift",
-        "dpadUp": "Up",
-        "dpadDown": "Down",
-        "dpadLeft": "Left",
-        "dpadRight": "Right"
+      "platforms": ["macos", "windows"],
+      "bindings": {
+        "a": "X", "b": "Z", "x": "S", "y": "A",
+        "l": "Q", "r": "W",
+        "start": "Return", "select": "Backspace",
+        "dpadUp": "Up", "dpadDown": "Down", "dpadLeft": "Left", "dpadRight": "Right"
       }
     },
-    "wasd": {
-      "label": "WASD / PC",
-      "buttons": {
-        "a": "Space",
-        "b": "Escape",
-        "x": "E",
-        "y": "Q",
-        "l": "1",
-        "r": "2",
-        "zl": "Z",
-        "zr": "X",
+    {
+      "id": "mgba",
+      "label": "mGBA",
+      "platforms": ["macos", "windows"],
+      "bindings": {
+        "a": "X", "b": "Z",
+        "l": "A", "r": "S",
+        "start": "Return", "select": "Backspace",
+        "dpadUp": "Up", "dpadDown": "Down", "dpadLeft": "Left", "dpadRight": "Right"
+      }
+    },
+    {
+      "id": "retroarch",
+      "label": "RetroArch",
+      "platforms": ["macos", "windows"],
+      "bindings": {
+        "a": "X", "b": "Z", "x": "S", "y": "A",
+        "l": "Q", "r": "W",
+        "start": "Return", "select": "RShift",
+        "dpadUp": "Up", "dpadDown": "Down", "dpadLeft": "Left", "dpadRight": "Right",
+        "saveState": "F2", "loadState": "F4", "screenshot": "F8", "menu": "F1"
+      }
+    },
+    {
+      "id": "openemu",
+      "label": "OpenEmu",
+      "platforms": ["macos"],
+      "bindings": {
+        "a": "K", "b": "J", "x": "I", "y": "U",
+        "l": "Q", "r": "E", "zl": "1", "zr": "2",
+        "start": "Return", "select": "Space",
+        "dpadUp": "Up", "dpadDown": "Down", "dpadLeft": "Left", "dpadRight": "Right"
+      }
+    },
+    {
+      "id": "dolphin",
+      "label": "Dolphin",
+      "platforms": ["macos", "windows"],
+      "bindings": {
+        "a": "X", "b": "Z", "x": "C", "y": "S",
+        "r": "D", "zl": "Q", "zr": "W",
         "start": "Return",
-        "select": "Tab",
-        "dpadUp": "W",
-        "dpadDown": "S",
-        "dpadLeft": "A",
-        "dpadRight": "D"
+        "dpadUp": "T", "dpadDown": "G", "dpadLeft": "F", "dpadRight": "H",
+        "lsUp": "Up", "lsDown": "Down", "lsLeft": "Left", "lsRight": "Right",
+        "rsUp": "I", "rsDown": "K", "rsLeft": "J", "rsRight": "L"
+      }
+    },
+    {
+      "id": "pcsx2",
+      "label": "PCSX2",
+      "platforms": ["macos", "windows"],
+      "bindings": {
+        "a": "L", "b": "K", "x": "I", "y": "J",
+        "l": "Q", "r": "E", "zl": "1", "zr": "3",
+        "start": "Return", "select": "Backspace",
+        "dpadUp": "Up", "dpadDown": "Down", "dpadLeft": "Left", "dpadRight": "Right",
+        "l3": "2", "r3": "4",
+        "lsUp": "W", "lsDown": "S", "lsLeft": "A", "lsRight": "D",
+        "rsUp": "T", "rsDown": "G", "rsLeft": "F", "rsRight": "H"
+      }
+    },
+    {
+      "id": "duckstation",
+      "label": "DuckStation",
+      "platforms": ["macos", "windows"],
+      "bindings": {
+        "a": "L", "b": "K", "x": "I", "y": "J",
+        "l": "Q", "r": "E", "zl": "1", "zr": "3",
+        "start": "Return", "select": "Backspace",
+        "dpadUp": "W", "dpadDown": "S", "dpadLeft": "A", "dpadRight": "D",
+        "l3": "2", "r3": "4"
+      }
+    },
+    {
+      "id": "ppsspp",
+      "label": "PPSSPP",
+      "platforms": ["macos", "windows"],
+      "bindings": {
+        "a": "X", "b": "Z", "x": "S", "y": "A",
+        "l": "Q", "r": "W",
+        "start": "Space", "select": "V",
+        "dpadUp": "Up", "dpadDown": "Down", "dpadLeft": "Left", "dpadRight": "Right",
+        "lsUp": "I", "lsDown": "K", "lsLeft": "J", "lsRight": "L"
+      }
+    },
+    {
+      "id": "rpcs3",
+      "label": "RPCS3",
+      "platforms": ["macos", "windows"],
+      "bindings": {
+        "a": "C", "b": "X", "x": "V", "y": "Z",
+        "l": "Q", "r": "E", "zl": "R", "zr": "T",
+        "start": "Return", "select": "Space", "home": "Backspace",
+        "dpadUp": "Up", "dpadDown": "Down", "dpadLeft": "Left", "dpadRight": "Right",
+        "l3": "F", "r3": "G",
+        "lsUp": "W", "lsDown": "S", "lsLeft": "A", "lsRight": "D",
+        "rsUp": "PageUp", "rsDown": "PageDown", "rsLeft": "Home", "rsRight": "End"
+      }
+    },
+    {
+      "id": "wasd",
+      "label": "PC Games",
+      "platforms": ["macos", "windows"],
+      "bindings": {
+        "a": "Space", "b": "Escape", "x": "E", "y": "Q",
+        "l": "1", "r": "2", "zl": "Z", "zr": "X",
+        "start": "Return", "select": "Tab",
+        "dpadUp": "W", "dpadDown": "S", "dpadLeft": "A", "dpadRight": "D",
+        "l3": "Shift", "r3": "C", "menu": "Escape"
       }
     }
-  }
+  ]
 }
