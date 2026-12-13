@@ -70,17 +70,17 @@ struct PermissionsBannerView: View {
     @ObservedObject var permissions: PermissionsManager
 
     var body: some View {
-        if !permissions.hasAccessibility {
+        if !permissions.hardCheckReport.allPassed {
             HStack(spacing: 10) {
-                Text("Accessibility permission required for input.")
+                Text(permissions.summaryText)
                     .font(.caption)
                     .foregroundColor(HostTheme.accentAmber)
-                Button("Grant access") { permissions.requestAccessibility() }
+                Button("Fix Missing") { permissions.fixFirstMissing() }
                     .font(.caption)
                 Spacer()
-                Button("Reset entries") { permissions.resetOldAccessibilityEntries() }
+                Button("Reset TCC") { permissions.resetOldAccessibilityEntries() }
                     .font(.caption)
-                Button("Refresh") { permissions.refresh(logResult: true) }
+                Button("Hard Check") { permissions.runHardCheck(interactive: true) }
                     .font(.caption)
             }
             .padding(.horizontal, 12)

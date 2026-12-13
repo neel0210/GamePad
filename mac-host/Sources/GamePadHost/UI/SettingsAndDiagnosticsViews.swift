@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-private enum MacSettingsTab: String, CaseIterable, Identifiable {
+enum MacSettingsTab: String, CaseIterable, Identifiable {
     case general = "General"
     case permissions = "Permissions"
     case devices = "Devices"
@@ -28,10 +28,28 @@ struct SettingsSheetView: View {
     var showDoneButton: Bool = true
     @Environment(\.dismiss) private var dismiss
 
-    @State private var selectedTab: MacSettingsTab = .general
+    @State private var selectedTab: MacSettingsTab
     @State private var deviceToRevoke: TrustedDevice?
     @State private var logErrorsOnly = false
     @State private var logsCopied = false
+
+    init(
+        controller: HostController,
+        powerLogin: PowerAndLoginManager,
+        updater: AppUpdater,
+        permissions: PermissionsManager,
+        logger: HostLogger,
+        showDoneButton: Bool = true,
+        initialTab: MacSettingsTab = .general
+    ) {
+        self.controller = controller
+        self.powerLogin = powerLogin
+        self.updater = updater
+        self.permissions = permissions
+        self.logger = logger
+        self.showDoneButton = showDoneButton
+        _selectedTab = State(initialValue: initialTab)
+    }
 
     private var displayedDevices: [TrustedDevice] {
         var list = controller.pairedDevices
@@ -146,7 +164,7 @@ struct SettingsSheetView: View {
     private func sidebarButton(for tab: MacSettingsTab) -> some View {
         let active = selectedTab == tab
         let badgeColor: Color? = switch tab {
-        case .permissions: permissions.hasAccessibility ? nil : HostTheme.accentAmber
+        case .permissions: permissions.hardCheckReport.allPassed ? nil : HostTheme.action
         case .updatesLogs: updateAvailable ? HostTheme.action : nil
         default: nil
         }
@@ -262,52 +280,64 @@ struct SettingsSheetView: View {
     }
 
     private var permissionsPane: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sectionTitle("macOS Privacy Access")
-            SurfacePanel(padding: 16) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Accessibility")
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundColor(HostTheme.textPrimary)
-                            Text("Required to send keyboard and controller presses to games.")
-                                .font(.system(size: 11.5))
-                                .foregroundColor(HostTheme.textSecondary)
-                        }
-                        Spacer()
-                        statusBadge(
-                            text: permissions.hasAccessibility ? "Granted" : "Required",
-                            color: permissions.hasAccessibility ? HostTheme.statusGreen : HostTheme.accentAmber
-                        )
+        let report = permissions.hardCheckReport
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                sectionTitle("macOS Privacy & Hard Check")
+                Spacer()
+                Button(permissions.isRunningHardCheck ? "Checking…" : "Run Hard Check") {
+                    permissions.runHardCheck(interactive: true)
+                }
+                .buttonStyle(CleanActionButtonStyle(compact: true))
+                .disabled(permissions.isRunningHardCheck)
+            }
+
+            SurfacePanel(padding: 14) {
+                HStack(spacing: 10) {
+                    StatusDotLabel(
+                        text: permissions.summaryText,
+                        dotColor: report.allPassed ? HostTheme.statusGreen : HostTheme.action
+                    )
+                    Spacer()
+                    if !report.allPassed {
+                        Button("Fix Missing") { permissions.fixFirstMissing() }
+                            .buttonStyle(CleanActionButtonStyle(compact: true))
                     }
-                    Divider().overlay(HostTheme.border)
-                    HStack(spacing: 8) {
-                        if !permissions.hasAccessibility {
-                            Button("Grant access") { permissions.requestAccessibility() }
-                                .buttonStyle(CleanActionButtonStyle(compact: true))
-                        }
-                        Button("Refresh status") { permissions.refresh(logResult: true) }
-                            .buttonStyle(CleanSecondaryButtonStyle(compact: true))
-                        Button("Reset stale entries") { permissions.resetOldAccessibilityEntries() }
-                            .buttonStyle(CleanSecondaryButtonStyle(compact: true))
-                    }
+                    Button("Reset TCC") { permissions.resetOldAccessibilityEntries() }
+                        .buttonStyle(CleanSecondaryButtonStyle(compact: true))
                 }
             }
 
-            SurfacePanel(padding: 16) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Local Network")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundColor(HostTheme.textPrimary)
-                        Text("Allows phones on your Wi-Fi to discover and pair with this Mac.")
-                            .font(.system(size: 11.5))
-                            .foregroundColor(HostTheme.textSecondary)
+            SurfacePanel(padding: 0) {
+                VStack(spacing: 0) {
+                    ForEach(Array(report.checks.enumerated()), id: \.element.id) { idx, item in
+                        if idx > 0 {
+                            Divider().overlay(HostTheme.border)
+                        }
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.title)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(HostTheme.textPrimary)
+                                Text(item.detail)
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(HostTheme.textSecondary)
+                            }
+                            Spacer()
+                            if let fixLabel = item.fixLabel, let action = item.action, !item.status.isOk {
+                                Button(fixLabel) {
+                                    permissions.performFix(action)
+                                }
+                                .buttonStyle(CleanActionButtonStyle(compact: true))
+                            }
+                            statusBadge(
+                                text: item.status.isOk ? "OK" : (item.status == .missing ? "Missing" : "Blocked"),
+                                color: item.status.isOk ? HostTheme.statusGreen : HostTheme.action
+                            )
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 11)
                     }
-                    Spacer()
-                    Button("Open System Settings") { permissions.openLocalNetworkPane() }
-                        .buttonStyle(CleanSecondaryButtonStyle(compact: true))
                 }
             }
         }

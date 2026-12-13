@@ -9,6 +9,7 @@ struct OnePageHostView: View {
     @ObservedObject var launcher: EmulatorLauncher
 
     @State private var showSettingsSheet = false
+    @State private var settingsInitialTab: MacSettingsTab = .general
     @State private var selectedTarget: MapperTarget?
     @State private var pendingConflict: (keyCode: UInt16, conflictingLabel: String)?
     @State private var keyMonitor: Any?
@@ -68,7 +69,7 @@ struct OnePageHostView: View {
                 }
                 UpdateBannerView(updater: controller.updater)
 
-                if !permissions.hasAccessibility {
+                if !permissions.hardCheckReport.allPassed {
                     accessibilityBanner
                 }
 
@@ -91,8 +92,10 @@ struct OnePageHostView: View {
                 powerLogin: controller.powerLogin,
                 updater: controller.updater,
                 permissions: permissions,
-                logger: HostLogger.shared
+                logger: HostLogger.shared,
+                initialTab: settingsInitialTab
             )
+            .id(settingsInitialTab)
         }
         .onAppear { installKeyCapture() }
         .onDisappear { removeKeyCapture() }
@@ -124,6 +127,7 @@ struct OnePageHostView: View {
             .buttonStyle(CleanSecondaryButtonStyle())
 
             Button {
+                settingsInitialTab = .general
                 showSettingsSheet = true
             } label: {
                 Image(systemName: "gearshape")
@@ -136,16 +140,48 @@ struct OnePageHostView: View {
     }
 
     private var accessibilityBanner: some View {
-        SurfacePanel(padding: 14) {
-            HStack(spacing: 10) {
-                StatusDotLabel(text: "Accessibility permission required for input", dotColor: HostTheme.accentAmber)
-                Spacer()
-                Button("Grant access") { permissions.requestAccessibility() }
-                    .buttonStyle(CleanActionButtonStyle(compact: true))
-                Button("Reset") { permissions.resetOldAccessibilityEntries() }
+        let missing = permissions.missingChecks
+        return SurfacePanel(padding: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    StatusDotLabel(
+                        text: permissions.summaryText,
+                        dotColor: HostTheme.action
+                    )
+                    Spacer()
+                    Button("Fix Missing") { permissions.fixFirstMissing() }
+                        .buttonStyle(CleanActionButtonStyle(compact: true))
+                    Button(permissions.isRunningHardCheck ? "Checking…" : "Hard Check") {
+                        permissions.runHardCheck(interactive: true)
+                    }
                     .buttonStyle(CleanSecondaryButtonStyle(compact: true))
-                Button("Refresh") { permissions.refresh(logResult: true) }
+                    .disabled(permissions.isRunningHardCheck)
+                    Button("Reset TCC") { permissions.resetOldAccessibilityEntries() }
+                        .buttonStyle(CleanSecondaryButtonStyle(compact: true))
+                    Button("Details") {
+                        settingsInitialTab = .permissions
+                        showSettingsSheet = true
+                    }
                     .buttonStyle(CleanSecondaryButtonStyle(compact: true))
+                }
+                if !missing.isEmpty {
+                    ForEach(missing) { item in
+                        HStack(spacing: 8) {
+                            Text("• \(item.title):")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundColor(HostTheme.accentAmber)
+                            Text(item.detail)
+                                .font(.system(size: 11.5))
+                                .foregroundColor(HostTheme.textSecondary)
+                                .lineLimit(1)
+                            Spacer()
+                            if let fixLabel = item.fixLabel, let action = item.action {
+                                Button(fixLabel) { permissions.performFix(action) }
+                                    .buttonStyle(CleanSecondaryButtonStyle(compact: true))
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -452,19 +488,24 @@ struct OnePageHostView: View {
                 .labelsHidden()
 
                 HStack(spacing: 8) {
+                    let allReady = permissions.hardCheckReport.allPassed
                     StatusDotLabel(
-                        text: permissions.hasAccessibility ? "Accessibility ready" : "Accessibility off",
-                        dotColor: permissions.hasAccessibility ? HostTheme.statusGreen : HostTheme.action
+                        text: permissions.summaryText,
+                        dotColor: allReady ? HostTheme.statusGreen : HostTheme.action
                     )
                     Spacer()
-                    Button(permissions.hasAccessibility ? "Check" : "Grant") {
-                        if permissions.hasAccessibility {
-                            permissions.refresh(logResult: true)
-                        } else {
-                            permissions.requestAccessibility()
+                    if !allReady {
+                        Button("Fix") {
+                            settingsInitialTab = .permissions
+                            showSettingsSheet = true
                         }
+                        .buttonStyle(CleanActionButtonStyle(compact: true))
+                    }
+                    Button(permissions.isRunningHardCheck ? "…" : "Hard Check") {
+                        permissions.runHardCheck(interactive: true)
                     }
                     .buttonStyle(CleanSecondaryButtonStyle(compact: true))
+                    .disabled(permissions.isRunningHardCheck)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

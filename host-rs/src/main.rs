@@ -105,7 +105,8 @@ struct GamePadHostApp {
     log_errors_only: bool,
     titlebar_applied: bool,
     last_clipboard_seq: u64,
-    ax_trusted: bool,
+    mac_perms: crate::input::MacPermissionReport,
+    last_mac_perm_check: Instant,
     selected_btn: Option<u32>,
     firewall_status: FirewallStatus,
     fg_elevated: bool,
@@ -140,11 +141,12 @@ impl GamePadHostApp {
             log_errors_only: false,
             titlebar_applied: false,
             last_clipboard_seq: 0,
-            ax_trusted: if cfg!(target_os = "macos") {
-                crate::input::is_accessibility_trusted()
+            mac_perms: if cfg!(target_os = "macos") {
+                crate::input::check_mac_permissions(true)
             } else {
-                true
+                crate::input::MacPermissionReport::default()
             },
+            last_mac_perm_check: Instant::now(),
             selected_btn: None,
             firewall_status: win_sys::check_firewall(),
             fg_elevated: win_sys::is_foreground_elevated(),
@@ -309,16 +311,24 @@ impl eframe::App for GamePadHostApp {
         }
 
         if cfg!(target_os = "macos") {
-            let trusted_now = crate::input::is_accessibility_trusted();
-            if !self.ax_trusted && trusted_now {
-                let mut st = lock_shared(&self.shared);
-                st.reinit_injector = true;
-                st.wake_udp();
-                st.push_log("Accessibility permission granted".to_string());
+            let poll_interval = if self.mac_perms.all_passed() {
+                Duration::from_secs(5)
+            } else {
+                Duration::from_millis(1200)
+            };
+            if self.last_mac_perm_check.elapsed() >= poll_interval {
+                self.last_mac_perm_check = Instant::now();
+                let next = crate::input::check_mac_permissions(!self.mac_perms.all_passed());
+                if !self.mac_perms.all_passed() && next.all_passed() {
+                    let mut st = lock_shared(&self.shared);
+                    st.reinit_injector = true;
+                    st.wake_udp();
+                    st.push_log(format!("Permissions verified: {}", next.summary()));
+                }
+                self.mac_perms = next;
             }
-            self.ax_trusted = trusted_now;
-            if !self.ax_trusted {
-                ctx.request_repaint_after(Duration::from_millis(850));
+            if !self.mac_perms.all_passed() {
+                ctx.request_repaint_after(Duration::from_millis(900));
             }
         }
 
@@ -383,7 +393,7 @@ impl eframe::App for GamePadHostApp {
                     if cfg!(target_os = "windows") && self.fg_elevated {
                         self.show_elevated_banner(ui);
                     }
-                    if cfg!(target_os = "macos") && !self.ax_trusted {
+                    if cfg!(target_os = "macos") && !self.mac_perms.all_passed() {
                         self.show_accessibility_banner(ui);
                     }
 
@@ -532,29 +542,52 @@ impl GamePadHostApp {
         ui.add_space(12.0);
     }
 
-    fn show_accessibility_banner(&self, ui: &mut egui::Ui) {
+    fn show_accessibility_banner(&mut self, ui: &mut egui::Ui) {
+        let perms = self.mac_perms.clone();
         card_frame().show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                status_dot_label(ui, "Accessibility permission required for input", AMBER);
-                if ui
-                    .add(
-                        egui::Button::new(egui::RichText::new("Grant access").color(egui::Color32::WHITE))
+                status_dot_label(ui, &perms.summary(), ACCENT_RED);
+                if (!perms.accessibility || !perms.post_event)
+                    && ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("Grant Accessibility").color(egui::Color32::WHITE),
+                            )
                             .fill(ACCENT_RED)
                             .corner_radius(8.0),
-                    )
-                    .clicked()
+                        )
+                        .clicked()
                 {
                     crate::input::request_accessibility_prompt();
                 }
-                if ui.add(outlined_button("Reset")).clicked() {
-                    let _ = crate::input::reset_old_accessibility_entries();
+                if !perms.listen_event
+                    && ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("Grant Input Monitoring").color(egui::Color32::WHITE),
+                            )
+                            .fill(ACCENT_RED)
+                            .corner_radius(8.0),
+                        )
+                        .clicked()
+                {
+                    crate::input::request_input_monitoring_prompt();
                 }
-                if ui.add(outlined_button("Refresh")).clicked() {
+                if ui.add(outlined_button("Hard Check")).clicked() {
+                    let next = crate::input::check_mac_permissions(true);
                     let mut st = lock_shared(&self.shared);
                     st.reinit_injector = true;
                     st.wake_udp();
+                    st.push_log(format!("Hard check: {} ({})", next.summary(), next.detail));
+                    self.mac_perms = next;
+                    self.last_mac_perm_check = Instant::now();
+                }
+                if ui.add(outlined_button("Reset TCC")).clicked() {
+                    let _ = crate::input::reset_old_accessibility_entries();
                 }
             });
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(&perms.detail).size(11.5).color(TEXT_SECONDARY));
         });
         ui.add_space(12.0);
     }
@@ -749,16 +782,18 @@ impl GamePadHostApp {
             hairline_separator(ui);
             ui.add_space(8.0);
 
-            // Row 2: Input status + Test key
+            // Row 2: Input status + Hard Check / Test key
             ui.horizontal(|ui| {
                 let input_text = if !snap.inj_enabled {
-                    "Input: paused"
-                } else if cfg!(target_os = "macos") && !self.ax_trusted {
-                    "Input: Accessibility required"
+                    "Input: paused".to_string()
+                } else if cfg!(target_os = "macos") && !self.mac_perms.all_passed() {
+                    format!("Input: {}", self.mac_perms.summary())
                 } else if cfg!(target_os = "windows") && self.fg_elevated {
-                    "Input: admin window focused"
+                    "Input: admin window focused".to_string()
+                } else if cfg!(target_os = "macos") {
+                    format!("Input: {}", self.mac_perms.summary())
                 } else {
-                    "Input: ready"
+                    "Input: ready".to_string()
                 };
                 ui.label(egui::RichText::new(input_text).size(12.5).color(TEXT_PRIMARY));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -772,6 +807,12 @@ impl GamePadHostApp {
                         });
                         lock_shared(&self.shared)
                             .push_log("Test key in 2s (focus game window)".to_string());
+                    }
+                    if cfg!(target_os = "macos") && ui.add(outlined_button("Hard Check")).clicked() {
+                        let next = crate::input::check_mac_permissions(true);
+                        lock_shared(&self.shared).push_log(format!("Hard check: {} ({})", next.summary(), next.detail));
+                        self.mac_perms = next;
+                        self.last_mac_perm_check = Instant::now();
                     }
                 });
             });
@@ -1040,6 +1081,42 @@ impl GamePadHostApp {
         });
 
         ui.add_space(14.0);
+        if cfg!(target_os = "macos") {
+            section_heading(ui, "macOS Permissions & Hard Check");
+            ui.add_space(6.0);
+            card_frame().show(ui, |ui| {
+                let p = self.mac_perms.clone();
+                render_kv_row(ui, "Accessibility", if p.accessibility { "OK" } else { "Missing" });
+                render_kv_row(ui, "Post Event (HID)", if p.post_event { "OK" } else { "Missing" });
+                render_kv_row(ui, "Input Monitoring", if p.listen_event { "OK" } else { "Missing" });
+                render_kv_row(
+                    ui,
+                    "Secure Keyboard Entry",
+                    if p.secure_input_active { "Blocked" } else { "Clear" },
+                );
+                render_kv_row(ui, "HID Loopback", &p.detail);
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.add(outlined_button("Run Hard Check")).clicked() {
+                        self.mac_perms = crate::input::check_mac_permissions(true);
+                        self.last_mac_perm_check = Instant::now();
+                    }
+                    if (!p.accessibility || !p.post_event) && ui.add(outlined_button("Accessibility")).clicked() {
+                        crate::input::request_accessibility_prompt();
+                    }
+                    if !p.listen_event && ui.add(outlined_button("Input Monitoring")).clicked() {
+                        crate::input::request_input_monitoring_prompt();
+                    }
+                    if ui.add(outlined_button("Local Network")).clicked() {
+                        crate::input::open_local_network_pane();
+                    }
+                    if ui.add(outlined_button("Reset TCC")).clicked() {
+                        let _ = crate::input::reset_old_accessibility_entries();
+                    }
+                });
+            });
+            ui.add_space(14.0);
+        }
         section_heading(ui, "Protocol Summary");
         ui.add_space(6.0);
         card_frame().show(ui, |ui| {
