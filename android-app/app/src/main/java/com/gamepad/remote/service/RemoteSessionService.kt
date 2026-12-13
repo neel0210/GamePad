@@ -70,7 +70,11 @@ class RemoteSessionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        if (intent == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        when (intent.action) {
             ACTION_STOP -> {
                 reconnectJob?.cancel()
                 releaseLocks()
@@ -80,14 +84,14 @@ class RemoteSessionService : Service() {
                 stopSelf()
             }
             else -> {
-                val hostName = intent?.getStringExtra(EXTRA_HOST_NAME) ?: "Host"
+                val hostName = intent.getStringExtra(EXTRA_HOST_NAME) ?: "Host"
                 _activeHostName.value = hostName
                 _state.value = ConnectionState.CONNECTED
                 acquireLocks()
                 startForeground(NOTIFICATION_ID, buildNotification("Connected to $hostName (Wi-Fi)"))
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     @Suppress("DEPRECATION")

@@ -418,12 +418,22 @@ fn tcp_loop(shared: Arc<Mutex<SharedHostState>>) {
                 continue;
             }
         };
-        let prev = active_conns.load(Ordering::Relaxed);
-        if prev >= MAX_CONCURRENT_TCP {
+        let acquired = loop {
+            let cur = active_conns.load(Ordering::Acquire);
+            if cur >= MAX_CONCURRENT_TCP {
+                break false;
+            }
+            if active_conns
+                .compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                break true;
+            }
+        };
+        if !acquired {
             drop(stream);
             continue;
         }
-        active_conns.fetch_add(1, Ordering::Relaxed);
         let guard = ActiveConnGuard(Arc::clone(&active_conns));
         let s = Arc::clone(&shared);
         thread::spawn(move || {
@@ -608,6 +618,14 @@ fn handle_reauth(
     shared: &Arc<Mutex<SharedHostState>>,
 ) {
     // Payload: device_id(16) || client_nonce(16) || name_len(2) || name
+    {
+        let mut st = lock_shared(shared);
+        if st.global_limiter.check_and_count(Instant::now()).is_err() {
+            st.push_log(format!("Re-auth rate-limited for {peer}"));
+            send_pair_result(stream, 4, &[]);
+            return;
+        }
+    }
     if req.len() < HEADER_SIZE + 34 {
         return;
     }
@@ -835,7 +853,7 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
             continue;
         }
         let Ok(hdr) = PacketHeader::decode(&buf[..len]) else { continue };
-        if (hdr.flags & FLAG_ENCRYPTED) == 0 {
+        if (hdr.flags & FLAG_ENCRYPTED) == 0 || usize::from(hdr.payload_len) != len - HEADER_SIZE - 16 {
             let mut st = lock_shared(&shared);
             st.decrypt_errors += 1;
             st.notify_ui();
@@ -846,7 +864,7 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
         let (k_c2h, expected_ip) = {
             let mut st = lock_shared(&shared);
             if let Some(sess) = st.session.as_ref() {
-                (*sess.k_c2h, sess.peer_ip.clone())
+                (Zeroizing::new(*sess.k_c2h), sess.peer_ip.clone())
             } else {
                 st.decrypt_errors += 1;
                 if !st.unpaired_warned {

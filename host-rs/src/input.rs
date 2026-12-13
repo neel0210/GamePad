@@ -228,7 +228,7 @@ mod mac_native {
         }
         unsafe { CFRelease(test_ev) };
 
-        let magic = 0x4750_5253_0001_77i64;
+        let magic = 0x0047_5052_5300_0177_i64;
         let ctx = Arc::new(ProbeCtx {
             magic,
             received: AtomicBool::new(false),

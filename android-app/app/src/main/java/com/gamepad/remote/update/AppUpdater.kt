@@ -73,6 +73,9 @@ class AppUpdater @Inject constructor(
 
         val result = withContext(Dispatchers.IO) {
             runCatching {
+                require(isAllowedDownloadUrl(downloadUrl) && isAllowedDownloadUrl(sigUrl)) {
+                    "Untrusted update download URL"
+                }
                 val sigBytes = downloadBytes(sigUrl, maxBytes = 128)
                 require(sigBytes.size == 64) { "Invalid signature length" }
 
@@ -81,6 +84,7 @@ class AppUpdater @Inject constructor(
                 val apkFile = File(updatesDir, "gamepad-update.apk")
                 tmpFile.delete()
 
+                val maxApkBytes = 100L * 1024L * 1024L
                 val apkBaos = ByteArrayOutputStream()
                 val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15_000
@@ -92,6 +96,7 @@ class AppUpdater @Inject constructor(
                     val code = conn.responseCode
                     if (code !in 200..299) error("HTTP $code")
                     val total = conn.contentLengthLong.coerceAtLeast(0L)
+                    if (total > maxApkBytes) error("Update APK exceeds size limit")
                     var readTotal = 0L
                     val buf = ByteArray(16 * 1024)
                     conn.inputStream.use { input ->
@@ -99,9 +104,10 @@ class AppUpdater @Inject constructor(
                             while (true) {
                                 val n = input.read(buf)
                                 if (n <= 0) break
+                                readTotal += n
+                                if (readTotal > maxApkBytes) error("Update APK exceeds size limit")
                                 output.write(buf, 0, n)
                                 apkBaos.write(buf, 0, n)
-                                readTotal += n
                                 if (total > 0L) {
                                     _state.value = UpdateState.Downloading(
                                         (readTotal.toFloat() / total.toFloat()).coerceIn(0f, 1f)
@@ -130,7 +136,18 @@ class AppUpdater @Inject constructor(
         )
     }
 
+    private fun isAllowedDownloadUrl(urlStr: String): Boolean {
+        val u = runCatching { URL(urlStr) }.getOrNull() ?: return false
+        if (!u.protocol.equals("https", ignoreCase = true)) return false
+        val host = u.host.lowercase()
+        return host == "github.com" ||
+            host == "objects.githubusercontent.com" ||
+            host == "release-assets.githubusercontent.com" ||
+            host.endsWith(".githubusercontent.com")
+    }
+
     private fun downloadBytes(urlStr: String, maxBytes: Int): ByteArray {
+        require(isAllowedDownloadUrl(urlStr)) { "Untrusted update download URL" }
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 15_000
