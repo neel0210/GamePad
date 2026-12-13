@@ -152,6 +152,8 @@ class HostDiscoveryManager(private val context: Context) {
     }
 
     fun stopDiscovery() {
+        subnetScanJob?.cancel()
+        subnetScanJob = null
         stopNsd()
     }
 

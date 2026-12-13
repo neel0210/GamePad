@@ -83,7 +83,8 @@ pub fn decode_hex<const N: usize>(hex: &str) -> Option<[u8; N]> {
         return None;
     }
     let mut out = [0u8; N];
-    for (i, chunk) in s.as_bytes().chunks_exact(2).enumerate() {
+    let (chunks, _) = s.as_bytes().as_chunks::<2>();
+    for (i, chunk) in chunks.iter().enumerate() {
         let hi = (chunk[0] as char).to_digit(16)? as u8;
         let lo = (chunk[1] as char).to_digit(16)? as u8;
         out[i] = (hi << 4) | lo;
@@ -176,16 +177,20 @@ impl HostConfig {
     pub fn set_windows_autostart(enable: bool) -> Result<(), String> {
         #[cfg(target_os = "windows")]
         {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
             let status = if enable {
                 let exe = std::env::current_exe().map_err(|e| e.to_string())?;
                 std::process::Command::new("reg")
                     .args(["add", key, "/v", "GamePadHost", "/t", "REG_SZ", "/d", &format!("\"{}\"", exe.display()), "/f"])
+                    .creation_flags(CREATE_NO_WINDOW)
                     .status()
                     .map_err(|e| e.to_string())?
             } else {
                 std::process::Command::new("reg")
                     .args(["delete", key, "/v", "GamePadHost", "/f"])
+                    .creation_flags(CREATE_NO_WINDOW)
                     .status()
                     .map_err(|e| e.to_string())?
             };

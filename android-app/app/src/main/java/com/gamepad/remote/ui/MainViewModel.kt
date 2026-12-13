@@ -149,23 +149,31 @@ class MainViewModel @Inject constructor(
     }
 
     fun setConsoleLayout(type: ConsoleLayoutType) {
-        _controllerProfile.value = _controllerProfile.value.copy(
+        val next = _controllerProfile.value.copy(
             consoleType = type,
             placements = ControllerLayoutEngine.defaultPlacements(type)
         )
+        _controllerProfile.value = next
+        saveLayoutConfig(next)
     }
 
     fun setLeftHanded(enabled: Boolean) {
-        _controllerProfile.value = _controllerProfile.value.copy(leftHanded = enabled)
+        val next = _controllerProfile.value.copy(leftHanded = enabled)
+        _controllerProfile.value = next
+        saveLayoutConfig(next)
     }
 
     fun setMirrored(enabled: Boolean) {
-        _controllerProfile.value = _controllerProfile.value.copy(mirrored = enabled)
+        val next = _controllerProfile.value.copy(mirrored = enabled)
+        _controllerProfile.value = next
+        saveLayoutConfig(next)
     }
 
     fun setDeadZone(dz: Float) {
         physicalMapper.deadZone = dz
-        _controllerProfile.value = _controllerProfile.value.copy(deadZone = dz)
+        val next = _controllerProfile.value.copy(deadZone = dz)
+        _controllerProfile.value = next
+        saveLayoutConfig(next)
     }
 
     fun moveControlPlacement(id: ControlElementId, xNorm: Float, yNorm: Float) {
@@ -403,20 +411,14 @@ class MainViewModel @Inject constructor(
 
     private fun handleRemoteDisconnect(reason: String) {
         RemoteSessionService.markDisconnected()
-        val intent = Intent(context, RemoteSessionService::class.java).apply {
-            action = RemoteSessionService.ACTION_STOP
-        }
-        runCatching { context.startService(intent) }
+        runCatching { context.stopService(Intent(context, RemoteSessionService::class.java)) }
         _connectionError.value = reason
     }
 
     fun disconnect() {
         RemoteSessionService.markDisconnected()
         sessionClient.stopSession(sendNotice = true)
-        val intent = Intent(context, RemoteSessionService::class.java).apply {
-            action = RemoteSessionService.ACTION_STOP
-        }
-        runCatching { context.startService(intent) }
+        runCatching { context.stopService(Intent(context, RemoteSessionService::class.java)) }
     }
 
     fun triggerHaptic(type: HapticType = HapticType.FACE) {
@@ -444,17 +446,36 @@ class MainViewModel @Inject constructor(
     fun setStickSensitivity(value: Float) = settingsRepository.update { it.copy(stickSensitivity = value.coerceIn(0.5f, 2.0f)) }
 
     private fun loadLayoutConfig(): ControllerProfileConfig {
-        val defaults = ControllerLayoutEngine.defaultPlacements(ConsoleLayoutType.SWITCH)
+        val savedType = layoutPrefs.getString("console_type", ConsoleLayoutType.SWITCH.name)
+        val consoleType = ConsoleLayoutType.entries.firstOrNull { it.name == savedType } ?: ConsoleLayoutType.SWITCH
+        val leftHanded = layoutPrefs.getBoolean("left_handed", false)
+        val mirrored = layoutPrefs.getBoolean("mirrored", false)
+        val deadZone = layoutPrefs.getFloat("dead_zone", 0.12f)
+        physicalMapper.deadZone = deadZone
+
+        val defaults = ControllerLayoutEngine.defaultPlacements(consoleType)
         val layoutVersion = layoutPrefs.getInt("layout_version", 1)
         if (layoutVersion < 2) {
             layoutPrefs.edit()
                 .putInt("layout_version", 2)
                 .remove("placements")
                 .apply()
-            return ControllerProfileConfig(consoleType = ConsoleLayoutType.SWITCH, placements = defaults)
+            return ControllerProfileConfig(
+                consoleType = consoleType,
+                leftHanded = leftHanded,
+                mirrored = mirrored,
+                deadZone = deadZone,
+                placements = defaults
+            )
         }
         val raw = layoutPrefs.getString("placements", null)
-            ?: return ControllerProfileConfig(consoleType = ConsoleLayoutType.SWITCH, placements = defaults)
+            ?: return ControllerProfileConfig(
+                consoleType = consoleType,
+                leftHanded = leftHanded,
+                mirrored = mirrored,
+                deadZone = deadZone,
+                placements = defaults
+            )
         val parsed = runCatching {
             val arr = JSONArray(raw)
             val map = mutableMapOf<ControlElementId, ControlPlacement>()
@@ -480,12 +501,22 @@ class MainViewModel @Inject constructor(
                 } ?: p
             }
         }.getOrDefault(defaults)
-        return ControllerProfileConfig(consoleType = ConsoleLayoutType.SWITCH, placements = parsed)
+        return ControllerProfileConfig(
+            consoleType = consoleType,
+            leftHanded = leftHanded,
+            mirrored = mirrored,
+            deadZone = deadZone,
+            placements = parsed
+        )
     }
 
     private fun saveLayoutConfig(cfg: ControllerProfileConfig) {
         layoutPrefs.edit()
             .putInt("layout_version", 2)
+            .putString("console_type", cfg.consoleType.name)
+            .putBoolean("left_handed", cfg.leftHanded)
+            .putBoolean("mirrored", cfg.mirrored)
+            .putFloat("dead_zone", cfg.deadZone)
             .putString("placements", encodePlacements(cfg.placements).toString())
             .apply()
     }

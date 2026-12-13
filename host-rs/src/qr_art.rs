@@ -76,9 +76,7 @@ fn paint_center_logo(pixels: &mut [egui::Color32], px_w: usize, c: f32, r_halo: 
             let dpad = ((-0.62 * r..=0.22 * r).contains(&x) && y.abs() <= 0.14 * r)
                 || ((-0.34 * r..=-0.06 * r).contains(&x) && y.abs() <= 0.42 * r);
             let button = dist(x, y, 0.52 * r, 0.0) <= 0.18 * r;
-            pixels[py * px_w + px] = if !in_tile {
-                egui::Color32::WHITE
-            } else if dpad {
+            pixels[py * px_w + px] = if !in_tile || dpad {
                 egui::Color32::WHITE
             } else if button {
                 ACCENT_RED_BRIGHT

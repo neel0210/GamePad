@@ -53,3 +53,6 @@ tmp/
 # Rust Host build
 host-rs/target/
 host-rs/dist/
+
+# Local build script
+/build.sh

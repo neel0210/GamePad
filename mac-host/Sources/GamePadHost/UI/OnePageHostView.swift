@@ -560,6 +560,9 @@ struct OnePageHostView: View {
     private func findConflict(for keyCode: UInt16, excludingRawBit: Int) -> String? {
         for (bit, assigned) in controller.activeKeyMap.bindings where bit != excludingRawBit && assigned == keyCode {
             if let btn = GamepadButton(rawValue: bit) { return btn.label }
+            if (25...28).contains(bit) {
+                return MapperTarget.rightStickDirection(bit).displayName
+            }
             return MapperTarget.leftStickDirection(bit).displayName
         }
         return nil
