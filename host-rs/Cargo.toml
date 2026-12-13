@@ -14,7 +14,7 @@ pakery-crypto = { version = "0.6.2", default-features = false, features = ["p256
 pakery-core = "0.6.2"
 p256 = "0.14"
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast", "zeroize"] }
-chacha20poly1305 = "0.10"
+chacha20poly1305 = "0.11"
 hkdf = "0.13"
 hmac = "0.13"
 sha2 = "0.11"
