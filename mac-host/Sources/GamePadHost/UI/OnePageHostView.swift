@@ -140,48 +140,24 @@ struct OnePageHostView: View {
     }
 
     private var accessibilityBanner: some View {
-        let missing = permissions.missingChecks
-        return SurfacePanel(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    StatusDotLabel(
-                        text: permissions.summaryText,
-                        dotColor: HostTheme.action
-                    )
-                    Spacer()
-                    Button("Fix Missing") { permissions.fixFirstMissing() }
-                        .buttonStyle(CleanActionButtonStyle(compact: true))
-                    Button(permissions.isRunningHardCheck ? "Checking…" : "Hard Check") {
-                        permissions.runHardCheck(interactive: true)
-                    }
-                    .buttonStyle(CleanSecondaryButtonStyle(compact: true))
-                    .disabled(permissions.isRunningHardCheck)
-                    Button("Reset TCC") { permissions.resetOldAccessibilityEntries() }
-                        .buttonStyle(CleanSecondaryButtonStyle(compact: true))
-                    Button("Details") {
-                        settingsInitialTab = .permissions
-                        showSettingsSheet = true
-                    }
-                    .buttonStyle(CleanSecondaryButtonStyle(compact: true))
+        let missing = permissions.shortMissingNames
+        let label = missing.isEmpty ? "Permissions check pending" : "Permissions needed: \(missing.joined(separator: ", "))"
+        return SurfacePanel(padding: 12) {
+            HStack(spacing: 10) {
+                StatusDotLabel(text: label, dotColor: HostTheme.action)
+                Spacer(minLength: 8)
+                Button("Grant Access") { permissions.fixFirstMissing() }
+                    .buttonStyle(CleanActionButtonStyle(compact: true))
+                Button(permissions.isRunningHardCheck ? "Checking…" : "Check") {
+                    permissions.runHardCheck(interactive: true)
                 }
-                if !missing.isEmpty {
-                    ForEach(missing) { item in
-                        HStack(spacing: 8) {
-                            Text("• \(item.title):")
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundColor(HostTheme.accentAmber)
-                            Text(item.detail)
-                                .font(.system(size: 11.5))
-                                .foregroundColor(HostTheme.textSecondary)
-                                .lineLimit(1)
-                            Spacer()
-                            if let fixLabel = item.fixLabel, let action = item.action {
-                                Button(fixLabel) { permissions.performFix(action) }
-                                    .buttonStyle(CleanSecondaryButtonStyle(compact: true))
-                            }
-                        }
-                    }
+                .buttonStyle(CleanSecondaryButtonStyle(compact: true))
+                .disabled(permissions.isRunningHardCheck)
+                Button("Settings") {
+                    settingsInitialTab = .permissions
+                    showSettingsSheet = true
                 }
+                .buttonStyle(CleanSecondaryButtonStyle(compact: true))
             }
         }
     }
@@ -218,7 +194,7 @@ struct OnePageHostView: View {
                     PinTilesView(pin: advertiser.currentPin)
 
                     let port = advertiser.listeningPort == 0 ? 47890 : advertiser.listeningPort
-                    Text("\(advertiser.lanIp):\(port) · Same Wi-Fi required")
+                    Text("\(advertiser.lanIp):\(String(port)) · Same Wi-Fi required")
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundColor(HostTheme.textSecondary)
 
@@ -489,8 +465,12 @@ struct OnePageHostView: View {
 
                 HStack(spacing: 8) {
                     let allReady = permissions.hardCheckReport.allPassed
+                    let missingCount = permissions.shortMissingNames.count
+                    let cardLabel = allReady
+                        ? (permissions.hardCheckReport.loopbackLatencyMs.map { String(format: "HID ready (%.0f ms)", $0) } ?? "HID ready")
+                        : "Missing \(missingCount) perm\(missingCount == 1 ? "" : "s")"
                     StatusDotLabel(
-                        text: permissions.summaryText,
+                        text: cardLabel,
                         dotColor: allReady ? HostTheme.statusGreen : HostTheme.action
                     )
                     Spacer()
@@ -500,12 +480,15 @@ struct OnePageHostView: View {
                             showSettingsSheet = true
                         }
                         .buttonStyle(CleanActionButtonStyle(compact: true))
+                    } else {
+                        Button("Test key") { controller.testInjectKey() }
+                            .buttonStyle(CleanSecondaryButtonStyle(compact: true))
+                        Button(permissions.isRunningHardCheck ? "…" : "Check") {
+                            permissions.runHardCheck(interactive: true)
+                        }
+                        .buttonStyle(CleanSecondaryButtonStyle(compact: true))
+                        .disabled(permissions.isRunningHardCheck)
                     }
-                    Button(permissions.isRunningHardCheck ? "…" : "Hard Check") {
-                        permissions.runHardCheck(interactive: true)
-                    }
-                    .buttonStyle(CleanSecondaryButtonStyle(compact: true))
-                    .disabled(permissions.isRunningHardCheck)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

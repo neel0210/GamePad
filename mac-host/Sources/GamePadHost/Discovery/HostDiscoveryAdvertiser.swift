@@ -65,6 +65,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     private var h2cTxSeq: UInt64 = 0
     private var udpSocketFd: Int32 = -1
     private var udpRunning = false
+    private var bonjourReadyState = false
     private var lastPeerAddrData: Data?
     private var lastHostName: String = Host.current().localizedName ?? "Mac"
     private let startTimeNs = DispatchTime.now().uptimeNanoseconds
@@ -219,21 +220,33 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                     let udpOk = self.isUdpBoundNow()
                     switch state {
                     case .ready:
+                        self.stateLock.lock()
+                        self.bonjourReadyState = true
+                        self.stateLock.unlock()
                         self.isBonjourAdvertising = true
                         self.listeningPort = listener.port?.rawValue ?? port
                         self.onNetworkHealthChanged?(true, udpOk, nil)
                     case .waiting(let err):
+                        self.stateLock.lock()
+                        self.bonjourReadyState = false
+                        self.stateLock.unlock()
                         self.isBonjourAdvertising = false
                         let desc = err.localizedDescription
                         let isDenied = desc.contains("65555") || desc.localizedCaseInsensitiveContains("policy") || desc.localizedCaseInsensitiveContains("not permitted")
                         let issue = isDenied
-                            ? "Local Network permission denied — enable GamePad Host in System Settings > Local Network"
+                            ? "Local Network permission denied — enable in System Settings"
                             : "Network listener waiting: \(desc)"
                         self.onNetworkHealthChanged?(false, udpOk, issue)
                     case .failed(let err):
+                        self.stateLock.lock()
+                        self.bonjourReadyState = false
+                        self.stateLock.unlock()
                         self.isBonjourAdvertising = false
                         self.onNetworkHealthChanged?(false, udpOk, "Bonjour/TCP listener failed: \(err.localizedDescription)")
                     case .cancelled:
+                        self.stateLock.lock()
+                        self.bonjourReadyState = false
+                        self.stateLock.unlock()
                         self.isBonjourAdvertising = false
                     default:
                         break
@@ -601,6 +614,13 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         })
     }
 
+    private func isBonjourReadyNow() -> Bool {
+        stateLock.lock()
+        let ok = bonjourReadyState
+        stateLock.unlock()
+        return ok
+    }
+
     private func isUdpBoundNow() -> Bool {
         stateLock.lock()
         let bound = udpRunning && udpSocketFd >= 0
@@ -612,7 +632,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         let fd = socket(AF_INET, SOCK_DGRAM, 0)
         guard fd >= 0 else {
             HostLogger.shared.log("UDP socket creation failed", level: .error)
-            onNetworkHealthChanged?(isBonjourAdvertising, false, "UDP socket creation failed (errno \(errno))")
+            onNetworkHealthChanged?(isBonjourReadyNow(), false, "UDP socket creation failed (errno \(errno))")
             return
         }
         var yes: Int32 = 1
@@ -638,15 +658,16 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
             let issue = errCode == EPERM
                 ? "Local Network permission denied for UDP port \(port)"
                 : "UDP port \(port) bind failed (errno \(errCode))"
-            onNetworkHealthChanged?(isBonjourAdvertising, false, issue)
+            onNetworkHealthChanged?(isBonjourReadyNow(), false, issue)
             return
         }
 
         stateLock.lock()
         udpSocketFd = fd
         udpRunning = true
+        let bonjourOk = bonjourReadyState
         stateLock.unlock()
-        onNetworkHealthChanged?(isBonjourAdvertising, true, nil)
+        onNetworkHealthChanged?(bonjourOk, true, nil)
 
         udpQueue.async { [weak self] in
             self?.udpReceiveLoop(fd: fd)
