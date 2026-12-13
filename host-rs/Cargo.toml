@@ -6,7 +6,7 @@ description = "Cross-platform native Rust host for GamePad Remote (Windows & mac
 license = "MIT"
 
 [dependencies]
-eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow"] }
 egui = { version = "0.31", default-features = false, features = ["default_fonts"] }
 qrcode = "0.14"
 pakery-spake2 = "0.6.2"
