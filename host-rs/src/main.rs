@@ -66,13 +66,6 @@ fn button_display_name(bit: u32) -> &'static str {
         .unwrap_or("Button")
 }
 
-fn spaced_pin(pin: &str) -> String {
-    pin.chars()
-        .map(|c| c.to_string())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SettingsTab {
     General,
@@ -411,88 +404,113 @@ impl eframe::App for GamePadHostApp {
             )
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    if let Some(ref err) = snap.last_error {
-                        card_frame().show(ui, |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                status_dot_label(ui, err, ACCENT_RED);
-                                if ui.add(outlined_button("Dismiss")).clicked() {
-                                    lock_shared(&self.shared).last_error = None;
+                    let outer_w = ui.available_width();
+                    let content_w = outer_w.min(960.0);
+                    let side_pad = ((outer_w - content_w) * 0.5).max(0.0);
+                    ui.horizontal(|ui| {
+                        if side_pad > 0.0 {
+                            ui.add_space(side_pad);
+                        }
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(content_w, 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(content_w);
+                                if let Some(ref err) = snap.last_error {
+                                    card_frame().show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.horizontal(|ui| {
+                                            status_dot_label(ui, err, ACCENT_RED);
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if ui.add(outlined_button("Dismiss")).clicked() {
+                                                    lock_shared(&self.shared).last_error = None;
+                                                }
+                                            });
+                                        });
+                                    });
+                                    ui.add_space(12.0);
                                 }
-                            });
-                        });
-                        ui.add_space(12.0);
-                    }
-                    self.show_update_banner(ui);
-                    if cfg!(target_os = "windows") && self.firewall_status == FirewallStatus::Blocked {
-                        self.show_firewall_banner(ui, snap.port);
-                    }
-                    if cfg!(target_os = "windows") && self.fg_elevated {
-                        self.show_elevated_banner(ui);
-                    }
-                    if cfg!(target_os = "macos") && !self.mac_perms.all_passed() {
-                        self.show_accessibility_banner(ui);
-                    }
+                                self.show_update_banner(ui);
+                                if cfg!(target_os = "windows") && self.firewall_status == FirewallStatus::Blocked {
+                                    self.show_firewall_banner(ui, snap.port);
+                                }
+                                if cfg!(target_os = "windows") && self.fg_elevated {
+                                    self.show_elevated_banner(ui);
+                                }
+                                if cfg!(target_os = "macos") && !self.mac_perms.all_passed() {
+                                    self.show_accessibility_banner(ui);
+                                }
 
-                    let avail_w = ui.available_width();
-                    let wide = avail_w >= 700.0;
-                    let gutter = 16.0;
+                                let avail_w = ui.available_width();
+                                let gutter = 16.0;
 
-                    if wide {
-                        let hero_w = ((avail_w - gutter) * 0.67).max(440.0);
-                        let phone_w = (avail_w - gutter - hero_w).max(210.0);
-                        ui.horizontal_top(|ui| {
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(hero_w, 0.0),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    ui.set_width(hero_w);
-                                    self.show_hero_card(ui, &snap);
-                                },
-                            );
-                            ui.add_space(gutter);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(phone_w, 0.0),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    ui.set_width(phone_w);
+                                self.show_hero_card(ui, &snap);
+
+                                ui.add_space(16.0);
+
+                                if avail_w >= 820.0 {
+                                    let col_w = ((avail_w - gutter * 2.0) / 3.0).max(240.0);
+                                    ui.horizontal_top(|ui| {
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(col_w, 0.0),
+                                            egui::Layout::top_down(egui::Align::Min),
+                                            |ui| {
+                                                ui.set_width(col_w);
+                                                self.show_phone_card(ui, &snap);
+                                            },
+                                        );
+                                        ui.add_space(gutter);
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(col_w, 0.0),
+                                            egui::Layout::top_down(egui::Align::Min),
+                                            |ui| {
+                                                ui.set_width(col_w);
+                                                self.show_this_pc_card(ui, &snap);
+                                            },
+                                        );
+                                        ui.add_space(gutter);
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(col_w, 0.0),
+                                            egui::Layout::top_down(egui::Align::Min),
+                                            |ui| {
+                                                ui.set_width(col_w);
+                                                self.show_controls_card(ui, &snap);
+                                            },
+                                        );
+                                    });
+                                } else if avail_w >= 540.0 {
                                     self.show_phone_card(ui, &snap);
-                                },
-                            );
-                        });
-                    } else {
-                        self.show_hero_card(ui, &snap);
-                        ui.add_space(14.0);
-                        self.show_phone_card(ui, &snap);
-                    }
-
-                    ui.add_space(16.0);
-
-                    if wide {
-                        let half_w = ((avail_w - gutter) / 2.0).max(260.0);
-                        ui.horizontal_top(|ui| {
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(half_w, 0.0),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    ui.set_width(half_w);
+                                    ui.add_space(14.0);
+                                    let half_w = ((avail_w - gutter) / 2.0).max(240.0);
+                                    ui.horizontal_top(|ui| {
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(half_w, 0.0),
+                                            egui::Layout::top_down(egui::Align::Min),
+                                            |ui| {
+                                                ui.set_width(half_w);
+                                                self.show_this_pc_card(ui, &snap);
+                                            },
+                                        );
+                                        ui.add_space(gutter);
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(half_w, 0.0),
+                                            egui::Layout::top_down(egui::Align::Min),
+                                            |ui| {
+                                                ui.set_width(half_w);
+                                                self.show_controls_card(ui, &snap);
+                                            },
+                                        );
+                                    });
+                                } else {
+                                    self.show_phone_card(ui, &snap);
+                                    ui.add_space(14.0);
                                     self.show_this_pc_card(ui, &snap);
-                                },
-                            );
-                            ui.add_space(gutter);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(half_w, 0.0),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    ui.set_width(half_w);
+                                    ui.add_space(14.0);
                                     self.show_controls_card(ui, &snap);
-                                },
-                            );
-                        });
-                    } else {
-                        self.show_this_pc_card(ui, &snap);
-                        ui.add_space(14.0);
-                        self.show_controls_card(ui, &snap);
-                    }
+                                }
+                            },
+                        );
+                    });
                 });
             });
 
@@ -518,22 +536,25 @@ impl GamePadHostApp {
             _ => return,
         };
         card_frame().show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
                 status_dot_label(ui, &msg, AMBER);
                 if let Some((url, sig_url)) = install_urls {
-                    let btn = egui::Button::new(
-                        egui::RichText::new("Install update").color(egui::Color32::WHITE),
-                    )
-                    .fill(ACCENT_RED)
-                    .corner_radius(8.0);
-                    if ui.add(btn).clicked() {
-                        updater::install_update(
-                            url,
-                            sig_url,
-                            Arc::clone(&self.update_state),
-                            Arc::clone(&self.shared),
-                        );
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let btn = egui::Button::new(
+                            egui::RichText::new("Install update").color(egui::Color32::WHITE),
+                        )
+                        .fill(ACCENT_RED)
+                        .corner_radius(8.0);
+                        if ui.add(btn).clicked() {
+                            updater::install_update(
+                                url,
+                                sig_url,
+                                Arc::clone(&self.update_state),
+                                Arc::clone(&self.shared),
+                            );
+                        }
+                    });
                 }
             });
         });
@@ -542,28 +563,31 @@ impl GamePadHostApp {
 
     fn show_firewall_banner(&mut self, ui: &mut egui::Ui, port: u16) {
         card_frame().show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
                 status_dot_label(
                     ui,
                     &format!("Windows Firewall is blocking UDP {port} on private network"),
                     ACCENT_RED,
                 );
-                let fix_label = if self.fixing_firewall { "Fixing..." } else { "Fix" };
-                let fix_btn = egui::Button::new(egui::RichText::new(fix_label).color(egui::Color32::WHITE))
-                    .fill(ACCENT_RED)
-                    .corner_radius(8.0);
-                if ui.add_enabled(!self.fixing_firewall, fix_btn).clicked() {
-                    self.fixing_firewall = true;
-                    let slot = Arc::clone(&self.firewall_result);
-                    let ctx_clone = ui.ctx().clone();
-                    std::thread::spawn(move || {
-                        let out = win_sys::fix_firewall(port).map(|()| win_sys::check_firewall());
-                        if let Ok(mut guard) = slot.lock() {
-                            *guard = Some(out);
-                        }
-                        ctx_clone.request_repaint();
-                    });
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let fix_label = if self.fixing_firewall { "Fixing..." } else { "Fix" };
+                    let fix_btn = egui::Button::new(egui::RichText::new(fix_label).color(egui::Color32::WHITE))
+                        .fill(ACCENT_RED)
+                        .corner_radius(8.0);
+                    if ui.add_enabled(!self.fixing_firewall, fix_btn).clicked() {
+                        self.fixing_firewall = true;
+                        let slot = Arc::clone(&self.firewall_result);
+                        let ctx_clone = ui.ctx().clone();
+                        std::thread::spawn(move || {
+                            let out = win_sys::fix_firewall(port).map(|()| win_sys::check_firewall());
+                            if let Ok(mut guard) = slot.lock() {
+                                *guard = Some(out);
+                            }
+                            ctx_clone.request_repaint();
+                        });
+                    }
+                });
             });
         });
         ui.add_space(12.0);
@@ -571,6 +595,7 @@ impl GamePadHostApp {
 
     fn show_elevated_banner(&self, ui: &mut egui::Ui) {
         card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
             status_dot_label(
                 ui,
                 "Foreground app runs as Administrator — input may not reach it",
@@ -642,51 +667,124 @@ impl GamePadHostApp {
     }
 
     fn show_qr_hero(&mut self, ui: &mut egui::Ui, snap: &FrameSnapshot) {
-        card_frame().show(ui, |ui| {
-            ui.set_min_height(282.0);
-            ui.vertical_centered(|ui| {
-                ui.add_space(6.0);
-                if let Some(tex) = &self.qr_texture {
-                    ui.image((tex.id(), egui::vec2(178.0, 178.0)));
-                }
-                ui.add_space(10.0);
-                ui.label(
-                    egui::RichText::new("Pair your phone")
-                        .size(18.0)
-                        .strong()
-                        .color(TEXT_PRIMARY),
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Scan QR in GamePad on Android · {}:{}",
-                        snap.lan_ip, snap.port
-                    ))
-                    .size(12.5)
-                    .color(TEXT_SECONDARY),
-                );
-                if !self.rendered_qr_uri.is_empty() {
-                    ui.add_space(6.0);
-                    let copied = self.qr_copied_until.is_some_and(|t| t > Instant::now());
-                    let copy_lbl = if copied { "Copied URI" } else { "Copy Pairing URI" };
-                    if ui.add(outlined_button(copy_lbl)).clicked() {
-                        ui.ctx().copy_text(self.rendered_qr_uri.clone());
-                        self.qr_copied_until = Some(Instant::now() + Duration::from_secs(2));
+        card_frame().inner_margin(24.0).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let stacked = ui.available_width() < 540.0;
+            let qr_box = |ui: &mut egui::Ui, tex: &egui::TextureHandle, sz: f32| {
+                egui::Frame::NONE
+                    .fill(egui::Color32::WHITE)
+                    .corner_radius(12.0)
+                    .inner_margin(8.0)
+                    .show(ui, |ui| {
+                        ui.image((tex.id(), egui::vec2(sz, sz)));
+                    });
+            };
+            if stacked {
+                ui.vertical_centered(|ui| {
+                    ui.spacing_mut().item_spacing.y = 10.0;
+                    if let Some(tex) = &self.qr_texture {
+                        qr_box(ui, tex, 168.0);
                     }
-                }
-                if snap.peer.is_some() {
-                    ui.add_space(8.0);
-                    if ui.add(outlined_button("Back to controller")).clicked() {
-                        self.force_pair_hero = false;
-                        lock_shared(&self.shared).pairing_open = false;
+                    ui.label(
+                        egui::RichText::new("Pair your phone")
+                            .size(20.0)
+                            .strong()
+                            .color(TEXT_PRIMARY),
+                    );
+                    ui.label(
+                        egui::RichText::new("Scan in GamePad on Android or enter PIN:")
+                            .size(12.5)
+                            .color(TEXT_SECONDARY),
+                    );
+                    render_pin_tiles(ui, &snap.pin);
+                    ui.label(
+                        egui::RichText::new(format!("{}:{} · Same Wi-Fi", snap.lan_ip, snap.port))
+                            .monospace()
+                            .size(12.0)
+                            .color(TEXT_SECONDARY),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.add(outlined_button("New PIN")).clicked() {
+                            lock_shared(&self.shared).rotate_pairing_secrets(
+                                true,
+                                Some("Opened pairing & rotated PIN/QR"),
+                            );
+                        }
+                        if !self.rendered_qr_uri.is_empty() {
+                            let copied = self.qr_copied_until.is_some_and(|t| t > Instant::now());
+                            let copy_lbl = if copied { "Copied URI" } else { "Copy Pairing URI" };
+                            if ui.add(outlined_button(copy_lbl)).clicked() {
+                                ui.ctx().copy_text(self.rendered_qr_uri.clone());
+                                self.qr_copied_until = Some(Instant::now() + Duration::from_secs(2));
+                            }
+                        }
+                        if snap.peer.is_some() && ui.add(outlined_button("Show controller")).clicked() {
+                            self.force_pair_hero = false;
+                            lock_shared(&self.shared).pairing_open = false;
+                        }
+                    });
+                });
+            } else {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 28.0;
+                    if let Some(tex) = &self.qr_texture {
+                        qr_box(ui, tex, 188.0);
                     }
-                }
-            });
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 10.0;
+                        ui.label(
+                            egui::RichText::new("Pair your phone")
+                                .size(21.0)
+                                .strong()
+                                .color(TEXT_PRIMARY),
+                        );
+                        ui.label(
+                            egui::RichText::new(
+                                "Open GamePad on Android and scan this code, or enter the PIN:",
+                            )
+                            .size(13.0)
+                            .color(TEXT_SECONDARY),
+                        );
+                        render_pin_tiles(ui, &snap.pin);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{}:{} · Same Wi-Fi required",
+                                snap.lan_ip, snap.port
+                            ))
+                            .monospace()
+                            .size(12.0)
+                            .color(TEXT_SECONDARY),
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            if ui.add(outlined_button("New PIN")).clicked() {
+                                lock_shared(&self.shared).rotate_pairing_secrets(
+                                    true,
+                                    Some("Opened pairing & rotated PIN/QR"),
+                                );
+                            }
+                            if !self.rendered_qr_uri.is_empty() {
+                                let copied = self.qr_copied_until.is_some_and(|t| t > Instant::now());
+                                let copy_lbl = if copied { "Copied URI" } else { "Copy Pairing URI" };
+                                if ui.add(outlined_button(copy_lbl)).clicked() {
+                                    ui.ctx().copy_text(self.rendered_qr_uri.clone());
+                                    self.qr_copied_until = Some(Instant::now() + Duration::from_secs(2));
+                                }
+                            }
+                            if snap.peer.is_some() && ui.add(outlined_button("Show controller")).clicked() {
+                                self.force_pair_hero = false;
+                                lock_shared(&self.shared).pairing_open = false;
+                            }
+                        });
+                    });
+                });
+            }
         });
     }
 
     fn show_controller_hero(&mut self, ui: &mut egui::Ui, snap: &FrameSnapshot) {
         card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.set_min_height(282.0);
             ui.vertical_centered(|ui| {
                 ui.add_space(6.0);
@@ -704,83 +802,39 @@ impl GamePadHostApp {
                         Some(clicked_bit)
                     };
                 }
-                ui.add_space(10.0);
+                ui.add_space(8.0);
+                hairline_separator(ui);
+                ui.add_space(8.0);
 
                 let up_str = format!("{:02}:{:02}", snap.uptime_secs / 60, snap.uptime_secs % 60);
-                let live_lbl = match snap.conn_status {
-                    ConnectionStatus::Connected => "Live",
-                    ConnectionStatus::Stale => "Quiet",
-                    ConnectionStatus::Disconnected => "Lost",
-                    ConnectionStatus::Waiting => "Waiting",
-                };
-                let status_line = if snap.mouse_active {
+                let live_lbl = if snap.mouse_active {
                     format!(
-                        "{live_lbl} · {} packets/s · Touch {:+},{:+} · {up_str}",
+                        "{}/s · Touch {:+},{:+} · {up_str}",
                         self.packets_per_sec, snap.mouse_dx, snap.mouse_dy
                     )
                 } else {
-                    format!("{live_lbl} · {} packets/s · {up_str}", self.packets_per_sec)
+                    format!("{}/s · {up_str}", self.packets_per_sec)
                 };
-                ui.label(egui::RichText::new(status_line).size(12.5).color(TEXT_SECONDARY));
-                ui.add_space(4.0);
-
-                if let Some(bit) = self.selected_btn {
-                    let b_name = button_display_name(bit);
-                    let cur = display_key_for_bit(bit, snap.keymap, &snap.custom_keys);
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Press any key for {b_name} (now {cur}) · Esc to cancel"
-                        ))
-                        .size(12.5)
-                        .strong()
-                        .color(ACCENT_RED),
-                    );
-                } else {
-                    ui.label(
-                        egui::RichText::new("Click any button to change its key")
-                            .size(12.5)
-                            .color(TEXT_SECONDARY),
-                    );
-                }
-            });
-        });
-    }
-
-    fn show_phone_card(&mut self, ui: &mut egui::Ui, snap: &FrameSnapshot) {
-        card_frame().show(ui, |ui| {
-            ui.set_min_height(282.0);
-            section_heading(ui, "Phone");
-            ui.add_space(10.0);
-            ui.vertical_centered(|ui| {
-                if let Some(tex) = &self.qr_texture {
-                    ui.image((tex.id(), egui::vec2(138.0, 138.0)));
-                }
-                ui.add_space(12.0);
-                ui.label(
-                    egui::RichText::new(spaced_pin(&snap.pin))
-                        .size(20.0)
-                        .monospace()
-                        .color(TEXT_PRIMARY),
-                );
-                ui.add_space(12.0);
-                ui.columns(2, |cols| {
-                    cols[0].vertical_centered(|ui| {
-                        if ui.add(outlined_button("New PIN").min_size(egui::vec2(92.0, 30.0))).clicked() {
-                            lock_shared(&self.shared).rotate_pairing_secrets(
-                                true,
-                                Some("Opened pairing & rotated PIN/QR"),
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(live_lbl).monospace().size(12.5).color(TEXT_SECONDARY));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if let Some(bit) = self.selected_btn {
+                            let b_name = button_display_name(bit);
+                            let cur = display_key_for_bit(bit, snap.keymap, &snap.custom_keys);
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Press key for {b_name} ({cur}) · Esc"
+                                ))
+                                .size(12.5)
+                                .strong()
+                                .color(ACCENT_RED),
                             );
-                            if snap.peer.is_some() {
-                                self.force_pair_hero = true;
-                            }
-                        }
-                    });
-                    cols[1].vertical_centered(|ui| {
-                        let disc_btn = outlined_button("Disconnect").min_size(egui::vec2(92.0, 30.0));
-                        if ui.add_enabled(snap.peer.is_some(), disc_btn).clicked() {
-                            crate::network::send_disconnect_notice(&self.shared);
-                            lock_shared(&self.shared).disconnect_session("Session disconnected");
-                            self.force_pair_hero = false;
+                        } else {
+                            ui.label(
+                                egui::RichText::new("Click any button to remap")
+                                    .size(12.5)
+                                    .color(TEXT_SECONDARY),
+                            );
                         }
                     });
                 });
@@ -788,8 +842,59 @@ impl GamePadHostApp {
         });
     }
 
+    fn show_phone_card(&mut self, ui: &mut egui::Ui, snap: &FrameSnapshot) {
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_min_height(152.0);
+            ui.horizontal(|ui| {
+                section_heading(ui, "Phone");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(peer) = &snap.peer {
+                        ui.label(
+                            egui::RichText::new(peer)
+                                .monospace()
+                                .size(11.5)
+                                .color(TEXT_SECONDARY),
+                        );
+                    }
+                });
+            });
+            ui.add_space(10.0);
+            render_pin_tiles(ui, &snap.pin);
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.add(outlined_button("New PIN")).clicked() {
+                    lock_shared(&self.shared).rotate_pairing_secrets(
+                        true,
+                        Some("Opened pairing & rotated PIN/QR"),
+                    );
+                    if snap.peer.is_some() {
+                        self.force_pair_hero = true;
+                    }
+                }
+                if snap.peer.is_some() {
+                    let qr_lbl = if self.force_pair_hero { "Hide QR" } else { "Show QR" };
+                    if ui.add(outlined_button(qr_lbl)).clicked() {
+                        self.force_pair_hero = !self.force_pair_hero;
+                        lock_shared(&self.shared).pairing_open = self.force_pair_hero;
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let disc_btn = outlined_button("Disconnect");
+                    if ui.add_enabled(snap.peer.is_some(), disc_btn).clicked() {
+                        crate::network::send_disconnect_notice(&self.shared);
+                        lock_shared(&self.shared).disconnect_session("Session disconnected");
+                        self.force_pair_hero = false;
+                    }
+                });
+            });
+        });
+    }
+
     fn show_this_pc_card(&mut self, ui: &mut egui::Ui, snap: &FrameSnapshot) {
         card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_min_height(152.0);
             section_heading(ui, "This PC");
             ui.add_space(10.0);
 
@@ -890,6 +995,8 @@ impl GamePadHostApp {
 
     fn show_controls_card(&mut self, ui: &mut egui::Ui, snap: &FrameSnapshot) {
         card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_min_height(152.0);
             section_heading(ui, "Controls");
             ui.add_space(10.0);
 
@@ -978,14 +1085,17 @@ impl GamePadHostApp {
         let update_snap = self.update_state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let has_update = matches!(update_snap, updater::UpdateState::Available { .. });
 
+        let screen = ctx.screen_rect().size();
+        let win_w = (screen.x - 32.0).clamp(360.0, 640.0);
+        let win_h = (screen.y - 32.0).clamp(320.0, 460.0);
         egui::Window::new("Settings")
             .open(&mut open)
             .title_bar(false)
             .collapsible(false)
             .resizable(true)
-            .default_size([640.0, 460.0])
-            .min_width(560.0)
-            .min_height(380.0)
+            .default_size([win_w, win_h])
+            .min_width(360.0_f32.min(win_w))
+            .min_height(320.0_f32.min(win_h))
             .frame(
                 egui::Frame::window(&ctx.style())
                     .fill(BG_DEEP)
@@ -1556,11 +1666,7 @@ fn main() -> eframe::Result<()> {
         "GamePad Host",
         options,
         Box::new(move |cc| {
-            let mut visuals = egui::Visuals::light();
-            visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(8);
-            visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(8);
-            visuals.widgets.active.corner_radius = egui::CornerRadius::same(8);
-            cc.egui_ctx.set_visuals(visuals);
+            configure_native_style(&cc.egui_ctx);
             lock_shared(&shared).ui_ctx = Some(cc.egui_ctx.clone());
             Ok(Box::new(GamePadHostApp::new(shared)))
         }),
