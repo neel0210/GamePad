@@ -441,8 +441,23 @@ pub fn start_servers(shared: Arc<Mutex<SharedHostState>>) {
     let port = lock_shared(&shared).port;
     let usb_shared = Arc::clone(&shared);
     thread::spawn(move || {
-        if let Ok(msg) = setup_adb_usb_bridge(port) {
-            lock_shared(&usb_shared).push_log(msg);
+        let mut bridged_logged = false;
+        loop {
+            let connected = lock_shared(&usb_shared).session.is_some();
+            if !connected {
+                match setup_adb_usb_bridge(port) {
+                    Ok(msg) => {
+                        if !bridged_logged {
+                            bridged_logged = true;
+                            lock_shared(&usb_shared).push_log(msg);
+                        }
+                    }
+                    Err(_) => {
+                        bridged_logged = false;
+                    }
+                }
+            }
+            thread::sleep(Duration::from_secs(5));
         }
     });
 
@@ -930,39 +945,41 @@ fn handle_pake_pairing(
     let (k_c2h, k_h2c) = derive_directional_keys(&root_psk, &client_nonce, &host_nonce);
     let dev_id_hex = encode_hex(&device_id_bytes);
 
+    {
+        let mut st = lock_shared(shared);
+        let now = Instant::now();
+        let resolved_name = device_name.unwrap_or_else(|| format!("Android ({peer})"));
+        st.global_limiter.reset();
+        st.trusted_devices.retain(|d| d.device_id != dev_id_hex);
+        st.trusted_devices.push(TrustedDeviceRecord {
+            device_id: dev_id_hex.clone(),
+            name: resolved_name.clone(),
+            root_psk_hex: encode_hex(&*root_psk),
+            last_ip: peer.to_string(),
+        });
+        st.save_trusted_store();
+        st.rotate_pairing_secrets(false, None);
+        activate_session_Locked(
+            &mut st,
+            ActiveSession {
+                device_id: dev_id_hex.clone(),
+                device_name: resolved_name.clone(),
+                peer_ip: peer.to_string(),
+                k_c2h,
+                k_h2c,
+                h2c_tx_seq: 0,
+                replay: ReplayWindow::default(),
+            },
+            now,
+        );
+        st.save_to_config();
+        st.push_log(format!("Paired with {resolved_name} ({peer})"));
+    }
+
     let mut extra = Vec::with_capacity(16 + cb_mac.len());
     extra.extend_from_slice(&host_id);
     extra.extend_from_slice(&cb_mac);
     send_pair_result(stream, 0, &extra);
-
-    let mut st = lock_shared(shared);
-    let now = Instant::now();
-    let resolved_name = device_name.unwrap_or_else(|| format!("Android ({peer})"));
-    st.global_limiter.reset();
-    st.trusted_devices.retain(|d| d.device_id != dev_id_hex);
-    st.trusted_devices.push(TrustedDeviceRecord {
-        device_id: dev_id_hex.clone(),
-        name: resolved_name.clone(),
-        root_psk_hex: encode_hex(&*root_psk),
-        last_ip: peer.to_string(),
-    });
-    st.save_trusted_store();
-    st.rotate_pairing_secrets(false, None);
-    activate_session_Locked(
-        &mut st,
-        ActiveSession {
-            device_id: dev_id_hex.clone(),
-            device_name: resolved_name.clone(),
-            peer_ip: peer.to_string(),
-            k_c2h,
-            k_h2c,
-            h2c_tx_seq: 0,
-            replay: ReplayWindow::default(),
-        },
-        now,
-    );
-    st.save_to_config();
-    st.push_log(format!("Paired with {resolved_name} ({peer})"));
 }
 
 fn handle_reauth(
@@ -1045,36 +1062,38 @@ fn handle_reauth(
     }
 
     let (k_c2h, k_h2c) = derive_directional_keys(&root_psk, &client_nonce, &host_nonce);
+    {
+        let mut st = lock_shared(shared);
+        let now = Instant::now();
+        let resolved_name = device_name.unwrap_or(saved_name);
+        if let Some(rec) = st.trusted_devices.iter_mut().find(|d| d.device_id == dev_id_hex) {
+            rec.last_ip = peer.to_string();
+            rec.name = resolved_name.clone();
+        }
+        st.save_trusted_store();
+        st.pairing_open = false;
+        activate_session_Locked(
+            &mut st,
+            ActiveSession {
+                device_id: dev_id_hex,
+                device_name: resolved_name.clone(),
+                peer_ip: peer.to_string(),
+                k_c2h,
+                k_h2c,
+                h2c_tx_seq: 0,
+                replay: ReplayWindow::default(),
+            },
+            now,
+        );
+        st.save_to_config();
+        st.push_log(format!("Reconnected session with {resolved_name} ({peer})"));
+    }
+
     let ack = hmac_sha256_3(&root_psk, b"gamepad-v2-reauth-ack", &client_nonce, &host_nonce, &[]);
     let mut extra = Vec::with_capacity(48);
     extra.extend_from_slice(&host_id);
     extra.extend_from_slice(&ack);
     send_pair_result(stream, 0, &extra);
-
-    let mut st = lock_shared(shared);
-    let now = Instant::now();
-    let resolved_name = device_name.unwrap_or(saved_name);
-    if let Some(rec) = st.trusted_devices.iter_mut().find(|d| d.device_id == dev_id_hex) {
-        rec.last_ip = peer.to_string();
-        rec.name = resolved_name.clone();
-    }
-    st.save_trusted_store();
-    st.pairing_open = false;
-    activate_session_Locked(
-        &mut st,
-        ActiveSession {
-            device_id: dev_id_hex,
-            device_name: resolved_name.clone(),
-            peer_ip: peer.to_string(),
-            k_c2h,
-            k_h2c,
-            h2c_tx_seq: 0,
-            replay: ReplayWindow::default(),
-        },
-        now,
-    );
-    st.save_to_config();
-    st.push_log(format!("Reconnected session with {resolved_name} ({peer})"));
 }
 
 #[allow(non_snake_case)]
