@@ -90,7 +90,25 @@ public final class HostController: ObservableObject {
         wireNetworkCallbacks()
         permissions.onAccessibilityGranted = { [weak self] in
             guard let self else { return }
+            self.inputInjector.resetEventSource()
             self.inputInjector.isAuthenticatedSessionActive = (self.connectedDeviceId != nil)
+        }
+        permissions.onAllPermissionsReady = { [weak self] in
+            guard let self else { return }
+            self.inputInjector.resetEventSource()
+            DispatchQueue.main.async {
+                if let err = self.lastError,
+                   err.contains("Accessibility") || err.contains("Post Event") || err.contains("Secure Keyboard") {
+                    self.lastError = nil
+                }
+            }
+        }
+        inputInjector.onInjectionBlocked = { [weak self] reason in
+            guard let self else { return }
+            DispatchQueue.main.async {
+                self.lastError = reason
+            }
+            self.permissions.refresh(logResult: false, runHardProbe: true)
         }
         termObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
@@ -133,6 +151,7 @@ public final class HostController: ObservableObject {
             self.refreshPairedDevices()
             self.inputInjector.isAuthenticatedSessionActive = true
             self.powerLogin.setConnected(true)
+            self.permissions.refresh(logResult: true, runHardProbe: true)
             DispatchQueue.main.async {
                 let now = Date()
                 let defPort = self.advertiser.listeningPort == 0 ? 47890 : self.advertiser.listeningPort
@@ -238,6 +257,9 @@ public final class HostController: ObservableObject {
                     HostLogger.shared.log("Rejected packet from \(peerIp) — pair or reconnect", level: .warn)
                 }
             }
+        }
+        advertiser.onNetworkHealthChanged = { [weak self] bonjourReady, udpBound, issue in
+            self?.permissions.updateNetworkHealth(bonjourReady: bonjourReady, udpBound: udpBound, issue: issue)
         }
     }
 
