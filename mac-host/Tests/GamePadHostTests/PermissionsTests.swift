@@ -18,11 +18,29 @@ final class PermissionsTests: XCTestCase {
         XCTAssertFalse(report.allPassed)
         XCTAssertEqual(report.checks.count, 6)
         XCTAssertTrue(report.missingTitles.contains("Accessibility"))
-        XCTAssertTrue(report.missingTitles.contains("Post Event (HID Injection)"))
+        XCTAssertTrue(report.missingTitles.contains("HID Event Injection"))
         XCTAssertTrue(report.missingTitles.contains("Input Monitoring"))
         XCTAssertTrue(report.missingTitles.contains("Local Network"))
         XCTAssertTrue(report.missingTitles.contains("Secure Keyboard Entry"))
-        XCTAssertTrue(report.missingTitles.contains("HID Pipeline (Hard Check)"))
+        XCTAssertTrue(report.missingTitles.contains("Live HID Pipeline (Hard Check)"))
+    }
+
+    func testHardCheckReportFlagsRelaunchWhenPostEventCachedFalse() {
+        let report = PermissionsManager.buildReport(
+            ax: true,
+            post: false,
+            listen: true,
+            secure: false,
+            bonjourReady: true,
+            udpBound: true,
+            localNetworkIssue: nil,
+            loopbackVerified: false,
+            loopbackLatencyMs: nil,
+            loopbackDetail: "Relaunch app"
+        )
+        XCTAssertFalse(report.allPassed)
+        let postItem = report.checks.first { $0.id == "post_event" }
+        XCTAssertEqual(postItem?.action, .relaunchApp)
     }
 
     func testHardCheckReportFailsWhenLoopbackFailsDespiteTccGrants() {
@@ -39,7 +57,7 @@ final class PermissionsTests: XCTestCase {
             loopbackDetail: "Posted HID event was dropped"
         )
         XCTAssertFalse(report.allPassed)
-        XCTAssertEqual(report.missingTitles, ["HID Pipeline (Hard Check)"])
+        XCTAssertEqual(report.missingTitles, ["Live HID Pipeline (Hard Check)"])
     }
 
     func testHardCheckReportPassesOnlyWhenAllChecksAndLoopbackPass() {
