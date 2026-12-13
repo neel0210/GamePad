@@ -45,4 +45,11 @@ class AppUpdaterTest {
         assertFalse(AppUpdater.allowReleaseVersion("v0.9", "0.10"))
         assertTrue(AppUpdater.allowReleaseVersion("latest", "0.10"))
     }
+
+    @Test
+    fun compareVersions_detectsOlderAndNewerPeers() {
+        assertEquals(-1, AppUpdater.compareVersions("0.19", "0.21"))
+        assertEquals(1, AppUpdater.compareVersions("0.22", "0.21"))
+        assertEquals(0, AppUpdater.compareVersions("v0.21", "0.21"))
+    }
 }

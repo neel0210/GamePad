@@ -26,6 +26,7 @@ public enum ControlMsg {
     public static let sessionFinish: UInt8 = 0x0A
     public static let disconnect: UInt8 = 0x0C
     public static let clipboardSync: UInt8 = 0x0E
+    public static let versionInfo: UInt8 = 0x0F
 }
 
 public enum InputMsg {

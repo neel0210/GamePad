@@ -29,7 +29,9 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     public var onClipboardSync: ((String) -> Void)?
     public var onPeerDisconnected: (() -> Void)?
     public var onDecryptError: ((String) -> Void)?
+    public var onPeerVersion: ((String) -> Void)?
     public var onNetworkHealthChanged: ((_ bonjourReady: Bool, _ udpBound: Bool, _ issue: String?) -> Void)?
+    public var localAppVersion: String = "0.21"
 
     public override init() {
         super.init()
@@ -752,37 +754,57 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                 if payload.count <= Self.maxClipboardBytes, let text = String(data: payload, encoding: .utf8) {
                     onClipboardSync?(text)
                 }
+            } else if hdr.channel == .control && hdr.msgType == ControlMsg.versionInfo && !payload.isEmpty && payload.count <= 32 {
+                if let peerVer = String(data: payload, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !peerVer.isEmpty {
+                    onPeerVersion?(peerVer)
+                }
+                if let kOut, let replyPayload = localAppVersion.data(using: .utf8), !replyPayload.isEmpty {
+                    let ts = (DispatchTime.now().uptimeNanoseconds - startTimeNs) / 1000
+                    sendEncryptedUdpControl(msgType: ControlMsg.versionInfo, payload: replyPayload, ts: ts, to: &srcAddr, len: srcLen, fd: fd, key: kOut)
+                }
             } else if hdr.channel == .control && hdr.msgType == ControlMsg.clockSyncPing && payload.count >= 8 {
                 onClockPing?(peerIp, peerPort)
                 guard let kOut else { continue }
                 let t1: UInt64 = payload.readBigEndian(at: 0)
                 let t2 = (DispatchTime.now().uptimeNanoseconds - startTimeNs) / 1000
                 let t3 = (DispatchTime.now().uptimeNanoseconds - startTimeNs) / 1000
-                stateLock.lock()
-                h2cTxSeq &+= 1
-                let seq = h2cTxSeq
-                stateLock.unlock()
-
                 let pong = ClockSyncPong(t1: t1, t2: t2, t3: t3).encode()
-                let pongHdr = PacketHeader(
-                    channel: .control,
-                    msgType: ControlMsg.clockSyncPong,
-                    flags: ProtocolConstants.flagEncrypted,
-                    sequence: seq,
-                    timestampUs: t3,
-                    payloadLen: UInt16(pong.count)
-                ).encode()
-                var wire = Data(capacity: 64)
-                wire.append(pongHdr)
-                if let txNonce = try? CryptoEngine.buildNonce(direction: .macToPhone, sequence: seq),
-                   let sealed = try? CryptoEngine.encrypt(key: kOut, nonce: txNonce, plaintext: pong, aad: pongHdr) {
-                    wire.append(sealed)
-                    _ = wire.withUnsafeBytes { raw in
-                        withUnsafePointer(to: &srcAddr) { saPtr in
-                            saPtr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                                sendto(fd, raw.baseAddress, wire.count, 0, sa, srcLen)
-                            }
-                        }
+                sendEncryptedUdpControl(msgType: ControlMsg.clockSyncPong, payload: pong, ts: t3, to: &srcAddr, len: srcLen, fd: fd, key: kOut)
+            }
+        }
+    }
+
+    private func sendEncryptedUdpControl(
+        msgType: UInt8,
+        payload: Data,
+        ts: UInt64,
+        to srcAddr: inout sockaddr_storage,
+        len srcLen: socklen_t,
+        fd: Int32,
+        key: SymmetricKey
+    ) {
+        stateLock.lock()
+        h2cTxSeq &+= 1
+        let seq = h2cTxSeq
+        stateLock.unlock()
+        let hdr = PacketHeader(
+            channel: .control,
+            msgType: msgType,
+            flags: ProtocolConstants.flagEncrypted,
+            sequence: seq,
+            timestampUs: ts,
+            payloadLen: UInt16(payload.count)
+        ).encode()
+        var wire = Data(capacity: ProtocolConstants.headerSize + payload.count + ProtocolConstants.aeadTagSize)
+        wire.append(hdr)
+        if let txNonce = try? CryptoEngine.buildNonce(direction: .macToPhone, sequence: seq),
+           let sealed = try? CryptoEngine.encrypt(key: key, nonce: txNonce, plaintext: payload, aad: hdr) {
+            wire.append(sealed)
+            _ = wire.withUnsafeBytes { raw in
+                withUnsafePointer(to: &srcAddr) { saPtr in
+                    saPtr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                        sendto(fd, raw.baseAddress, wire.count, 0, sa, srcLen)
                     }
                 }
             }

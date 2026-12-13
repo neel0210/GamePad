@@ -9,6 +9,12 @@ public enum ConnectionHealth: String {
     case disconnected = "Lost"
 }
 
+public struct PeerVersionNotice: Equatable, Sendable {
+    public let hostVersion: String
+    public let remoteVersion: String
+    public let hostIsOlder: Bool
+}
+
 @available(macOS 13.0, *)
 public final class HostController: ObservableObject {
     @Published public private(set) var isRunning = false
@@ -29,6 +35,7 @@ public final class HostController: ObservableObject {
     @Published public private(set) var lastMouseAt: Date?
     @Published public private(set) var pairedDevices: [TrustedDevice] = []
     @Published public var lastError: String?
+    @Published public var peerVersionNotice: PeerVersionNotice?
     @Published public var clipboardSyncEnabled: Bool = UserDefaults.standard.bool(forKey: "gamepad.clipboard.optin") {
         didSet {
             UserDefaults.standard.set(clipboardSyncEnabled, forKey: "gamepad.clipboard.optin")
@@ -84,6 +91,7 @@ public final class HostController: ObservableObject {
     public init() {
         inputInjector.activeProfile = activeKeyMap
         inputInjector.isAuthenticatedSessionActive = false
+        advertiser.localAppVersion = updater.currentVersion
         refreshPairedDevices()
         installEmergencyHotkey()
         startHealthTimer()
@@ -261,6 +269,23 @@ public final class HostController: ObservableObject {
         advertiser.onNetworkHealthChanged = { [weak self] bonjourReady, udpBound, issue in
             self?.permissions.updateNetworkHealth(bonjourReady: bonjourReady, udpBound: udpBound, issue: issue)
         }
+        advertiser.onPeerVersion = { [weak self] remoteVer in
+            guard let self else { return }
+            let hostVer = self.updater.currentVersion
+            guard let cmp = AppUpdater.compareVersions(hostVer, remoteVer) else { return }
+            DispatchQueue.main.async {
+                if cmp < 0 {
+                    self.peerVersionNotice = PeerVersionNotice(hostVersion: hostVer, remoteVersion: remoteVer, hostIsOlder: true)
+                    HostLogger.shared.log("Host v\(hostVer) is older than Remote v\(remoteVer) — checking for update", level: .warn)
+                    self.updater.checkForUpdates()
+                } else if cmp > 0 {
+                    self.peerVersionNotice = PeerVersionNotice(hostVersion: hostVer, remoteVersion: remoteVer, hostIsOlder: false)
+                    HostLogger.shared.log("Remote v\(remoteVer) is older than Host v\(hostVer) — update Android Remote", level: .warn)
+                } else {
+                    self.peerVersionNotice = nil
+                }
+            }
+        }
     }
 
     public func resetDecryptErrors() {
@@ -348,6 +373,7 @@ public final class HostController: ObservableObject {
             self.lastMouseDx = 0
             self.lastMouseDy = 0
             self.lastMouseAt = nil
+            self.peerVersionNotice = nil
             self.timedOutLogged = false
             self.unpairedWarned = false
         }
@@ -372,6 +398,7 @@ public final class HostController: ObservableObject {
             self.uptimeSeconds = 0
             self.lastButtons = 0
             self.lastGamepad = GamepadState()
+            self.peerVersionNotice = nil
             self.timedOutLogged = false
             self.unpairedWarned = false
         }
@@ -482,6 +509,7 @@ public final class HostController: ObservableObject {
                 self.lastPacketAt = nil
                 self.packetsPerSecond = 0
                 self.uptimeSeconds = 0
+                self.peerVersionNotice = nil
             }
             HostLogger.shared.log("GamePad Host stopped")
         }

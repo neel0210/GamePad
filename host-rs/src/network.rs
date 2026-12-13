@@ -22,6 +22,7 @@ use crate::protocol::{
     INPUT_GAMEPAD_STATE, INPUT_MOUSE_EVENT, MSG_CLIPBOARD_SYNC, MSG_CLOCK_SYNC_PING,
     MSG_CLOCK_SYNC_PONG, MSG_DISCONNECT, MSG_PAIR_CHALLENGE, MSG_PAIR_REQUEST, MSG_PAIR_RESULT,
     MSG_PAIR_VERIFY, MSG_SESSION_CHALLENGE, MSG_SESSION_FINISH, MSG_SESSION_HELLO,
+    MSG_VERSION_INFO,
 };
 
 const PAIRING_TTL_SECS: u64 = 300;
@@ -112,6 +113,7 @@ pub struct SharedHostState {
     pub connected_peer: Option<String>,
     pub connected_device_id: Option<String>,
     pub connected_device_name: Option<String>,
+    pub peer_version: Option<String>,
     pub connected_port: Option<u16>,
     pub last_peer_addr: Option<SocketAddr>,
     pub ui_ctx: Option<eframe::egui::Context>,
@@ -179,6 +181,7 @@ impl SharedHostState {
             connected_device_id: None,
             connected_port: None,
             connected_device_name: None,
+            peer_version: None,
             last_peer_addr: None,
             ui_ctx: None,
             paired_at: None,
@@ -304,6 +307,7 @@ impl SharedHostState {
         self.connected_peer = None;
         self.connected_device_id = None;
         self.connected_device_name = None;
+        self.peer_version = None;
         self.connected_port = None;
         self.last_peer_addr = None;
         self.paired_at = None;
@@ -930,6 +934,44 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
                     st.latest_clipboard = Some(text.to_string());
                     st.record_packet(addr, len);
                     st.push_log(format!("Synced {} chars to clipboard", text.len()));
+                }
+            }
+        } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_VERSION_INFO && !payload.is_empty() && payload.len() <= 32 {
+            if let Ok(ver_str) = std::str::from_utf8(&payload) {
+                let clean = ver_str.trim().to_string();
+                if !clean.is_empty() {
+                    let (k_h2c_opt, seq_opt) = {
+                        let mut st = lock_shared(&shared);
+                        st.peer_version = Some(clean);
+                        let res = if let Some(sess) = st.session.as_mut() {
+                            sess.h2c_tx_seq = sess.h2c_tx_seq.wrapping_add(1);
+                            (Some(*sess.k_h2c), Some(sess.h2c_tx_seq))
+                        } else {
+                            (None, None)
+                        };
+                        st.notify_ui();
+                        res
+                    };
+                    if let (Some(k_h2c), Some(seq)) = (k_h2c_opt, seq_opt) {
+                        let host_ver = crate::updater::current_app_version().as_bytes();
+                        let ts = start_instant.elapsed().as_micros() as u64;
+                        let reply_hdr = PacketHeader {
+                            channel: CH_CONTROL,
+                            msg_type: MSG_VERSION_INFO,
+                            flags: FLAG_ENCRYPTED,
+                            sequence: seq,
+                            timestamp_us: ts,
+                            payload_len: host_ver.len() as u16,
+                        }
+                        .encode();
+                        let tx_nonce = build_nonce(DIR_HOST_TO_CLIENT, seq);
+                        if let Ok(ct) = encrypt(&k_h2c, &tx_nonce, host_ver, &reply_hdr) {
+                            let mut wire = Vec::with_capacity(HEADER_SIZE + ct.len());
+                            wire.extend_from_slice(&reply_hdr);
+                            wire.extend_from_slice(&ct);
+                            let _ = sock.send_to(&wire, addr);
+                        }
+                    }
                 }
             }
         } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_CLOCK_SYNC_PING && payload.len() >= 8 {

@@ -69,6 +69,10 @@ struct OnePageHostView: View {
                 }
                 UpdateBannerView(updater: controller.updater)
 
+                if let peerNotice = controller.peerVersionNotice {
+                    peerVersionBanner(peerNotice)
+                }
+
                 if !permissions.hardCheckReport.allPassed {
                     accessibilityBanner
                 }
@@ -136,6 +140,30 @@ struct OnePageHostView: View {
             .buttonStyle(CleanSecondaryButtonStyle())
             .help("Settings")
             .accessibilityLabel("Settings")
+        }
+    }
+
+    @ViewBuilder
+    private func peerVersionBanner(_ notice: PeerVersionNotice) -> some View {
+        let msg = notice.hostIsOlder
+            ? "Host v\(notice.hostVersion) is older than Remote v\(notice.remoteVersion) — update GamePad Host"
+            : "Android Remote v\(notice.remoteVersion) is older than Host v\(notice.hostVersion) — update phone app"
+        SurfacePanel(padding: 12) {
+            HStack(spacing: 10) {
+                StatusDotLabel(text: msg, dotColor: HostTheme.accentAmber)
+                Spacer(minLength: 8)
+                if notice.hostIsOlder {
+                    if case .available(_, _, let url, let sigUrl) = controller.updater.status {
+                        Button("Install Update") { controller.updater.downloadAndInstall(from: url, sigUrl: sigUrl) }
+                            .buttonStyle(CleanActionButtonStyle(compact: true))
+                    } else {
+                        Button("Check Update") { controller.updater.checkForUpdates() }
+                            .buttonStyle(CleanActionButtonStyle(compact: true))
+                    }
+                }
+                Button("Dismiss") { controller.peerVersionNotice = nil }
+                    .buttonStyle(CleanSecondaryButtonStyle(compact: true))
+            }
         }
     }
 

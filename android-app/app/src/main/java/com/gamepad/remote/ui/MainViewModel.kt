@@ -106,6 +106,15 @@ class MainViewModel @Inject constructor(
     )
     val activeGameProfile: StateFlow<GameProfile?> = _activeGameProfile.asStateFlow()
 
+    data class PeerVersionNotice(
+        val localVersion: String,
+        val peerVersion: String,
+        val localIsOlder: Boolean
+    )
+
+    private val _peerVersionNotice = MutableStateFlow<PeerVersionNotice?>(null)
+    val peerVersionNotice: StateFlow<PeerVersionNotice?> = _peerVersionNotice.asStateFlow()
+
     private val _trustedHosts = MutableStateFlow(trustedHostStore.getTrustedHosts())
     val trustedHosts: StateFlow<List<TrustedHost>> = _trustedHosts.asStateFlow()
 
@@ -113,8 +122,12 @@ class MainViewModel @Inject constructor(
     val connectionError: StateFlow<String?> = _connectionError.asStateFlow()
 
     init {
+        sessionClient.localAppVersion = appUpdater.currentVersionName()
         sessionClient.onHostDisconnected = { reason ->
             handleRemoteDisconnect(reason)
+        }
+        sessionClient.onHostVersionReceived = { hostVer ->
+            handleHostVersion(hostVer)
         }
         physicalMapper.onStateChanged = { state ->
             if (connectionState.value == ConnectionState.CONNECTED) {
@@ -147,6 +160,23 @@ class MainViewModel @Inject constructor(
 
     fun clearConnectionError() {
         _connectionError.value = null
+    }
+
+    fun dismissPeerVersionNotice() {
+        _peerVersionNotice.value = null
+    }
+
+    private fun handleHostVersion(hostVer: String) {
+        val localVer = appUpdater.currentVersionName()
+        val cmp = AppUpdater.compareVersions(localVer, hostVer) ?: return
+        if (cmp < 0) {
+            _peerVersionNotice.value = PeerVersionNotice(localVer, hostVer, localIsOlder = true)
+            checkForUpdates()
+        } else if (cmp > 0) {
+            _peerVersionNotice.value = PeerVersionNotice(localVer, hostVer, localIsOlder = false)
+        } else {
+            _peerVersionNotice.value = null
+        }
     }
 
     fun setConsoleLayout(type: ConsoleLayoutType) {
@@ -412,12 +442,14 @@ class MainViewModel @Inject constructor(
 
     private fun handleRemoteDisconnect(reason: String) {
         RemoteSessionService.markDisconnected()
+        _peerVersionNotice.value = null
         runCatching { context.stopService(Intent(context, RemoteSessionService::class.java)) }
         _connectionError.value = reason
     }
 
     fun disconnect() {
         RemoteSessionService.markDisconnected()
+        _peerVersionNotice.value = null
         sessionClient.stopSession(sendNotice = true)
         runCatching { context.stopService(Intent(context, RemoteSessionService::class.java)) }
     }

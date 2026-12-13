@@ -356,9 +356,16 @@ public final class AppUpdater: ObservableObject {
         return (major, minor)
     }
 
+    nonisolated public static func compareVersions(_ a: String, _ b: String) -> Int? {
+        guard let va = parseVersionTuple(a), let vb = parseVersionTuple(b) else { return nil }
+        if va.0 != vb.0 { return va.0 < vb.0 ? -1 : 1 }
+        if va.1 != vb.1 { return va.1 < vb.1 ? -1 : 1 }
+        return 0
+    }
+
     nonisolated internal static func allowReleaseVersion(_ tag: String, localVersion: String) -> Bool {
-        if let remote = parseVersionTuple(tag), let local = parseVersionTuple(localVersion) {
-            return remote >= local
+        if let cmp = compareVersions(tag, localVersion) {
+            return cmp >= 0
         }
         return tag == "latest"
     }
