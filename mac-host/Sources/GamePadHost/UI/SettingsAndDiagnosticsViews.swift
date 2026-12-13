@@ -257,6 +257,30 @@ struct SettingsSheetView: View {
                         isOn: $controller.injectionEnabled
                     )
                     Divider().overlay(HostTheme.border)
+                    settingToggleRow(
+                        title: "Auto-switch keymap by active app",
+                        subtitle: "Match focused emulator automatically",
+                        isOn: $controller.autoSwitchKeymap
+                    )
+                    Divider().overlay(HostTheme.border)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Keymap JSON")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(HostTheme.textPrimary)
+                            Text("Export or import bindings for \(controller.selectedEmulator.rawValue)")
+                                .font(.system(size: 11.5))
+                                .foregroundColor(HostTheme.textSecondary)
+                        }
+                        Spacer()
+                        Button("Export") { controller.exportKeyMapJSON() }
+                            .buttonStyle(CleanSecondaryButtonStyle(compact: true))
+                        Button("Import") { controller.importKeyMapJSON() }
+                            .buttonStyle(CleanSecondaryButtonStyle(compact: true))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    Divider().overlay(HostTheme.border)
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Host listener")

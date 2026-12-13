@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostConfig {
     pub keymap_label: String,
+    pub auto_switch_keymap: bool,
     pub injection_enabled: bool,
     pub launch_at_login: bool,
     pub keep_awake: bool,
@@ -21,6 +22,7 @@ impl Default for HostConfig {
     fn default() -> Self {
         Self {
             keymap_label: String::new(),
+            auto_switch_keymap: true,
             injection_enabled: true,
             launch_at_login: false,
             keep_awake: true,
@@ -65,6 +67,47 @@ pub fn format_custom_keys(map: &HashMap<u32, String>) -> String {
         .map(|(b, k)| format!("{b}:{k}"))
         .collect::<Vec<_>>()
         .join(",")
+}
+
+pub fn parse_profile_overrides(raw: &str, fallback_profile_id: &str) -> HashMap<String, HashMap<u32, String>> {
+    let mut out = HashMap::new();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return out;
+    }
+    if trimmed.contains('=') {
+        for section in trimmed.split(';') {
+            let section = section.trim();
+            if let Some((prof_id, entries)) = section.split_once('=') {
+                let map = parse_custom_keys(entries);
+                if !prof_id.trim().is_empty() && !map.is_empty() {
+                    out.insert(prof_id.trim().to_string(), map);
+                }
+            }
+        }
+    } else {
+        let map = parse_custom_keys(trimmed);
+        if !map.is_empty() {
+            out.insert(fallback_profile_id.to_string(), map);
+        }
+    }
+    out
+}
+
+pub fn format_profile_overrides(all: &HashMap<String, HashMap<u32, String>>) -> String {
+    let mut keys: Vec<&String> = all.keys().collect();
+    keys.sort();
+    keys.into_iter()
+        .filter_map(|prof_id| {
+            let formatted = format_custom_keys(&all[prof_id]);
+            if formatted.is_empty() {
+                None
+            } else {
+                Some(format!("{prof_id}={formatted}"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 pub fn encode_hex(bytes: &[u8]) -> String {
@@ -143,6 +186,7 @@ impl HostConfig {
             if let Some((k, v)) = line.split_once('=') {
                 match k.trim() {
                     "keymap_label" => cfg.keymap_label = v.trim().to_string(),
+                    "auto_switch_keymap" => cfg.auto_switch_keymap = v.trim() != "false",
                     "injection_enabled" => cfg.injection_enabled = v.trim() != "false",
                     "launch_at_login" => cfg.launch_at_login = v.trim() == "true",
                     "keep_awake" => cfg.keep_awake = v.trim() != "false",
@@ -161,8 +205,9 @@ impl HostConfig {
 
     pub fn serialize(&self) -> String {
         format!(
-            "keymap_label={}\ninjection_enabled={}\nlaunch_at_login={}\nkeep_awake={}\nclipboard_sync={}\ncustom_keys={}\nhost_id_hex={}\nlast_peer_ip={}\nlast_device_name={}\n",
+            "keymap_label={}\nauto_switch_keymap={}\ninjection_enabled={}\nlaunch_at_login={}\nkeep_awake={}\nclipboard_sync={}\ncustom_keys={}\nhost_id_hex={}\nlast_peer_ip={}\nlast_device_name={}\n",
             self.keymap_label,
+            self.auto_switch_keymap,
             self.injection_enabled,
             self.launch_at_login,
             self.keep_awake,
@@ -582,6 +627,7 @@ mod tests {
 
         let cfg = HostConfig {
             keymap_label: "Switch / NX".to_string(),
+            auto_switch_keymap: true,
             injection_enabled: false,
             launch_at_login: true,
             keep_awake: false,
