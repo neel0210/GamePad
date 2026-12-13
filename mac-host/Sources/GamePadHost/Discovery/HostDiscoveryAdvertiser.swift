@@ -214,7 +214,10 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     private func startBonjour(port: UInt16, hostName: String) {
         do {
             let nwPort = NWEndpoint.Port(rawValue: port) ?? .any
-            let listener = try NWListener(using: .tcp, on: nwPort)
+            let tcpOptions = NWProtocolTCP.Options()
+            tcpOptions.noDelay = true
+            let tcpParams = NWParameters(tls: nil, tcp: tcpOptions)
+            let listener = try NWListener(using: tcpParams, on: nwPort)
             listener.service = NWListener.Service(name: hostName, type: Self.bonjourServiceType)
             listener.stateUpdateHandler = { [weak self] state in
                 DispatchQueue.main.async {
@@ -228,6 +231,8 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                         self.isBonjourAdvertising = true
                         self.listeningPort = listener.port?.rawValue ?? port
                         self.onNetworkHealthChanged?(true, udpOk, nil)
+                        self.setupAdbUsbBridge(silent: true)
+                        self.startUsbAutoBridgeTimer()
                     case .waiting(let err):
                         self.stateLock.lock()
                         self.bonjourReadyState = false
@@ -454,7 +459,26 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         }
     }
 
-    public func setupAdbUsbBridge(completion: ((Result<String, Error>) -> Void)? = nil) {
+    private var usbTimer: DispatchSourceTimer?
+
+    private func startUsbAutoBridgeTimer() {
+        usbTimer?.cancel()
+        let t = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        t.schedule(deadline: .now() + 5.0, repeating: 5.0)
+        t.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.stateLock.lock()
+            let hasSession = self.activeKc2h != nil
+            self.stateLock.unlock()
+            if !hasSession {
+                self.setupAdbUsbBridge(silent: true)
+            }
+        }
+        t.resume()
+        usbTimer = t
+    }
+
+    public func setupAdbUsbBridge(silent: Bool = false, completion: ((Result<String, Error>) -> Void)? = nil) {
         let port = listeningPort == 0 ? UInt16(47890) : listeningPort
         DispatchQueue.global(qos: .userInitiated).async {
             let candidates = [
@@ -475,14 +499,14 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                     proc.waitUntilExit()
                     if proc.terminationStatus == 0 {
                         let msg = "USB ADB tunnel ready (127.0.0.1:\(port))"
-                        HostLogger.shared.log(msg)
+                        if !silent { HostLogger.shared.log(msg) }
                         completion?(.success(msg))
                         return
                     }
                     let errStr = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
                         .trimmingCharacters(in: .whitespacesAndNewlines) ?? "No USB Android device detected"
                     let err = NSError(domain: "USB", code: Int(proc.terminationStatus), userInfo: [NSLocalizedDescriptionKey: errStr.isEmpty ? "No USB Android device detected (enable USB debugging)" : errStr])
-                    HostLogger.shared.log("ADB reverse failed: \(err.localizedDescription)", level: .warn)
+                    if !silent { HostLogger.shared.log("ADB reverse failed: \(err.localizedDescription)", level: .warn) }
                     completion?(.failure(err))
                     return
                 } catch {
@@ -491,7 +515,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                 }
             }
             let err = NSError(domain: "USB", code: 127, userInfo: [NSLocalizedDescriptionKey: "adb not found (brew install android-platform-tools)"])
-            HostLogger.shared.log(err.localizedDescription, level: .warn)
+            if !silent { HostLogger.shared.log(err.localizedDescription, level: .warn) }
             completion?(.failure(err))
         }
     }

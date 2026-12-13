@@ -432,14 +432,9 @@ fun HomeScreen(
 
                     OutlinedButton(
                         onClick = {
-                            onPairHost(
-                                DiscoveredHost(
-                                    id = "usb:127.0.0.1:47890",
-                                    name = "USB Host",
-                                    address = "127.0.0.1",
-                                    port = 47890,
-                                    transport = TransportType.WIFI
-                                )
+                            viewModel.connectViaUsb(
+                                onConnected = onOpenRemote,
+                                onNeedPairing = onPairHost
                             )
                         },
                         shape = RoundedCornerShape(12.dp),
