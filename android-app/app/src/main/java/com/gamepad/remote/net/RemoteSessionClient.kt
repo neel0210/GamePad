@@ -128,7 +128,9 @@ class RemoteSessionClient @Inject constructor(
             val deviceId = CryptoEngine.randomBytes(16)
             val nameBytes = deviceNameBytes()
 
-            Socket().use { sock ->
+            var resolvedPeer: InetAddress? = null
+            var sessionKeys: DirectionalKeys? = null
+            val trusted = Socket().use { sock ->
                 sock.soTimeout = HANDSHAKE_TIMEOUT_MS
                 sock.connect(InetSocketAddress(address, port), HANDSHAKE_TIMEOUT_MS)
                 val out = DataOutputStream(sock.getOutputStream())
@@ -148,6 +150,15 @@ class RemoteSessionClient @Inject constructor(
                 // 2. PAIR_CHALLENGE: hostNonce(16) || pB(65)
                 val chFrame = readTcpFrame(inp)
                 val chHdr = PacketHeader.readFrom(ByteBuffer.wrap(chFrame))
+                if (chHdr.channel == Channel.CONTROL && chHdr.msgType == ControlMsg.PAIR_RESULT) {
+                    val status = chFrame.getOrNull(ProtocolConstants.HEADER_SIZE)?.toInt() ?: 1
+                    val msg = when (status) {
+                        3 -> "Pairing window closed — click New PIN on host"
+                        4 -> "Too many attempts — wait 30s and retry"
+                        else -> "PIN expired or rejected — click New PIN on host"
+                    }
+                    error(msg)
+                }
                 require(chHdr.channel == Channel.CONTROL && chHdr.msgType == ControlMsg.PAIR_CHALLENGE) {
                     "Unexpected challenge frame"
                 }
@@ -186,11 +197,10 @@ class RemoteSessionClient @Inject constructor(
 
                 val rootPsk = CryptoEngine.deriveRootPsk(spakeRes.ke, clientNonce, hostNonce, deviceId)
                 spakeRes.ke.fill(0)
-                val keys = CryptoEngine.deriveDirectionalKeys(rootPsk, clientNonce, hostNonce)
-                val resolvedPeer = sock.inetAddress
-                startActiveUdpSession(resolvedPeer, port, keys)
+                sessionKeys = CryptoEngine.deriveDirectionalKeys(rootPsk, clientNonce, hostNonce)
+                resolvedPeer = sock.inetAddress
 
-                val trusted = TrustedHost(
+                val hostRecord = TrustedHost(
                     id = bytesToHex(hostId),
                     name = hostName,
                     address = address,
@@ -199,8 +209,10 @@ class RemoteSessionClient @Inject constructor(
                     rootPskBase64 = Base64.encodeToString(rootPsk, Base64.NO_WRAP)
                 )
                 rootPsk.fill(0)
-                trusted
+                hostRecord
             }
+            startActiveUdpSession(requireNotNull(resolvedPeer), port, requireNotNull(sessionKeys))
+            trusted
         }
     }
 

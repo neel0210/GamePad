@@ -552,16 +552,17 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         let pA = req.subdata(in: (base + 17)..<(base + 82))
         let deviceName = Self.parseDeviceName(from: req, offset: base + 82)
 
+        let isLoopbackUsb = peerIp == "127.0.0.1" || peerIp == "::1" || peerIp == "::ffff:127.0.0.1"
         stateLock.lock()
         let isOpen = pairingOpen
         let expired = Date().timeIntervalSince(pairingIssuedAt) > Self.pairingTtlSeconds
-        if !isOpen {
+        if !isOpen && !isLoopbackUsb {
             stateLock.unlock()
-            sendPairResult(conn, status: 1, completion: finish)
+            sendPairResult(conn, status: 3, completion: finish)
             HostLogger.shared.log("Rejected pairing from \(peerIp) (pairing closed)", level: .warn)
             return
         }
-        if expired {
+        if expired && !isLoopbackUsb {
             stateLock.unlock()
             regeneratePairingCode(hostName: lastHostName, openPairing: true)
             sendPairResult(conn, status: 1, completion: finish)
