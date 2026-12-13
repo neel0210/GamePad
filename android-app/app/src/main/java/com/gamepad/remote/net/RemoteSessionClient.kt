@@ -69,6 +69,12 @@ class RemoteSessionClient @Inject constructor(
     @Volatile
     var onHostDisconnected: ((String) -> Unit)? = null
 
+    @Volatile
+    var onHostVersionReceived: ((String) -> Unit)? = null
+
+    @Volatile
+    var localAppVersion: String = "0.21"
+
     private val txQueue = ArrayBlockingQueue<Pair<ByteArray, Boolean>>(128)
 
     suspend fun pairWithPin(
@@ -339,11 +345,23 @@ class RemoteSessionClient @Inject constructor(
         }
 
         clockJob = scope.launch {
+            sendVersionInfo()
             while (isActive && generation.get() == gen) {
                 sendClockSyncPing()
                 delay(2000L)
             }
         }
+    }
+
+    private fun sendVersionInfo() {
+        val verBytes = localAppVersion.trim().take(32).toByteArray(Charsets.UTF_8)
+        if (verBytes.isEmpty()) return
+        val nowUs = System.nanoTime() / 1000L
+        val seq = txSeq.incrementAndGet()
+        val raw = ByteBuffer.allocate(ProtocolConstants.HEADER_SIZE + verBytes.size)
+        PacketHeader(Channel.CONTROL, ControlMsg.VERSION_INFO, 0, seq, nowUs, verBytes.size).writeTo(raw)
+        raw.put(verBytes)
+        enqueueProtected(raw.array(), Channel.CONTROL, ControlMsg.VERSION_INFO, seq, nowUs, highPriority = false)
     }
 
     @Synchronized
@@ -483,6 +501,12 @@ class RemoteSessionClient @Inject constructor(
                     val pong = ClockSyncPong.readFrom(ByteBuffer.wrap(payload))
                     val rttUs = pong.computeRttUs(t4).coerceAtLeast(0L)
                     latencyTracker.recordRtt(TransportType.WIFI, rttUs / 1000f)
+                }
+                ControlMsg.VERSION_INFO -> if (payload.isNotEmpty() && payload.size <= 32) {
+                    val peerVer = String(payload, Charsets.UTF_8).trim()
+                    if (peerVer.isNotEmpty()) {
+                        onHostVersionReceived?.invoke(peerVer)
+                    }
                 }
             }
             Channel.INPUT -> {}

@@ -94,6 +94,7 @@ fun HomeScreen(
     val savedPresets by viewModel.savedPresets.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
     val isScanningHosts by viewModel.isScanningHosts.collectAsState()
+    val peerVersionNotice by viewModel.peerVersionNotice.collectAsState()
 
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showPinChooser by remember { mutableStateOf(false) }
@@ -180,6 +181,120 @@ fun HomeScreen(
                         )
                         TextButton(onClick = { viewModel.clearConnectionError() }) {
                             Text("Dismiss", color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+
+            if (peerVersionNotice != null) {
+                val notice = peerVersionNotice!!
+                SectionCard(borderColor = AppPalette.AppGold.copy(alpha = 0.7f)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (notice.localIsOlder) {
+                                "Update Android Remote (v${notice.localVersion} < Host v${notice.peerVersion})"
+                            } else {
+                                "Host app is older (Host v${notice.peerVersion} < Remote v${notice.localVersion})"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (notice.localIsOlder) {
+                                val avail = updateState as? UpdateState.Available
+                                Button(
+                                    onClick = {
+                                        if (avail != null) viewModel.installUpdate(avail.downloadUrl)
+                                        else viewModel.checkForUpdates()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = AppPalette.AccentRed,
+                                        contentColor = Color.White
+                                    )
+                                ) {
+                                    Text(if (avail != null) "Update Remote" else "Check Update")
+                                }
+                            } else {
+                                Text(
+                                    text = "Update GamePad Host on your computer to match.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            TextButton(onClick = { viewModel.dismissPeerVersionNotice() }) {
+                                Text("Later")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (updateState is UpdateState.Available || updateState is UpdateState.Downloading || updateState is UpdateState.InstallPrompted) {
+                SectionCard(borderColor = AppPalette.AppBlue.copy(alpha = 0.65f)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        when (val st = updateState) {
+                            is UpdateState.Available -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Remote update available (${st.label})",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Install the latest verified GamePad Remote APK.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { viewModel.installUpdate(st.downloadUrl) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = AppPalette.AccentRed,
+                                            contentColor = Color.White
+                                        )
+                                    ) { Text("Update") }
+                                }
+                            }
+                            is UpdateState.Downloading -> {
+                                Text(
+                                    text = "Downloading update (${(st.progress * 100).roundToInt()}%)…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                LinearProgressIndicator(
+                                    progress = { st.progress },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            is UpdateState.InstallPrompted -> {
+                                Text(
+                                    text = st.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            else -> {}
                         }
                     }
                 }

@@ -18,6 +18,7 @@ pub const MSG_SESSION_CHALLENGE: u8 = 0x09;
 pub const MSG_SESSION_FINISH: u8 = 0x0A;
 pub const MSG_DISCONNECT: u8 = 0x0C;
 pub const MSG_CLIPBOARD_SYNC: u8 = 0x0E;
+pub const MSG_VERSION_INFO: u8 = 0x0F;
 
 pub const INPUT_GAMEPAD_STATE: u8 = 0x01;
 pub const INPUT_MOUSE_EVENT: u8 = 0x03;

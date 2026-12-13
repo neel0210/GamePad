@@ -65,6 +65,7 @@ import com.gamepad.remote.gamepad.GamepadOverlay
 import com.gamepad.remote.gamepad.GameProfileCatalog
 import com.gamepad.remote.service.ConnectionState
 import com.gamepad.remote.ui.theme.AppPalette
+import com.gamepad.remote.update.UpdateState
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -76,6 +77,8 @@ fun RemoteViewScreen(
     val settings by viewModel.settings.collectAsState()
     val connState by viewModel.connectionState.collectAsState()
     val stats by viewModel.transportStats.collectAsState()
+    val updateState by viewModel.updateState.collectAsState()
+    val peerVersionNotice by viewModel.peerVersionNotice.collectAsState()
     val context = LocalContext.current
     val activity = context as? Activity
 
@@ -146,6 +149,7 @@ fun RemoteViewScreen(
         var showSavePresetDialog by remember { mutableStateOf(false) }
         var presetNameInput by remember { mutableStateOf("") }
         var confirmResetLayout by remember { mutableStateOf(false) }
+        var dismissedRemoteUpdateDialog by remember { mutableStateOf(false) }
 
         GamepadOverlay(
             profile = controllerProfile,
@@ -469,6 +473,59 @@ fun RemoteViewScreen(
                 },
                 dismissButton = {
                     OutlinedButton(onClick = { confirmResetLayout = false }) { Text("Cancel") }
+                }
+            )
+        }
+
+        val activeUpdate = updateState as? UpdateState.Available
+        val showPeerAlert = peerVersionNotice != null
+        val showSelfUpdateAlert = !dismissedRemoteUpdateDialog && activeUpdate != null && !showPeerAlert
+        if (showPeerAlert) {
+            val notice = peerVersionNotice!!
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissPeerVersionNotice() },
+                title = {
+                    Text(if (notice.localIsOlder) "Update Remote App?" else "Update Computer Host?")
+                },
+                text = {
+                    Text(
+                        if (notice.localIsOlder) {
+                            "Remote is v${notice.localVersion}, while Host is v${notice.peerVersion}. Update Remote to stay in sync."
+                        } else {
+                            "Host app is v${notice.peerVersion}, while Remote is v${notice.localVersion}. Update GamePad Host on your computer."
+                        }
+                    )
+                },
+                confirmButton = {
+                    if (notice.localIsOlder) {
+                        Button(onClick = {
+                            if (activeUpdate != null) viewModel.installUpdate(activeUpdate.downloadUrl)
+                            else viewModel.checkForUpdates()
+                            viewModel.dismissPeerVersionNotice()
+                        }) { Text(if (activeUpdate != null) "Update" else "Check") }
+                    } else {
+                        Button(onClick = { viewModel.dismissPeerVersionNotice() }) { Text("OK") }
+                    }
+                },
+                dismissButton = {
+                    if (notice.localIsOlder) {
+                        OutlinedButton(onClick = { viewModel.dismissPeerVersionNotice() }) { Text("Later") }
+                    }
+                }
+            )
+        } else if (showSelfUpdateAlert) {
+            AlertDialog(
+                onDismissRequest = { dismissedRemoteUpdateDialog = true },
+                title = { Text("Update Available (${activeUpdate!!.label})") },
+                text = { Text("A newer version of GamePad Remote is available. Install now?") },
+                confirmButton = {
+                    Button(onClick = {
+                        viewModel.installUpdate(activeUpdate.downloadUrl)
+                        dismissedRemoteUpdateDialog = true
+                    }) { Text("Update") }
+                },
+                dismissButton = {
+                    OutlinedButton(onClick = { dismissedRemoteUpdateDialog = true }) { Text("Later") }
                 }
             )
         }
