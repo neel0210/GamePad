@@ -241,6 +241,12 @@ struct SettingsSheetView: View {
                     )
                     Divider().overlay(HostTheme.border)
                     settingToggleRow(
+                        title: "Mute key press sound",
+                        subtitle: "Silence macOS alert beep while playing (keeps game audio)",
+                        isOn: $powerLogin.muteKeyPressSound
+                    )
+                    Divider().overlay(HostTheme.border)
+                    settingToggleRow(
                         title: "Phone clipboard sync",
                         subtitle: "Allow trusted phones to paste up to 4 KB text",
                         isOn: $controller.clipboardSyncEnabled
