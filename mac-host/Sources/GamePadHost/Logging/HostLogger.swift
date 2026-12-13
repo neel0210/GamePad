@@ -17,6 +17,7 @@ public final class HostLogger: ObservableObject, @unchecked Sendable {
     public static let shared = HostLogger()
 
     @Published public private(set) var entries: [LogEntry] = []
+    private var backingEntries: [LogEntry] = []
     private let lock = NSLock()
     private let maxEntries = 300
 
@@ -25,20 +26,21 @@ public final class HostLogger: ObservableObject, @unchecked Sendable {
     public func log(_ message: String, level: LogLevel = .info) {
         let entry = LogEntry(timestamp: Date(), level: level, message: message)
         lock.lock()
-        var current = entries
-        current.append(entry)
-        if current.count > maxEntries {
-            current.removeFirst(current.count - maxEntries)
+        backingEntries.append(entry)
+        if backingEntries.count > maxEntries {
+            backingEntries.removeFirst(backingEntries.count - maxEntries)
         }
+        let snapshot = backingEntries
         lock.unlock()
 
         DispatchQueue.main.async {
-            self.entries = current
+            self.entries = snapshot
         }
     }
 
     public func clear() {
         lock.lock()
+        backingEntries.removeAll()
         lock.unlock()
         DispatchQueue.main.async {
             self.entries = []

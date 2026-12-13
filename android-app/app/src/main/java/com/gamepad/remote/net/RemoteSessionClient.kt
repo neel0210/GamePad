@@ -55,11 +55,11 @@ class RemoteSessionClient @Inject constructor(
     private val txSeq = AtomicLong(0L)
     private val rxReplay = ReplayGuard()
 
-    private var udpSocket: DatagramSocket? = null
-    private var peerAddress: InetAddress? = null
-    private var peerPort: Int = 47890
-    private var c2hKey: ByteArray? = null
-    private var h2cKey: ByteArray? = null
+    @Volatile private var udpSocket: DatagramSocket? = null
+    @Volatile private var peerAddress: InetAddress? = null
+    @Volatile private var peerPort: Int = 47890
+    @Volatile private var c2hKey: ByteArray? = null
+    @Volatile private var h2cKey: ByteArray? = null
 
     private var txJob: Job? = null
     private var rxJob: Job? = null

@@ -124,25 +124,26 @@ public struct PacketHeader: Equatable, Sendable {
     }
 
     public static func decode(from data: Data, offset: Int = 0) throws -> PacketHeader {
-        guard data.count - offset >= ProtocolConstants.headerSize else {
+        guard offset >= 0, data.count - offset >= ProtocolConstants.headerSize else {
             throw ProtocolError.bufferTooShort
         }
+        let base = data.startIndex + offset
         let magic: UInt16 = data.readBigEndian(at: offset)
         guard magic == ProtocolConstants.magic else {
             throw ProtocolError.invalidMagic(magic)
         }
-        let version = data[offset + 2]
+        let version = data[base + 2]
         guard version == ProtocolConstants.version else {
             throw ProtocolError.unsupportedVersion(version)
         }
-        let chRaw = data[offset + 3]
+        let chRaw = data[base + 3]
         guard let channel = Channel(rawValue: chRaw) else {
             throw ProtocolError.unknownChannel(chRaw)
         }
         return PacketHeader(
             channel: channel,
-            msgType: data[offset + 4],
-            flags: data[offset + 5],
+            msgType: data[base + 4],
+            flags: data[base + 5],
             sequence: data.readBigEndian(at: offset + 6),
             timestampUs: data.readBigEndian(at: offset + 14),
             payloadLen: data.readBigEndian(at: offset + 22)
@@ -196,17 +197,18 @@ public struct GamepadState: Equatable, Sendable {
     }
 
     public static func decode(from data: Data, offset: Int = 0) throws -> GamepadState {
-        guard data.count - offset >= Self.size else {
+        guard offset >= 0, data.count - offset >= Self.size else {
             throw ProtocolError.bufferTooShort
         }
+        let base = data.startIndex + offset
         return GamepadState(
             buttons: data.readBigEndian(at: offset),
             leftStickX: Int16(bitPattern: data.readBigEndian(at: offset + 4)),
             leftStickY: Int16(bitPattern: data.readBigEndian(at: offset + 6)),
             rightStickX: Int16(bitPattern: data.readBigEndian(at: offset + 8)),
             rightStickY: Int16(bitPattern: data.readBigEndian(at: offset + 10)),
-            leftTrigger: data[offset + 12],
-            rightTrigger: data[offset + 13],
+            leftTrigger: data[base + 12],
+            rightTrigger: data[base + 13],
             specialFlags: data.readBigEndian(at: offset + 14)
         )
     }
@@ -233,7 +235,7 @@ public struct ClockSyncPong: Equatable, Sendable {
     }
 
     public static func decode(from data: Data, offset: Int = 0) throws -> ClockSyncPong {
-        guard data.count - offset >= Self.size else {
+        guard offset >= 0, data.count - offset >= Self.size else {
             throw ProtocolError.bufferTooShort
         }
         return ClockSyncPong(
@@ -252,8 +254,9 @@ extension Data {
 
     func readBigEndian<T: FixedWidthInteger>(at offset: Int) -> T {
         var value: T = 0
+        let base = startIndex + offset
         _ = Swift.withUnsafeMutableBytes(of: &value) { dest in
-            copyBytes(to: dest, from: offset..<(offset + MemoryLayout<T>.size))
+            copyBytes(to: dest, from: base..<(base + MemoryLayout<T>.size))
         }
         return T(bigEndian: value)
     }

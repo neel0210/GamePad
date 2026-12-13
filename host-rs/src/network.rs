@@ -406,7 +406,14 @@ fn tcp_loop(shared: Arc<Mutex<SharedHostState>>) {
         }
     };
     let active_conns = Arc::new(AtomicUsize::new(0));
-    for stream in listener.incoming().flatten() {
+    for res in listener.incoming() {
+        let stream = match res {
+            Ok(s) => s,
+            Err(_) => {
+                thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+        };
         let prev = active_conns.load(Ordering::Relaxed);
         if prev >= MAX_CONCURRENT_TCP {
             drop(stream);
@@ -803,9 +810,7 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
         }
         if !has_session {
             injector.apply_gamepad_state(GamepadState::default(), false, profile);
-        }
-
-        let Ok((len, addr)) = sock.recv_from(&mut buf) else {
+        } else {
             let mut st = lock_shared(&shared);
             if st.last_buttons != 0
                 && st
@@ -817,6 +822,9 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
                 st.last_gamepad = GamepadState::default();
                 st.notify_ui();
             }
+        }
+
+        let Ok((len, addr)) = sock.recv_from(&mut buf) else {
             continue;
         };
         if len < HEADER_SIZE + 16 {
@@ -920,6 +928,7 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
                     let mut st = lock_shared(&shared);
                     st.clipboard_seq += 1;
                     st.latest_clipboard = Some(text.to_string());
+                    st.record_packet(addr, len);
                     st.push_log(format!("Synced {} chars to clipboard", text.len()));
                 }
             }

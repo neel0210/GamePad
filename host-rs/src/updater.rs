@@ -88,12 +88,16 @@ fn extract_commit_sha(body: &str) -> String {
     String::new()
 }
 
-fn parse_version_tuple(tag_or_ver: &str) -> Option<(u32, u32)> {
+fn parse_version_tuple(tag_or_ver: &str) -> Option<(u32, u32, u32)> {
     let clean = tag_or_ver.trim().trim_start_matches('v');
     let mut parts = clean.split('.');
     let major = parts.next()?.parse::<u32>().ok()?;
     let minor = parts.next()?.parse::<u32>().ok()?;
-    Some((major, minor))
+    let patch = parts
+        .next()
+        .and_then(|p| p.split('-').next()?.parse::<u32>().ok())
+        .unwrap_or(0);
+    Some((major, minor, patch))
 }
 
 fn allow_release_version(tag: &str, local_ver: &str) -> bool {

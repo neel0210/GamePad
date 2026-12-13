@@ -34,7 +34,8 @@ class SettingsRepository @Inject constructor(context: Context) {
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
     private fun load(): AppSettings {
-        val remoteTheme = RemoteTheme.RAYQUAZA
+        val savedTheme = prefs.getString("remoteTheme", RemoteTheme.RAYQUAZA.name)
+        val remoteTheme = RemoteTheme.entries.firstOrNull { it.name == savedTheme } ?: RemoteTheme.RAYQUAZA
         return AppSettings(
             vibrationDisabled = prefs.getBoolean("vibrationDisabled", false),
             hapticStrength = prefs.getFloat("hapticStrength", 0.7f),

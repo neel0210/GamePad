@@ -547,6 +547,7 @@ pub fn check_mac_permissions(run_loopback: bool) -> MacPermissionReport {
     }
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn is_accessibility_trusted() -> bool {
     #[cfg(target_os = "macos")]
     {

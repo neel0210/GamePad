@@ -27,9 +27,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.gamepad.remote.discovery.DiscoveredHost
 import com.gamepad.remote.discovery.QrScannerScreen
-import com.gamepad.remote.discovery.TransportType
 import com.gamepad.remote.service.ConnectionState
 import com.gamepad.remote.ui.AboutScreen
 import com.gamepad.remote.ui.HomeScreen
