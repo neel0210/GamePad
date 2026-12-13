@@ -7,7 +7,7 @@ license = "MIT"
 
 [dependencies]
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
-egui = { version = "0.31", default-features = false, features = ["default_fonts"] }
+egui = { version = "0.38", default-features = false, features = ["default_fonts"] }
 qrcode = "0.14"
 pakery-spake2 = "0.6.2"
 pakery-crypto = { version = "0.6.2", default-features = false, features = ["p256", "spake2", "std"] }
