@@ -11,7 +11,7 @@ hiltNavCompose = "1.2.0"
 coroutines = "1.10.2"
 junit = "4.13.2"
 bouncycastle = "1.87"
-zxingCore = "3.5.3"
+zxingCore = "3.5.4"
 camerax = "1.4.2"
 
 [libraries]
