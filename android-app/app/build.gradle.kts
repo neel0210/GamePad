@@ -28,7 +28,10 @@ android {
             ?.toIntOrNull()
             ?.coerceAtLeast(1)
             ?: 1
-        versionName = "0.1.0"
+        versionName = System.getenv("POKEPAD_VERSION_NAME")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: "0.10"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

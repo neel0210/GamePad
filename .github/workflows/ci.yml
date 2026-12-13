@@ -13,8 +13,48 @@ permissions:
   contents: read
 
 jobs:
+  resolve-version:
+    name: Resolve Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - name: Compute next 0.10+ version
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          IS_MAIN_PUSH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import os, re, subprocess
+          minors = []
+          for endpoint, jq_expr in (("releases", ".[].tag_name"), ("tags", ".[].name")):
+              try:
+                  out = subprocess.check_output(
+                      ["gh", "api", f"repos/{os.environ['REPO']}/{endpoint}?per_page=100", "--jq", jq_expr],
+                      text=True,
+                      stderr=subprocess.DEVNULL,
+                  )
+                  for line in out.splitlines():
+                      m = re.match(r"^v?0\.([0-9]+)$", line.strip())
+                      if m and int(m.group(1)) >= 10:
+                          minors.append(int(m.group(1)))
+              except Exception:
+                  pass
+          if os.environ.get("IS_MAIN_PUSH") == "true":
+              next_minor = (max(minors) + 1) if minors else 10
+          else:
+              next_minor = max(minors) if minors else 10
+          ver = f"0.{next_minor}"
+          print(f"version={ver}")
+          print(f"tag=v{ver}")
+          PY
+
   android-apk:
     name: Android APK
+    needs: [resolve-version]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -50,6 +90,7 @@ jobs:
         env:
           POKEPAD_BUILD_SHA: ${{ github.sha }}
           POKEPAD_VERSION_CODE: ${{ github.run_number }}
+          POKEPAD_VERSION_NAME: ${{ needs.resolve-version.outputs.version }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -75,6 +116,7 @@ jobs:
 
   macos-app:
     name: macOS Apps (Swift & Rust)
+    needs: [resolve-version]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -108,6 +150,7 @@ jobs:
         working-directory: mac-host
         env:
           POKEPAD_BUILD_SHA: ${{ github.sha }}
+          POKEPAD_VERSION_NAME: ${{ needs.resolve-version.outputs.version }}
           DEVELOPER_ID_APP: ${{ secrets.DEVELOPER_ID_APP }}
         run: |
           chmod +x scripts/build_dmg.sh
@@ -135,10 +178,12 @@ jobs:
         working-directory: host-rs
         env:
           POKEPAD_BUILD_SHA: ${{ github.sha }}
+          POKEPAD_APP_VERSION: ${{ needs.resolve-version.outputs.version }}
           DEVELOPER_ID_APP: ${{ secrets.DEVELOPER_ID_APP }}
           RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=.
         run: |
           SHA_SHORT="${GITHUB_SHA:0:7}"
+          APP_VERSION="${POKEPAD_APP_VERSION:-0.10}"
           cargo test
           cargo build --release --target aarch64-apple-darwin
           cargo build --release --target x86_64-apple-darwin
@@ -168,7 +213,7 @@ jobs:
             <key>CFBundleName</key><string>PokePad Host RS</string>
             <key>CFBundleIconFile</key><string>AppIcon</string>
             <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>CFBundleShortVersionString</key><string>${APP_VERSION}</string>
             <key>PokePadBuildSHA</key><string>${SHA_SHORT}</string>
             <key>LSMinimumSystemVersion</key><string>13.0</string>
             <key>NSHighResolutionCapable</key><true/>
@@ -194,6 +239,7 @@ jobs:
 
   windows-exe:
     name: Windows Binary (Rust)
+    needs: [resolve-version]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -208,6 +254,7 @@ jobs:
         working-directory: host-rs
         env:
           POKEPAD_BUILD_SHA: ${{ github.sha }}
+          POKEPAD_APP_VERSION: ${{ needs.resolve-version.outputs.version }}
           RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=.
         run: |
           cargo test
@@ -221,9 +268,9 @@ jobs:
           if-no-files-found: error
 
   publish-continuous:
-    name: Publish Latest Build (main)
+    name: Publish Release ${{ needs.resolve-version.outputs.tag }}
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
-    needs: [android-apk, macos-app, windows-exe]
+    needs: [resolve-version, android-apk, macos-app, windows-exe]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -232,11 +279,16 @@ jobs:
         with:
           path: artifacts
 
-      - name: Publish rolling latest pre-release
+      - name: Remove legacy rolling latest tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release delete latest --repo "${{ github.repository }}" --yes --cleanup-tag 2>/dev/null || true
+
+      - name: Publish ${{ needs.resolve-version.outputs.tag }} release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: latest
-          name: Latest Build (${{ github.sha }})
+          tag_name: ${{ needs.resolve-version.outputs.tag }}
+          name: PokePad ${{ needs.resolve-version.outputs.tag }}
           prerelease: false
           make_latest: true
           body: |
@@ -245,7 +297,7 @@ jobs:
             curl -fsSL https://raw.githubusercontent.com/neel0210/GamePad/main/install.sh | bash
             ```
 
-            Continuous build from `${{ github.ref_name }}`
+            Release `${{ needs.resolve-version.outputs.tag }}` from `${{ github.ref_name }}`
             commit:${{ github.sha }}
           files: |
             artifacts/pokepad-android-apk/**/*.apk

@@ -38,6 +38,7 @@ fi
 
 BUILD_SHA="${POKEPAD_BUILD_SHA:-${GITHUB_SHA:-$(git -C "$MAC_HOST_DIR" rev-parse --short HEAD 2>/dev/null || echo dev)}}"
 BUILD_SHA="${BUILD_SHA:0:7}"
+APP_VERSION="${POKEPAD_VERSION_NAME:-0.10}"
 
 cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -55,7 +56,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>${APP_VERSION}</string>
     <key>PokePadBuildSHA</key>
     <string>${BUILD_SHA}</string>
     <key>LSMinimumSystemVersion</key>

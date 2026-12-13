@@ -859,7 +859,7 @@ impl PokePadHostApp {
                             ui.label(
                                 egui::RichText::new(format!(
                                     "{} ({})",
-                                    env!("CARGO_PKG_VERSION"),
+                                    option_env!("POKEPAD_APP_VERSION").unwrap_or("0.10"),
                                     updater::current_short_sha()
                                 ))
                                 .monospace()
