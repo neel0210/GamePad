@@ -17,15 +17,30 @@ public struct KeyTransition: Equatable, Sendable {
 
 public final class InputInjector {
     private let queue = DispatchQueue(label: "com.gamepad.host.input", qos: .userInteractive)
-    private let eventSource = CGEventSource(stateID: .hidSystemState)
+    private var eventSource = CGEventSource(stateID: .hidSystemState)
     private var previousButtons: UInt32 = 0
     private var warnedAccessibility = false
 
     public var isAuthenticatedSessionActive = false
     public var isInjectionEnabled = true
     public var activeProfile: KeyMapProfile = .defaultProfile(for: .nxplay)
+    public var onInjectionBlocked: ((String) -> Void)?
 
     public init() {}
+
+    public func resetEventSource() {
+        queue.async { [weak self] in
+            self?.eventSource = CGEventSource(stateID: .hidSystemState)
+            self?.warnedAccessibility = false
+        }
+    }
+
+    private func ensureEventSource() -> CGEventSource? {
+        if eventSource == nil {
+            eventSource = CGEventSource(stateID: .hidSystemState)
+        }
+        return eventSource
+    }
 
     private static let lStickUpBit: UInt32 = 1 << 21
     private static let lStickDownBit: UInt32 = 1 << 22
@@ -96,6 +111,19 @@ public final class InputInjector {
             if state.leftTrigger > 64 { effectiveButtons |= GamepadButton.zl.bitMask }
             if state.rightTrigger > 64 { effectiveButtons |= GamepadButton.zr.bitMask }
 
+            guard Self.canPostEventsNow() else {
+                if !self.warnedAccessibility {
+                    self.warnedAccessibility = true
+                    let reason = Self.missingPostEventReason()
+                    HostLogger.shared.log(reason, level: .warn)
+                    self.onInjectionBlocked?(reason)
+                }
+                self.previousButtons = 0
+                return
+            }
+            if self.warnedAccessibility {
+                self.warnedAccessibility = false
+            }
             let transitions = self.computeTransitions(from: self.previousButtons, to: effectiveButtons)
             self.previousButtons = effectiveButtons
             for t in transitions {
@@ -116,21 +144,48 @@ public final class InputInjector {
         }
     }
 
-    private static func isAccessibilityTrustedNow() -> Bool {
+    private static func canPostEventsNow() -> Bool {
         let noPrompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false] as CFDictionary
-        return AXIsProcessTrustedWithOptions(noPrompt) || AXIsProcessTrusted()
+        return AXIsProcessTrustedWithOptions(noPrompt) && AXIsProcessTrusted() && CGPreflightPostEventAccess()
+    }
+
+    private static func missingPostEventReason() -> String {
+        let noPrompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false] as CFDictionary
+        let ax = AXIsProcessTrustedWithOptions(noPrompt) && AXIsProcessTrusted()
+        let post = CGPreflightPostEventAccess()
+        if !ax {
+            return "Accessibility permission required for key injection"
+        }
+        if !post {
+            return "Post Event (HID) permission missing — toggle Accessibility or Reset TCC"
+        }
+        if IsSecureEventInputEnabled() {
+            return "Secure Keyboard Entry active in another app — synthetic keys blocked"
+        }
+        return "macOS rejected synthetic HID event creation"
     }
 
     public func postKeyEvent(keyCode: CGKeyCode, keyDown: Bool, flags: CGEventFlags = []) {
         guard isAuthenticatedSessionActive, isInjectionEnabled else { return }
-        guard Self.isAccessibilityTrustedNow() else {
+        guard Self.canPostEventsNow(), let src = ensureEventSource() else {
             if !warnedAccessibility {
                 warnedAccessibility = true
-                HostLogger.shared.log("Accessibility permission required for key injection", level: .warn)
+                let reason = Self.missingPostEventReason()
+                HostLogger.shared.log(reason, level: .warn)
+                onInjectionBlocked?(reason)
             }
             return
         }
-        guard let ev = CGEvent(keyboardEventSource: eventSource, virtualKey: keyCode, keyDown: keyDown) else { return }
+        guard let ev = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: keyDown) else {
+            if !warnedAccessibility {
+                warnedAccessibility = true
+                let reason = "CGEvent keyboard creation failed"
+                HostLogger.shared.log(reason, level: .warn)
+                onInjectionBlocked?(reason)
+            }
+            return
+        }
+        warnedAccessibility = false
         var effectiveFlags = flags
         if (123...126).contains(keyCode) {
             effectiveFlags.insert(.maskSecondaryFn)
@@ -143,31 +198,42 @@ public final class InputInjector {
     }
 
     public func tapTestKey() -> Bool {
-        guard Self.isAccessibilityTrustedNow() else {
-            HostLogger.shared.log("Test key blocked — grant Accessibility in System Settings", level: .warn)
+        guard Self.canPostEventsNow(), let src = ensureEventSource() else {
+            let reason = Self.missingPostEventReason()
+            HostLogger.shared.log("Test key blocked — \(reason)", level: .warn)
+            onInjectionBlocked?(reason)
+            return false
+        }
+        if IsSecureEventInputEnabled() {
+            let reason = "Secure Keyboard Entry is active — close password prompts and retry"
+            HostLogger.shared.log(reason, level: .warn)
+            onInjectionBlocked?(reason)
             return false
         }
         guard let keyCode = activeProfile.bindings[GamepadButton.a.rawValue] else { return false }
         let code = CGKeyCode(keyCode)
-        if let down = CGEvent(keyboardEventSource: eventSource, virtualKey: code, keyDown: true) {
-            down.flags = []
-            down.post(tap: .cghidEventTap)
+        guard let down = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) else {
+            let reason = "Test key blocked — CGEvent creation failed"
+            HostLogger.shared.log(reason, level: .warn)
+            onInjectionBlocked?(reason)
+            return false
         }
+        down.flags = []
+        down.post(tap: .cghidEventTap)
         usleep(45_000)
-        if let up = CGEvent(keyboardEventSource: eventSource, virtualKey: code, keyDown: false) {
-            up.flags = []
-            up.post(tap: .cghidEventTap)
-        }
+        up.flags = []
+        up.post(tap: .cghidEventTap)
         return true
     }
 
     public func postMouseMove(dx: Int16, dy: Int16) {
-        guard isAuthenticatedSessionActive, isInjectionEnabled, AXIsProcessTrusted() else { return }
-        let current = CGEvent(source: eventSource)?.location ?? .zero
+        guard isAuthenticatedSessionActive, isInjectionEnabled, Self.canPostEventsNow(), let src = ensureEventSource() else { return }
+        let current = CGEvent(source: src)?.location ?? .zero
         var rawTarget = CGPoint(x: current.x + CGFloat(dx), y: current.y + CGFloat(dy))
         let clamped = clampToDisplays(rawTarget)
         rawTarget = clamped
-        CGEvent(mouseEventSource: eventSource, mouseType: .mouseMoved, mouseCursorPosition: rawTarget, mouseButton: .left)?
+        CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: rawTarget, mouseButton: .left)?
             .post(tap: .cghidEventTap)
     }
 
@@ -194,19 +260,19 @@ public final class InputInjector {
     }
 
     public func postMouseButton(button: UInt8, isDown: Bool) {
-        guard isAuthenticatedSessionActive, isInjectionEnabled, AXIsProcessTrusted() else { return }
-        let pos = CGEvent(source: eventSource)?.location ?? .zero
+        guard isAuthenticatedSessionActive, isInjectionEnabled, Self.canPostEventsNow(), let src = ensureEventSource() else { return }
+        let pos = CGEvent(source: src)?.location ?? .zero
         let (type, btn): (CGEventType, CGMouseButton) = switch button {
         case 2: (isDown ? .rightMouseDown : .rightMouseUp, .right)
         case 3: (isDown ? .otherMouseDown : .otherMouseUp, .center)
         default: (isDown ? .leftMouseDown : .leftMouseUp, .left)
         }
-        CGEvent(mouseEventSource: eventSource, mouseType: type, mouseCursorPosition: pos, mouseButton: btn)?
+        CGEvent(mouseEventSource: src, mouseType: type, mouseCursorPosition: pos, mouseButton: btn)?
             .post(tap: .cghidEventTap)
     }
 
     public func postMouseEvent(action: UInt8, button: UInt8, dx: Int16, dy: Int16, scrollX: Int16 = 0, scrollY: Int16 = 0) {
-        guard isAuthenticatedSessionActive, isInjectionEnabled, AXIsProcessTrusted() else { return }
+        guard isAuthenticatedSessionActive, isInjectionEnabled, Self.canPostEventsNow(), let src = ensureEventSource() else { return }
         if dx != 0 || dy != 0 {
             postMouseMove(dx: dx, dy: dy)
         }
@@ -221,7 +287,7 @@ public final class InputInjector {
             postMouseButton(button: button, isDown: false)
         case 4:
             if scrollX != 0 || scrollY != 0 {
-                CGEvent(scrollWheelEvent2Source: eventSource, units: .pixel, wheelCount: 2, wheel1: Int32(scrollY), wheel2: Int32(scrollX), wheel3: 0)?
+                CGEvent(scrollWheelEvent2Source: src, units: .pixel, wheelCount: 2, wheel1: Int32(scrollY), wheel2: Int32(scrollX), wheel3: 0)?
                     .post(tap: .cghidEventTap)
             }
         default:

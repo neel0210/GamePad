@@ -20,12 +20,11 @@ mod mac_native {
         fn AXIsProcessTrusted() -> bool;
         fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
         static kAXTrustedCheckOptionPrompt: *const c_void;
-        fn AXUIElementCreateSystemWide() -> *const c_void;
-        fn AXUIElementCopyAttributeValue(
-            element: *const c_void,
-            attribute: *const c_void,
-            value: *mut *const c_void,
-        ) -> i32;
+
+        fn CGPreflightPostEventAccess() -> bool;
+        fn CGRequestPostEventAccess() -> bool;
+        fn CGPreflightListenEventAccess() -> bool;
+        fn CGRequestListenEventAccess() -> bool;
 
         fn CGEventSourceCreate(state_id: u32) -> *const c_void;
         fn CGEventCreateKeyboardEvent(
@@ -51,18 +50,30 @@ mod mac_native {
         fn CGEventGetLocation(event: *const c_void) -> CGPoint;
         fn CGEventSetFlags(event: *mut c_void, flags: u64);
         fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
+        fn CGEventGetIntegerValueField(event: *const c_void, field: u32) -> i64;
         fn CGEventPost(tap: u32, event: *mut c_void);
+        fn CGEventTapCreate(
+            tap: u32,
+            place: u32,
+            options: u32,
+            events_of_interest: u64,
+            callback: extern "C" fn(*mut c_void, u32, *mut c_void, *mut c_void) -> *mut c_void,
+            user_info: *mut c_void,
+        ) -> *mut c_void;
+        fn CGEventTapEnable(tap: *mut c_void, enable: bool);
+    }
+
+    #[link(name = "Carbon", kind = "framework")]
+    extern "C" {
+        fn IsSecureEventInputEnabled() -> bool;
     }
 
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {
         static kCFBooleanTrue: *const c_void;
         static kCFBooleanFalse: *const c_void;
-        fn CFStringCreateWithCString(
-            alloc: *const c_void,
-            c_str: *const std::ffi::c_char,
-            encoding: u32,
-        ) -> *const c_void;
+        static kCFRunLoopDefaultMode: *const c_void;
+        static kCFRunLoopCommonModes: *const c_void;
         fn CFDictionaryCreate(
             allocator: *const c_void,
             keys: *const *const c_void,
@@ -71,6 +82,16 @@ mod mac_native {
             key_callbacks: *const c_void,
             value_callbacks: *const c_void,
         ) -> *const c_void;
+        fn CFMachPortCreateRunLoopSource(
+            allocator: *const c_void,
+            port: *mut c_void,
+            order: isize,
+        ) -> *mut c_void;
+        fn CFMachPortInvalidate(port: *mut c_void);
+        fn CFRunLoopGetCurrent() -> *mut c_void;
+        fn CFRunLoopAddSource(rl: *mut c_void, source: *mut c_void, mode: *const c_void);
+        fn CFRunLoopRunInMode(mode: *const c_void, seconds: f64, return_after_source_handled: bool) -> i32;
+        fn CFRunLoopStop(rl: *mut c_void);
         fn CFRelease(cf: *const c_void);
     }
 
@@ -98,11 +119,13 @@ mod mac_native {
 
     const K_CG_MOUSE_EVENT_DELTA_X: u32 = 4;
     const K_CG_MOUSE_EVENT_DELTA_Y: u32 = 5;
+    const K_CG_EVENT_SOURCE_USER_DATA: u32 = 42;
     const K_CG_SCROLL_EVENT_UNIT_LINE: u32 = 1;
+    const K_CG_SESSION_EVENT_TAP: u32 = 1;
+    const K_CG_HEAD_INSERT_EVENT_TAP: u32 = 0;
+    const K_CG_EVENT_TAP_OPTION_LISTEN_ONLY: u32 = 1;
 
-    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
-
-    pub fn is_trusted() -> bool {
+    pub fn is_ax_only() -> bool {
         unsafe {
             let keys = [kAXTrustedCheckOptionPrompt];
             let values = [kCFBooleanFalse];
@@ -118,33 +141,24 @@ mod mac_native {
             if !dict.is_null() {
                 CFRelease(dict);
             }
-            if live || AXIsProcessTrusted() {
-                return true;
-            }
-            let sys = AXUIElementCreateSystemWide();
-            if sys.is_null() {
-                return false;
-            }
-            let attr = CFStringCreateWithCString(
-                ptr::null(),
-                c"AXFocusedApplication".as_ptr(),
-                K_CF_STRING_ENCODING_UTF8,
-            );
-            let mut focused: *const c_void = ptr::null();
-            let err = if !attr.is_null() {
-                AXUIElementCopyAttributeValue(sys, attr, &mut focused)
-            } else {
-                -1
-            };
-            if !attr.is_null() {
-                CFRelease(attr);
-            }
-            CFRelease(sys);
-            if !focused.is_null() {
-                CFRelease(focused);
-            }
-            err == 0 && !focused.is_null()
+            live && AXIsProcessTrusted()
         }
+    }
+
+    pub fn is_post_event_ok() -> bool {
+        unsafe { CGPreflightPostEventAccess() }
+    }
+
+    pub fn is_listen_event_ok() -> bool {
+        unsafe { CGPreflightListenEventAccess() }
+    }
+
+    pub fn is_secure_input_active() -> bool {
+        unsafe { IsSecureEventInputEnabled() }
+    }
+
+    pub fn is_trusted() -> bool {
+        is_ax_only() && is_post_event_ok()
     }
 
     pub fn prompt_if_needed() -> bool {
@@ -163,7 +177,139 @@ mod mac_native {
             if !dict.is_null() {
                 CFRelease(dict);
             }
-            trusted
+            let post = CGRequestPostEventAccess();
+            trusted && post
+        }
+    }
+
+    pub fn prompt_listen_event() -> bool {
+        unsafe { CGRequestListenEventAccess() }
+    }
+
+    struct ProbeCtx {
+        magic: i64,
+        received: std::sync::atomic::AtomicBool,
+        rl: std::sync::Mutex<Option<usize>>,
+    }
+
+    extern "C" fn probe_tap_cb(
+        _proxy: *mut c_void,
+        ev_type: u32,
+        event: *mut c_void,
+        user_info: *mut c_void,
+    ) -> *mut c_void {
+        if ev_type == K_CG_EVENT_MOUSE_MOVED && !event.is_null() && !user_info.is_null() {
+            unsafe {
+                let ctx = &*(user_info as *const ProbeCtx);
+                if CGEventGetIntegerValueField(event, K_CG_EVENT_SOURCE_USER_DATA) == ctx.magic {
+                    ctx.received.store(true, std::sync::atomic::Ordering::SeqCst);
+                    if let Ok(guard) = ctx.rl.lock() {
+                        if let Some(rl_addr) = *guard {
+                            CFRunLoopStop(rl_addr as *mut c_void);
+                        }
+                    }
+                }
+            }
+        }
+        event
+    }
+
+    pub fn run_hid_loopback_probe() -> (bool, Option<u64>, String) {
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc, Mutex,
+        };
+        let Some(poster) = MacEventPoster::new() else {
+            return (false, None, "Failed to create CGEventSource(hidSystemState)".to_string());
+        };
+        let test_ev = unsafe { CGEventCreateKeyboardEvent(poster.source, 0, true) };
+        if test_ev.is_null() {
+            return (false, None, "CGEventCreateKeyboardEvent failed".to_string());
+        }
+        unsafe { CFRelease(test_ev) };
+
+        let magic = 0x4750_5253_0001_77i64;
+        let ctx = Arc::new(ProbeCtx {
+            magic,
+            received: AtomicBool::new(false),
+            rl: Mutex::new(None),
+        });
+        let tap_ready = Arc::new(AtomicBool::new(false));
+        let tap_ok = Arc::new(AtomicBool::new(true));
+
+        let ctx_thread = Arc::clone(&ctx);
+        let ready_thread = Arc::clone(&tap_ready);
+        let ok_thread = Arc::clone(&tap_ok);
+        let handle = std::thread::spawn(move || unsafe {
+            let mask = 1u64 << K_CG_EVENT_MOUSE_MOVED;
+            let raw_ctx = Arc::into_raw(ctx_thread) as *mut c_void;
+            let tap = CGEventTapCreate(
+                K_CG_SESSION_EVENT_TAP,
+                K_CG_HEAD_INSERT_EVENT_TAP,
+                K_CG_EVENT_TAP_OPTION_LISTEN_ONLY,
+                mask,
+                probe_tap_cb,
+                raw_ctx,
+            );
+            if tap.is_null() {
+                ok_thread.store(false, Ordering::SeqCst);
+                ready_thread.store(true, Ordering::SeqCst);
+                let _ = Arc::from_raw(raw_ctx as *const ProbeCtx);
+                return;
+            }
+            let src = CFMachPortCreateRunLoopSource(ptr::null(), tap, 0);
+            if src.is_null() {
+                CFMachPortInvalidate(tap);
+                CFRelease(tap);
+                ok_thread.store(false, Ordering::SeqCst);
+                ready_thread.store(true, Ordering::SeqCst);
+                let _ = Arc::from_raw(raw_ctx as *const ProbeCtx);
+                return;
+            }
+            let rl = CFRunLoopGetCurrent();
+            CFRunLoopAddSource(rl, src, kCFRunLoopCommonModes);
+            CGEventTapEnable(tap, true);
+            {
+                let c = &*(raw_ctx as *const ProbeCtx);
+                if let Ok(mut g) = c.rl.lock() {
+                    *g = Some(rl as usize);
+                }
+            }
+            ready_thread.store(true, Ordering::SeqCst);
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.30, false);
+            CGEventTapEnable(tap, false);
+            CFMachPortInvalidate(tap);
+            CFRelease(src);
+            CFRelease(tap);
+            let _ = Arc::from_raw(raw_ctx as *const ProbeCtx);
+        });
+
+        let wait_start = std::time::Instant::now();
+        while !tap_ready.load(Ordering::SeqCst) && wait_start.elapsed().as_millis() < 120 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        if tap_ok.load(Ordering::SeqCst) {
+            let cur = poster.current_cursor_pos();
+            unsafe {
+                let marker = CGEventCreateMouseEvent(poster.source, K_CG_EVENT_MOUSE_MOVED, cur, 0);
+                if !marker.is_null() {
+                    CGEventSetIntegerValueField(marker, K_CG_EVENT_SOURCE_USER_DATA, magic);
+                    CGEventPost(K_CG_HID_EVENT_TAP, marker);
+                    CFRelease(marker);
+                }
+            }
+        }
+        let post_time = std::time::Instant::now();
+        let _ = handle.join();
+        let elapsed_ms = post_time.elapsed().as_millis() as u64;
+
+        if !tap_ok.load(Ordering::SeqCst) {
+            (false, None, "CGEventTapCreate denied (grant Input Monitoring / Reset TCC)".to_string())
+        } else if ctx.received.load(Ordering::SeqCst) {
+            (true, Some(elapsed_ms.max(1)), format!("HID loopback OK ({} ms)", elapsed_ms.max(1)))
+        } else {
+            (false, None, "Posted HID event dropped by macOS (Reset TCC & re-enable)".to_string())
         }
     }
 
@@ -296,6 +442,111 @@ mod mac_native {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MacPermissionReport {
+    pub accessibility: bool,
+    pub post_event: bool,
+    pub listen_event: bool,
+    pub secure_input_active: bool,
+    pub loopback_ok: bool,
+    pub loopback_ms: Option<u64>,
+    pub detail: String,
+}
+
+impl Default for MacPermissionReport {
+    fn default() -> Self {
+        Self {
+            accessibility: true,
+            post_event: true,
+            listen_event: true,
+            secure_input_active: false,
+            loopback_ok: true,
+            loopback_ms: None,
+            detail: "OK".to_string(),
+        }
+    }
+}
+
+impl MacPermissionReport {
+    pub fn all_passed(&self) -> bool {
+        self.accessibility
+            && self.post_event
+            && self.listen_event
+            && !self.secure_input_active
+            && self.loopback_ok
+    }
+
+    pub fn missing_labels(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if !self.accessibility {
+            out.push("Accessibility");
+        }
+        if !self.post_event {
+            out.push("Post Event");
+        }
+        if !self.listen_event {
+            out.push("Input Monitoring");
+        }
+        if self.secure_input_active {
+            out.push("Secure Input Blocker");
+        }
+        if !self.loopback_ok {
+            out.push("HID Loopback");
+        }
+        out
+    }
+
+    pub fn summary(&self) -> String {
+        if self.all_passed() {
+            match self.loopback_ms {
+                Some(ms) => format!("All perms + HID OK ({ms} ms)"),
+                None => "All permissions OK".to_string(),
+            }
+        } else {
+            format!("Missing: {}", self.missing_labels().join(", "))
+        }
+    }
+}
+
+pub fn check_mac_permissions(run_loopback: bool) -> MacPermissionReport {
+    #[cfg(target_os = "macos")]
+    {
+        let ax = mac_native::is_ax_only();
+        let post = mac_native::is_post_event_ok();
+        let listen = mac_native::is_listen_event_ok();
+        let secure = mac_native::is_secure_input_active();
+
+        let (loopback_ok, loopback_ms, detail) = if !ax {
+            (false, None, "Blocked: Accessibility off".to_string())
+        } else if !post {
+            (false, None, "Blocked: CGPreflightPostEventAccess is false".to_string())
+        } else if secure {
+            (false, None, "Blocked: Secure Event Input active in another app".to_string())
+        } else if !listen {
+            (false, None, "Grant Input Monitoring for event tap verification".to_string())
+        } else if run_loopback {
+            mac_native::run_hid_loopback_probe()
+        } else {
+            (true, None, "TCC granted (run Hard Check to probe HID tap)".to_string())
+        };
+
+        MacPermissionReport {
+            accessibility: ax,
+            post_event: post,
+            listen_event: listen,
+            secure_input_active: secure,
+            loopback_ok,
+            loopback_ms,
+            detail,
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = run_loopback;
+        MacPermissionReport::default()
+    }
+}
+
 pub fn is_accessibility_trusted() -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -317,16 +568,37 @@ pub fn request_accessibility_prompt() {
     }
 }
 
+pub fn request_input_monitoring_prompt() {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = mac_native::prompt_listen_event();
+        let _ = std::process::Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")
+            .spawn();
+    }
+}
+
+pub fn open_local_network_pane() {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")
+            .spawn();
+    }
+}
+
 pub fn reset_old_accessibility_entries() -> bool {
     #[cfg(target_os = "macos")]
     {
         let mut ok = true;
-        for bundle_id in ["com.gamepad.host.rs", "com.gamepad.host"] {
-            let status = std::process::Command::new("tccutil")
-                .args(["reset", "Accessibility", bundle_id])
-                .status();
-            if !status.map(|s| s.success()).unwrap_or(false) {
-                ok = false;
+        for service in ["Accessibility", "PostEvent", "ListenEvent"] {
+            for bundle_id in ["com.gamepad.host.rs", "com.gamepad.host"] {
+                let status = std::process::Command::new("tccutil")
+                    .args(["reset", service, bundle_id])
+                    .status();
+                if !status.map(|s| s.success()).unwrap_or(false) {
+                    ok = false;
+                }
             }
         }
         let _ = std::process::Command::new("open")
@@ -640,5 +912,32 @@ impl InputInjector {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MacPermissionReport;
+
+    #[test]
+    fn mac_permission_report_requires_all_gates_and_loopback() {
+        let mut r = MacPermissionReport::default();
+        assert!(r.all_passed());
+        r.listen_event = false;
+        assert!(!r.all_passed());
+        assert_eq!(r.missing_labels(), vec!["Input Monitoring"]);
+
+        r.post_event = false;
+        r.secure_input_active = true;
+        r.loopback_ok = false;
+        assert_eq!(
+            r.missing_labels(),
+            vec![
+                "Post Event",
+                "Input Monitoring",
+                "Secure Input Blocker",
+                "HID Loopback"
+            ]
+        );
     }
 }

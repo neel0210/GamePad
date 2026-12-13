@@ -29,6 +29,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     public var onClipboardSync: ((String) -> Void)?
     public var onPeerDisconnected: (() -> Void)?
     public var onDecryptError: ((String) -> Void)?
+    public var onNetworkHealthChanged: ((_ bonjourReady: Bool, _ udpBound: Bool, _ issue: String?) -> Void)?
 
     public override init() {
         super.init()
@@ -214,12 +215,26 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
             listener.service = NWListener.Service(name: hostName, type: Self.bonjourServiceType)
             listener.stateUpdateHandler = { [weak self] state in
                 DispatchQueue.main.async {
+                    guard let self else { return }
+                    let udpOk = self.isUdpBoundNow()
                     switch state {
                     case .ready:
-                        self?.isBonjourAdvertising = true
-                        self?.listeningPort = listener.port?.rawValue ?? port
-                    case .failed, .cancelled:
-                        self?.isBonjourAdvertising = false
+                        self.isBonjourAdvertising = true
+                        self.listeningPort = listener.port?.rawValue ?? port
+                        self.onNetworkHealthChanged?(true, udpOk, nil)
+                    case .waiting(let err):
+                        self.isBonjourAdvertising = false
+                        let desc = err.localizedDescription
+                        let isDenied = desc.contains("65555") || desc.localizedCaseInsensitiveContains("policy") || desc.localizedCaseInsensitiveContains("not permitted")
+                        let issue = isDenied
+                            ? "Local Network permission denied — enable GamePad Host in System Settings > Local Network"
+                            : "Network listener waiting: \(desc)"
+                        self.onNetworkHealthChanged?(false, udpOk, issue)
+                    case .failed(let err):
+                        self.isBonjourAdvertising = false
+                        self.onNetworkHealthChanged?(false, udpOk, "Bonjour/TCP listener failed: \(err.localizedDescription)")
+                    case .cancelled:
+                        self.isBonjourAdvertising = false
                     default:
                         break
                     }
@@ -586,10 +601,18 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         })
     }
 
+    private func isUdpBoundNow() -> Bool {
+        stateLock.lock()
+        let bound = udpRunning && udpSocketFd >= 0
+        stateLock.unlock()
+        return bound
+    }
+
     private func startUdpServer(port: UInt16) {
         let fd = socket(AF_INET, SOCK_DGRAM, 0)
         guard fd >= 0 else {
             HostLogger.shared.log("UDP socket creation failed", level: .error)
+            onNetworkHealthChanged?(isBonjourAdvertising, false, "UDP socket creation failed (errno \(errno))")
             return
         }
         var yes: Int32 = 1
@@ -609,8 +632,13 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
             }
         }
         guard bindRes == 0 else {
+            let errCode = errno
             close(fd)
-            HostLogger.shared.log("UDP bind error on port \(port)", level: .error)
+            HostLogger.shared.log("UDP bind error on port \(port) (errno \(errCode))", level: .error)
+            let issue = errCode == EPERM
+                ? "Local Network permission denied for UDP port \(port)"
+                : "UDP port \(port) bind failed (errno \(errCode))"
+            onNetworkHealthChanged?(isBonjourAdvertising, false, issue)
             return
         }
 
@@ -618,6 +646,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         udpSocketFd = fd
         udpRunning = true
         stateLock.unlock()
+        onNetworkHealthChanged?(isBonjourAdvertising, true, nil)
 
         udpQueue.async { [weak self] in
             self?.udpReceiveLoop(fd: fd)
