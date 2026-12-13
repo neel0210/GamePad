@@ -865,14 +865,15 @@ fn handle_pake_pairing(
     let pa_bytes = &req[HEADER_SIZE + 17..HEADER_SIZE + 82];
     let device_name = parse_device_name(&req[HEADER_SIZE + 82..]);
 
+    let is_loopback_usb = peer == "127.0.0.1" || peer == "::1" || peer == "::ffff:127.0.0.1";
     let (secret_bytes, host_id) = {
         let mut st = lock_shared(shared);
-        if !st.pairing_open {
-            send_pair_result(stream, 1, &[]);
+        if !st.pairing_open && !is_loopback_usb {
+            send_pair_result(stream, 3, &[]);
             st.push_log(format!("Rejected pairing from {peer} (pairing window closed)"));
             return;
         }
-        if st.pairing_issued_at.elapsed() > Duration::from_secs(PAIRING_TTL_SECS) {
+        if !is_loopback_usb && st.pairing_issued_at.elapsed() > Duration::from_secs(PAIRING_TTL_SECS) {
             st.rotate_pairing_secrets(true, Some("Pairing code expired — rotated PIN/QR"));
             send_pair_result(stream, 1, &[]);
             return;
