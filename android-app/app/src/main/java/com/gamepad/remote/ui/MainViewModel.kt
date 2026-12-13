@@ -59,6 +59,7 @@ class MainViewModel @Inject constructor(
 
     val hosts: StateFlow<List<DiscoveredHost>> = discoveryManager.hosts
     val localWifiIp: StateFlow<String?> = discoveryManager.localWifiIp
+    val isScanningHosts: StateFlow<Boolean> = discoveryManager.isScanning
     val settings: StateFlow<AppSettings> = settingsRepository.settings
     val connectionState: StateFlow<ConnectionState> = RemoteSessionService.state
     val activeHostName: StateFlow<String?> = RemoteSessionService.activeHostName

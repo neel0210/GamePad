@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -210,14 +211,21 @@ fun GamepadOverlay(
 
         RayquazaBackdrop(modifier = Modifier.fillMaxSize())
 
+        val latestPlacements by rememberUpdatedState(placements)
+        val latestEditMode by rememberUpdatedState(editMode)
+        val latestDeadZone by rememberUpdatedState(profile.deadZone)
+
         // Multi-touch input surface (handles 5+ simultaneous pointers with no ghost presses)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(placements, editMode, profile.deadZone) {
+                .pointerInput(widthPx, heightPx) {
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent()
+                            val currentPlacements = latestPlacements
+                            val isEditing = latestEditMode
+                            val deadZone = latestDeadZone
                             lastTouchMs = System.currentTimeMillis()
                             isDimmed = false
                             var nextDpad = 0
@@ -230,29 +238,31 @@ fun GamepadOverlay(
                             for (change in event.changes) {
                                 if (change.pressed) {
                                     val assigned = pointerAssignments[change.id] ?: run {
-                                        val hit = findHitControl(change.position, placements, widthPx, heightPx, density.density)
+                                        val hit = findHitControl(change.position, currentPlacements, widthPx, heightPx, density.density)
                                         if (hit != null) {
                                             pointerAssignments[change.id] = hit
-                                            if (editMode) onControlSelected(hit) else onHaptic()
+                                            if (isEditing) onControlSelected(hit) else onHaptic()
                                         }
                                         hit
                                     }
 
                                     if (assigned != null) {
-                                        if (editMode) {
+                                        if (isEditing) {
                                             change.consume()
-                                            val nx = (change.position.x / widthPx).coerceIn(0.05f, 0.95f)
-                                            val ny = (change.position.y / heightPx).coerceIn(0.05f, 0.95f)
+                                            val rawX = (change.position.x / widthPx).coerceIn(0.05f, 0.95f)
+                                            val rawY = (change.position.y / heightPx).coerceIn(0.05f, 0.95f)
+                                            val nx = (kotlin.math.round(rawX * 40f) / 40f).coerceIn(0.05f, 0.95f)
+                                            val ny = (kotlin.math.round(rawY * 40f) / 40f).coerceIn(0.05f, 0.95f)
                                             onPlacementMoved(assigned, nx, ny)
                                         } else {
-                                            val placement = placements.firstOrNull { it.id == assigned }
+                                            val placement = currentPlacements.firstOrNull { it.id == assigned }
                                             if (assigned == ControlElementId.DPAD && placement != null) {
                                                 val cx = placement.xNorm * widthPx
                                                 val cy = placement.yNorm * heightPx
                                                 val radius = 64f * placement.scale * density.density
                                                 val dx = ((change.position.x - cx) / radius).coerceIn(-1f, 1f)
                                                 val dy = ((change.position.y - cy) / radius).coerceIn(-1f, 1f)
-                                                nextDpad = nextDpad or ControllerLayoutEngine.resolveDpadMask(dx, dy, profile.deadZone)
+                                                nextDpad = nextDpad or ControllerLayoutEngine.resolveDpadMask(dx, dy, deadZone)
                                             } else if (assigned == ControlElementId.LEFT_STICK && placement != null) {
                                                 val (sx, sy) = resolveStickAxes(
                                                     change.position.x,

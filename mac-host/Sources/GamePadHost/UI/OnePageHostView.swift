@@ -427,6 +427,8 @@ struct OnePageHostView: View {
                                         controller.selectedEmulator = chosen
                                         if let app = launcher.installedApp(for: chosen) {
                                             launcher.launch(emulator: app, game: game)
+                                        } else {
+                                            controller.lastError = "\(chosen.shortLabel) is not installed on this Mac"
                                         }
                                     }
                                     .buttonStyle(CleanActionButtonStyle(compact: true))

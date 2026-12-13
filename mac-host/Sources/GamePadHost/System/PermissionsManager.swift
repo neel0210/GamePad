@@ -427,21 +427,26 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
         if let current = Bundle.main.bundleIdentifier, !ids.contains(current) {
             ids.append(current)
         }
-        for service in ["Accessibility", "PostEvent", "ListenEvent"] {
-            for bundleId in ids {
-                let task = Process()
-                task.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
-                task.arguments = ["reset", service, bundleId]
-                try? task.run()
-                task.waitUntilExit()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            for service in ["Accessibility", "PostEvent", "ListenEvent"] {
+                for bundleId in ids {
+                    let task = Process()
+                    task.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+                    task.arguments = ["reset", service, bundleId]
+                    try? task.run()
+                    task.waitUntilExit()
+                }
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                HostLogger.shared.log("Reset TCC entries (Accessibility, PostEvent, ListenEvent) — grant in Settings", level: .warn)
+                let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+                _ = AXIsProcessTrustedWithOptions(opts)
+                self.openPrivacyPane("Privacy_Accessibility")
+                self.startUntrustedPolling()
+                self.refresh(runHardProbe: false)
             }
         }
-        HostLogger.shared.log("Reset TCC entries (Accessibility, PostEvent, ListenEvent) — grant in Settings", level: .warn)
-        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(opts)
-        openPrivacyPane("Privacy_Accessibility")
-        startUntrustedPolling()
-        refresh(runHardProbe: false)
     }
 
     public func openLocalNetworkPane() {
