@@ -49,6 +49,14 @@ mod platform {
         fn GetForegroundWindow() -> isize;
         fn GetWindowThreadProcessId(hwnd: isize, process_id: *mut u32) -> u32;
         fn GetWindowTextW(hwnd: isize, lp_string: *mut u16, n_max_count: i32) -> i32;
+        fn SystemParametersInfoW(ui_action: u32, ui_param: u32, pv_param: *mut core::ffi::c_void, f_win_ini: u32) -> i32;
+    }
+
+    pub fn set_mute_key_sound(mute: bool) {
+        const SPI_SETBEEP: u32 = 0x0002;
+        unsafe {
+            let _ = SystemParametersInfoW(SPI_SETBEEP, u32::from(!mute), core::ptr::null_mut(), 0);
+        }
     }
 
     pub fn foreground_window_title() -> Option<String> {
@@ -245,6 +253,44 @@ mod platform {
         None
     }
 
+    pub fn set_mute_key_sound(mute: bool) {
+        #[cfg(target_os = "macos")]
+        {
+            use std::sync::atomic::{AtomicI32, Ordering};
+            static SAVED_ALERT_VOL: AtomicI32 = AtomicI32::new(-1);
+            std::thread::spawn(move || {
+                if mute {
+                    if SAVED_ALERT_VOL.load(Ordering::Relaxed) < 0 {
+                        if let Ok(out) = std::process::Command::new("/usr/bin/osascript")
+                            .args(["-e", "alert volume of (get volume settings)"])
+                            .output()
+                        {
+                            if let Ok(v) = String::from_utf8_lossy(&out.stdout).trim().parse::<i32>() {
+                                SAVED_ALERT_VOL.store(v.clamp(0, 100), Ordering::Relaxed);
+                            } else {
+                                SAVED_ALERT_VOL.store(100, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                    let _ = std::process::Command::new("/usr/bin/osascript")
+                        .args(["-e", "set volume alert volume 0"])
+                        .status();
+                } else {
+                    let prev = SAVED_ALERT_VOL.swap(-1, Ordering::Relaxed);
+                    if prev >= 0 {
+                        let _ = std::process::Command::new("/usr/bin/osascript")
+                            .args(["-e", &format!("set volume alert volume {prev}")])
+                            .status();
+                    }
+                }
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = mute;
+        }
+    }
+
     pub struct TrayController;
     impl TrayController {
         pub fn new() -> Option<Self> {
@@ -259,5 +305,5 @@ mod platform {
 
 pub use platform::{
     check_firewall, fix_firewall, foreground_window_title, is_foreground_elevated, set_keep_awake,
-    TrayController,
+    set_mute_key_sound, TrayController,
 };

@@ -47,6 +47,7 @@ struct FrameSnapshot {
     recently_active: bool,
     launch_at_login: bool,
     keep_awake: bool,
+    mute_key_sound: bool,
     clipboard_sync: bool,
     trusted_devices: Vec<TrustedDeviceRecord>,
     last_error: Option<String>,
@@ -314,6 +315,7 @@ impl eframe::App for GamePadHostApp {
                 recently_active,
                 launch_at_login: st.launch_at_login,
                 keep_awake: st.keep_awake,
+                mute_key_sound: st.mute_key_sound,
                 clipboard_sync: st.clipboard_sync,
                 trusted_devices: st.trusted_devices.clone(),
                 last_error: st.last_error.clone(),
@@ -1303,6 +1305,22 @@ impl GamePadHostApp {
             hairline_separator(ui);
             ui.add_space(8.0);
 
+            let mut mute_snd = snap.mute_key_sound;
+            if ui.checkbox(&mut mute_snd, "Mute key press sound").changed() {
+                win_sys::set_mute_key_sound(mute_snd);
+                let mut st = lock_shared(&self.shared);
+                st.mute_key_sound = mute_snd;
+                save_host_config(&mut st);
+            }
+            ui.label(
+                egui::RichText::new("Silence OS system beep while playing (keeps game audio).")
+                    .size(11.5)
+                    .color(TEXT_SECONDARY),
+            );
+            ui.add_space(8.0);
+            hairline_separator(ui);
+            ui.add_space(8.0);
+
             let mut clip = snap.clipboard_sync;
             if ui.checkbox(&mut clip, "Allow phone clipboard sync (4 KB max)").changed() {
                 let mut st = lock_shared(&self.shared);
@@ -1692,6 +1710,7 @@ fn main() -> eframe::Result<()> {
         st.auto_switch_keymap = cfg.auto_switch_keymap;
         st.launch_at_login = cfg.launch_at_login;
         st.keep_awake = cfg.keep_awake;
+        st.mute_key_sound = cfg.mute_key_sound;
         st.clipboard_sync = cfg.clipboard_sync;
         if let Some(prof) = KeymapProfile::from_saved_label(&cfg.keymap_label) {
             st.keymap_profile = prof;
@@ -1724,6 +1743,9 @@ fn main() -> eframe::Result<()> {
         }
     }
     win_sys::set_keep_awake(keep_awake_init);
+    if lock_shared(&shared).mute_key_sound {
+        win_sys::set_mute_key_sound(true);
+    }
     start_servers(Arc::clone(&shared));
 
     let mut viewport = egui::ViewportBuilder::default()
