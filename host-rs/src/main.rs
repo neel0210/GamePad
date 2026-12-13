@@ -119,6 +119,11 @@ struct GamePadHostApp {
     tray: Option<TrayController>,
     allow_quit: bool,
     update_state: Arc<Mutex<updater::UpdateState>>,
+    fixing_firewall: bool,
+    firewall_result: Arc<Mutex<Option<Result<FirewallStatus, String>>>>,
+    checking_perms: bool,
+    perms_result: Arc<Mutex<Option<crate::input::MacPermissionReport>>>,
+    qr_copied_until: Option<Instant>,
 }
 
 impl GamePadHostApp {
@@ -159,6 +164,11 @@ impl GamePadHostApp {
             tray,
             allow_quit: false,
             update_state,
+            fixing_firewall: false,
+            firewall_result: Arc::new(Mutex::new(None)),
+            checking_perms: false,
+            perms_result: Arc::new(Mutex::new(None)),
+            qr_copied_until: None,
         }
     }
 
@@ -239,8 +249,32 @@ impl GamePadHostApp {
 impl eframe::App for GamePadHostApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if !self.titlebar_applied {
-            self.titlebar_applied = true;
-            apply_win_dark_titlebar();
+            self.titlebar_applied = apply_win_dark_titlebar();
+        }
+        if let Ok(mut res) = self.firewall_result.try_lock() {
+            if let Some(outcome) = res.take() {
+                self.fixing_firewall = false;
+                match outcome {
+                    Ok(status) => {
+                        self.firewall_status = status;
+                        lock_shared(&self.shared).push_log("Added Windows Firewall rule".to_string());
+                    }
+                    Err(err) => {
+                        lock_shared(&self.shared).push_log(format!("Firewall fix failed: {err}"));
+                    }
+                }
+            }
+        }
+        if let Ok(mut res) = self.perms_result.try_lock() {
+            if let Some(next) = res.take() {
+                self.checking_perms = false;
+                let mut st = lock_shared(&self.shared);
+                st.reinit_injector = true;
+                st.wake_udp();
+                st.push_log(format!("Hard check: {} ({})", next.summary(), next.detail));
+                self.mac_perms = next;
+                self.last_mac_perm_check = Instant::now();
+            }
         }
         self.handle_tray_actions(ctx);
         self.handle_key_remap(ctx);
@@ -514,19 +548,21 @@ impl GamePadHostApp {
                     &format!("Windows Firewall is blocking UDP {port} on private network"),
                     ACCENT_RED,
                 );
-                let fix_btn = egui::Button::new(egui::RichText::new("Fix").color(egui::Color32::WHITE))
+                let fix_label = if self.fixing_firewall { "Fixing..." } else { "Fix" };
+                let fix_btn = egui::Button::new(egui::RichText::new(fix_label).color(egui::Color32::WHITE))
                     .fill(ACCENT_RED)
                     .corner_radius(8.0);
-                if ui.add(fix_btn).clicked() {
-                    match win_sys::fix_firewall(port) {
-                        Ok(()) => {
-                            self.firewall_status = win_sys::check_firewall();
-                            lock_shared(&self.shared).push_log("Added Windows Firewall rule".to_string());
+                if ui.add_enabled(!self.fixing_firewall, fix_btn).clicked() {
+                    self.fixing_firewall = true;
+                    let slot = Arc::clone(&self.firewall_result);
+                    let ctx_clone = ui.ctx().clone();
+                    std::thread::spawn(move || {
+                        let out = win_sys::fix_firewall(port).map(|()| win_sys::check_firewall());
+                        if let Ok(mut guard) = slot.lock() {
+                            *guard = Some(out);
                         }
-                        Err(err) => {
-                            lock_shared(&self.shared).push_log(format!("Firewall fix failed: {err}"));
-                        }
-                    }
+                        ctx_clone.request_repaint();
+                    });
                 }
             });
         });
@@ -554,14 +590,18 @@ impl GamePadHostApp {
                         self.settings_tab = SettingsTab::Permissions;
                         self.show_settings = true;
                     }
-                    if ui.add(outlined_button("Check")).clicked() {
-                        let next = crate::input::check_mac_permissions(true);
-                        let mut st = lock_shared(&self.shared);
-                        st.reinit_injector = true;
-                        st.wake_udp();
-                        st.push_log(format!("Hard check: {} ({})", next.summary(), next.detail));
-                        self.mac_perms = next;
-                        self.last_mac_perm_check = Instant::now();
+                    let check_lbl = if self.checking_perms { "Checking..." } else { "Check" };
+                    if ui.add_enabled(!self.checking_perms, outlined_button(check_lbl)).clicked() {
+                        self.checking_perms = true;
+                        let slot = Arc::clone(&self.perms_result);
+                        let ctx_clone = ui.ctx().clone();
+                        std::thread::spawn(move || {
+                            let next = crate::input::check_mac_permissions(true);
+                            if let Ok(mut guard) = slot.lock() {
+                                *guard = Some(next);
+                            }
+                            ctx_clone.request_repaint();
+                        });
                     }
                     let fix_label = if !perms.accessibility || !perms.post_event {
                         "Grant Access"
@@ -625,6 +665,15 @@ impl GamePadHostApp {
                     .size(12.5)
                     .color(TEXT_SECONDARY),
                 );
+                if !self.rendered_qr_uri.is_empty() {
+                    ui.add_space(6.0);
+                    let copied = self.qr_copied_until.is_some_and(|t| t > Instant::now());
+                    let copy_lbl = if copied { "Copied URI" } else { "Copy Pairing URI" };
+                    if ui.add(outlined_button(copy_lbl)).clicked() {
+                        ui.ctx().copy_text(self.rendered_qr_uri.clone());
+                        self.qr_copied_until = Some(Instant::now() + Duration::from_secs(2));
+                    }
+                }
                 if snap.peer.is_some() {
                     ui.add_space(8.0);
                     if ui.add(outlined_button("Back to controller")).clicked() {

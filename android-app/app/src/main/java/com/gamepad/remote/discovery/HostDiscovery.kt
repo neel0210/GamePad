@@ -94,6 +94,9 @@ class HostDiscoveryManager(private val context: Context) {
     private val _localWifiIp = MutableStateFlow<String?>(null)
     val localWifiIp: StateFlow<String?> = _localWifiIp.asStateFlow()
 
+    private val _isScanning = MutableStateFlow(false)
+    val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
+
     private val scanScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @OptIn(ExperimentalCoroutinesApi::class)
     private val scanDispatcher = Dispatchers.IO.limitedParallelism(32)
@@ -109,32 +112,37 @@ class HostDiscoveryManager(private val context: Context) {
     fun scanWifiSubnet(port: Int = 47890) {
         subnetScanJob?.cancel()
         subnetScanJob = scanScope.launch {
-            val localIp = findLocalWifiIpv4()
-            _localWifiIp.value = localIp
-            val prefix = localIp?.substringBeforeLast('.') ?: return@launch
-            (1..254).map { hostByte ->
-                async(scanDispatcher) {
-                    val candidate = "$prefix.$hostByte"
-                    if (candidate == localIp) return@async
-                    val reachable = runCatching {
-                        Socket().use { s ->
-                            s.connect(InetSocketAddress(candidate, port), 180)
-                            true
-                        }
-                    }.getOrDefault(false)
-                    if (reachable) {
-                        upsertHost(
-                            DiscoveredHost(
-                                id = "wifi:$candidate:$port",
-                                name = "WiFi Host ($candidate)",
-                                address = candidate,
-                                port = port,
-                                transport = TransportType.WIFI
+            _isScanning.value = true
+            try {
+                val localIp = findLocalWifiIpv4()
+                _localWifiIp.value = localIp
+                val prefix = localIp?.substringBeforeLast('.') ?: return@launch
+                (1..254).map { hostByte ->
+                    async(scanDispatcher) {
+                        val candidate = "$prefix.$hostByte"
+                        if (candidate == localIp) return@async
+                        val reachable = runCatching {
+                            Socket().use { s ->
+                                s.connect(InetSocketAddress(candidate, port), 180)
+                                true
+                            }
+                        }.getOrDefault(false)
+                        if (reachable) {
+                            upsertHost(
+                                DiscoveredHost(
+                                    id = "wifi:$candidate:$port",
+                                    name = "WiFi Host ($candidate)",
+                                    address = candidate,
+                                    port = port,
+                                    transport = TransportType.WIFI
+                                )
                             )
-                        )
+                        }
                     }
-                }
-            }.awaitAll()
+                }.awaitAll()
+            } finally {
+                _isScanning.value = false
+            }
         }
     }
 
@@ -154,6 +162,7 @@ class HostDiscoveryManager(private val context: Context) {
     fun stopDiscovery() {
         subnetScanJob?.cancel()
         subnetScanJob = null
+        _isScanning.value = false
         stopNsd()
     }
 

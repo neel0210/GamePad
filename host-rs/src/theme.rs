@@ -266,7 +266,7 @@ pub fn draw_visual_controller(
     clicked_bit
 }
 
-pub fn apply_win_dark_titlebar() {
+pub fn apply_win_dark_titlebar() -> bool {
     #[cfg(target_os = "windows")]
     {
         #[link(name = "user32")]
@@ -282,8 +282,14 @@ pub fn apply_win_dark_titlebar() {
             if hwnd != 0 {
                 let light: i32 = 0;
                 let _ = DwmSetWindowAttribute(hwnd, 20, &light as *const i32, 4);
+                return true;
             }
         }
+        false
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        true
     }
 }
 

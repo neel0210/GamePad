@@ -221,6 +221,16 @@ fun RemoteViewScreen(
                     fontWeight = FontWeight.SemiBold
                 )
             }
+            OutlinedButton(
+                onClick = { editLayoutMode = !editLayoutMode },
+                border = BorderStroke(1.dp, if (editLayoutMode) AppPalette.AccentRed else hudBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = pillBg.copy(alpha = 0.90f),
+                    contentColor = Color.White
+                )
+            ) {
+                Text(if (editLayoutMode) "Editing" else "Layout", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+            }
             IconButton(
                 onClick = { showRemoteSettings = true },
                 modifier = Modifier
