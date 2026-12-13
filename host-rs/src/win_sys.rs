@@ -77,10 +77,11 @@ mod platform {
     }
 
     pub fn fix_firewall(port: u16) -> Result<(), String> {
+        // Use double-quoted rule names with escaped quotes inside PowerShell -Command "..."
         let script = format!(
-            "netsh advfirewall firewall delete rule name='GamePad Host' | Out-Null; \
-             netsh advfirewall firewall add rule name='GamePad Host' dir=in action=allow protocol=UDP localport={port} profile=private,domain | Out-Null; \
-             netsh advfirewall firewall add rule name='GamePad Host' dir=in action=allow protocol=TCP localport={port} profile=private,domain | Out-Null"
+            "netsh advfirewall firewall delete rule name=\\\"GamePad Host\\\" | Out-Null; \
+             netsh advfirewall firewall add rule name=\\\"GamePad Host\\\" dir=in action=allow protocol=UDP localport={port} profile=private,domain | Out-Null; \
+             netsh advfirewall firewall add rule name=\\\"GamePad Host\\\" dir=in action=allow protocol=TCP localport={port} profile=private,domain | Out-Null"
         );
         let status = Command::new("powershell")
             .args([

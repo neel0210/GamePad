@@ -551,11 +551,11 @@ pub fn default_key_name(bit: u32, profile: KeymapProfile) -> &'static str {
     }
 }
 
-pub fn display_key_for_bit<'a>(
+pub fn display_key_for_bit(
     bit: u32,
     profile: KeymapProfile,
-    overrides: &'a HashMap<u32, String>,
-) -> &'a str {
+    overrides: &HashMap<u32, String>,
+) -> &str {
     overrides
         .get(&bit)
         .map(String::as_str)

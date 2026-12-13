@@ -1,7 +1,7 @@
 package com.gamepad.remote.ui
 
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -34,7 +33,8 @@ import com.gamepad.remote.ui.theme.LogoBadge
 sealed class NavRoute(val route: String, val label: String) {
     data object Home : NavRoute("home", "Home")
     data object Pairing : NavRoute("pairing/{hostName}/{address}/{port}", "Pairing") {
-        fun create(host: DiscoveredHost) = "pairing/${host.name}/${host.address}/${host.port}"
+        fun create(host: DiscoveredHost) =
+            "pairing/${Uri.encode(host.name)}/${Uri.encode(host.address)}/${host.port}"
     }
     data object QrScanner : NavRoute("qr_scanner", "Scan QR")
     data object Remote : NavRoute("remote", "Remote")

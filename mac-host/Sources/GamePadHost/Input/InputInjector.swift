@@ -139,7 +139,7 @@ public final class InputInjector {
             let transitions = self.computeTransitions(from: self.previousButtons, to: 0)
             self.previousButtons = 0
             for t in transitions {
-                self.postKeyEvent(keyCode: CGKeyCode(t.keyCode), keyDown: false)
+                self.postKeyEventInternal(keyCode: CGKeyCode(t.keyCode), keyDown: false, requireActiveSession: false)
             }
         }
     }
@@ -166,7 +166,18 @@ public final class InputInjector {
     }
 
     public func postKeyEvent(keyCode: CGKeyCode, keyDown: Bool, flags: CGEventFlags = []) {
-        guard isAuthenticatedSessionActive, isInjectionEnabled else { return }
+        postKeyEventInternal(keyCode: keyCode, keyDown: keyDown, flags: flags, requireActiveSession: true)
+    }
+
+    private func postKeyEventInternal(
+        keyCode: CGKeyCode,
+        keyDown: Bool,
+        flags: CGEventFlags = [],
+        requireActiveSession: Bool
+    ) {
+        if requireActiveSession {
+            guard isAuthenticatedSessionActive, isInjectionEnabled else { return }
+        }
         guard Self.canPostEventsNow(), let src = ensureEventSource() else {
             if !warnedAccessibility {
                 warnedAccessibility = true
