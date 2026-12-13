@@ -155,7 +155,7 @@ fun SettingsBottomSheetContent(
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 SettingSliderRow(
-                    label = "D-Pad dead zone",
+                    label = "Stick & D-Pad dead zone",
                     valueText = "${(settings.stickDeadzone * 100).roundToInt()}%",
                     value = settings.stickDeadzone,
                     onValueChange = {

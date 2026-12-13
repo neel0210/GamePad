@@ -28,6 +28,60 @@
       "leftStick": { "up": "W", "down": "S", "left": "A", "right": "D" },
       "rightStick": { "up": "Shift+Up", "down": "Shift+Down", "left": "Shift+Left", "right": "Shift+Right" }
     },
+    "ryujinx": {
+      "label": "Ryujinx",
+      "buttons": {
+        "a": "J",
+        "b": "K",
+        "x": "U",
+        "y": "I",
+        "l": "Q",
+        "r": "E",
+        "zl": "Z",
+        "zr": "C",
+        "start": "Return",
+        "select": "Tab",
+        "home": "H",
+        "dpadUp": "Up",
+        "dpadDown": "Down",
+        "dpadLeft": "Left",
+        "dpadRight": "Right",
+        "l3": "F",
+        "r3": "G",
+        "saveState": "F1",
+        "loadState": "F2",
+        "screenshot": "F12"
+      },
+      "leftStick": { "up": "W", "down": "S", "left": "A", "right": "D" },
+      "rightStick": { "up": "Shift+Up", "down": "Shift+Down", "left": "Shift+Left", "right": "Shift+Right" }
+    },
+    "citra": {
+      "label": "Citra / Azahar",
+      "buttons": {
+        "a": "J",
+        "b": "K",
+        "x": "U",
+        "y": "I",
+        "l": "Q",
+        "r": "E",
+        "zl": "Z",
+        "zr": "C",
+        "start": "Return",
+        "select": "Tab",
+        "home": "H",
+        "dpadUp": "Up",
+        "dpadDown": "Down",
+        "dpadLeft": "Left",
+        "dpadRight": "Right",
+        "l3": "F",
+        "r3": "G",
+        "saveState": "F1",
+        "loadState": "F2",
+        "screenshot": "F12"
+      },
+      "leftStick": { "up": "W", "down": "S", "left": "A", "right": "D" },
+      "rightStick": { "up": "Shift+Up", "down": "Shift+Down", "left": "Shift+Left", "right": "Shift+Right" }
+    },
     "mgba": {
       "label": "mGBA / RetroArch",
       "buttons": {

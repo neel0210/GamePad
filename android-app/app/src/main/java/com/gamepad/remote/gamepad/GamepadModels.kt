@@ -57,32 +57,36 @@ data class ControllerProfileConfig(
 object ControllerLayoutEngine {
     fun defaultPlacements(type: ConsoleLayoutType, portrait: Boolean = false): List<ControlPlacement> {
         val base = mutableListOf(
-            ControlPlacement(ControlElementId.DPAD, if (portrait) 0.22f else 0.14f, if (portrait) 0.72f else 0.66f, 1.05f),
-            ControlPlacement(ControlElementId.A, if (portrait) 0.87f else 0.90f, if (portrait) 0.64f else 0.60f, 1.0f),
-            ControlPlacement(ControlElementId.B, if (portrait) 0.73f else 0.79f, if (portrait) 0.76f else 0.74f, 1.0f),
-            ControlPlacement(ControlElementId.SELECT, 0.42f, if (portrait) 0.88f else 0.87f, 0.85f),
-            ControlPlacement(ControlElementId.START, 0.58f, if (portrait) 0.88f else 0.87f, 0.85f),
-            ControlPlacement(ControlElementId.SAVE_STATE, 0.40f, 0.24f, 0.78f),
-            ControlPlacement(ControlElementId.FAST_FORWARD, 0.50f, 0.24f, 0.78f),
-            ControlPlacement(ControlElementId.LOAD_STATE, 0.60f, 0.24f, 0.78f)
+            ControlPlacement(ControlElementId.DPAD, if (portrait) 0.24f else 0.14f, if (portrait) 0.77f else 0.66f, if (portrait) 0.88f else 1.0f),
+            ControlPlacement(ControlElementId.A, if (portrait) 0.89f else 0.92f, if (portrait) 0.58f else 0.52f, 1.0f),
+            ControlPlacement(ControlElementId.B, if (portrait) 0.78f else 0.84f, if (portrait) 0.68f else 0.64f, 1.0f),
+            ControlPlacement(ControlElementId.SELECT, 0.42f, if (portrait) 0.90f else 0.89f, 0.85f),
+            ControlPlacement(ControlElementId.START, 0.58f, if (portrait) 0.90f else 0.89f, 0.85f),
+            ControlPlacement(ControlElementId.SAVE_STATE, 0.38f, 0.18f, 0.78f),
+            ControlPlacement(ControlElementId.FAST_FORWARD, 0.48f, 0.18f, 0.78f),
+            ControlPlacement(ControlElementId.LOAD_STATE, 0.58f, 0.18f, 0.78f)
         )
         if (type == ConsoleLayoutType.GBA || type == ConsoleLayoutType.NDS || type == ConsoleLayoutType.SWITCH) {
-            base.add(ControlPlacement(ControlElementId.L, 0.10f, 0.29f, 0.9f))
-            base.add(ControlPlacement(ControlElementId.R, 0.90f, 0.29f, 0.9f))
+            base.add(ControlPlacement(ControlElementId.L, if (portrait) 0.10f else 0.09f, if (portrait) 0.27f else 0.20f, 0.9f))
+            base.add(ControlPlacement(ControlElementId.R, if (portrait) 0.90f else 0.91f, if (portrait) 0.27f else 0.20f, 0.9f))
         }
         if (type == ConsoleLayoutType.NDS || type == ConsoleLayoutType.SWITCH) {
-            base.add(ControlPlacement(ControlElementId.X, if (portrait) 0.73f else 0.80f, if (portrait) 0.54f else 0.44f, 1.0f))
-            base.add(ControlElementId.Y.let { ControlPlacement(it, if (portrait) 0.59f else 0.71f, if (portrait) 0.64f else 0.56f, 1.0f) })
+            base.add(ControlPlacement(ControlElementId.X, if (portrait) 0.78f else 0.84f, if (portrait) 0.48f else 0.40f, 1.0f))
+            base.add(ControlPlacement(ControlElementId.Y, if (portrait) 0.67f else 0.76f, if (portrait) 0.58f else 0.52f, 1.0f))
         }
         if (type == ConsoleLayoutType.NDS) {
-            base.add(ControlPlacement(ControlElementId.NDS_TOUCH, 0.50f, if (portrait) 0.44f else 0.52f, 1.0f, 0.35f))
+            base.add(ControlPlacement(ControlElementId.NDS_TOUCH, 0.50f, if (portrait) 0.42f else 0.52f, 1.0f, 0.35f))
         }
         if (type == ConsoleLayoutType.SWITCH) {
-            base.add(ControlPlacement(ControlElementId.ZL, 0.22f, 0.29f, 0.85f))
-            base.add(ControlPlacement(ControlElementId.ZR, 0.78f, 0.29f, 0.85f))
-            base.add(ControlPlacement(ControlElementId.HOME, 0.50f, 0.87f, 0.75f))
-            base.add(ControlPlacement(ControlElementId.L3, 0.35f, if (portrait) 0.74f else 0.72f, 0.72f))
-            base.add(ControlPlacement(ControlElementId.R3, 0.61f, if (portrait) 0.74f else 0.72f, 0.72f))
+            base.removeAll { it.id == ControlElementId.DPAD }
+            base.add(ControlPlacement(ControlElementId.LEFT_STICK, if (portrait) 0.18f else 0.13f, if (portrait) 0.54f else 0.48f, if (portrait) 1.0f else 1.05f))
+            base.add(ControlPlacement(ControlElementId.DPAD, if (portrait) 0.24f else 0.24f, if (portrait) 0.77f else 0.74f, 0.88f))
+            base.add(ControlPlacement(ControlElementId.RIGHT_STICK, if (portrait) 0.71f else 0.71f, if (portrait) 0.78f else 0.75f, if (portrait) 0.88f else 0.92f))
+            base.add(ControlPlacement(ControlElementId.ZL, if (portrait) 0.23f else 0.21f, if (portrait) 0.27f else 0.20f, 0.85f))
+            base.add(ControlPlacement(ControlElementId.ZR, if (portrait) 0.77f else 0.79f, if (portrait) 0.27f else 0.20f, 0.85f))
+            base.add(ControlPlacement(ControlElementId.HOME, 0.50f, if (portrait) 0.90f else 0.89f, 0.75f))
+            base.add(ControlPlacement(ControlElementId.L3, if (portrait) 0.38f else 0.36f, if (portrait) 0.77f else 0.75f, 0.72f))
+            base.add(ControlPlacement(ControlElementId.R3, if (portrait) 0.58f else 0.59f, if (portrait) 0.77f else 0.75f, 0.72f))
         }
         return base
     }
@@ -118,10 +122,11 @@ object ControllerLayoutEngine {
     /**
      * Applies radial dead zone to an analog stick axis pair (-1f..1f).
      */
-    fun applyRadialDeadZone(x: Float, y: Float, deadZone: Float): Pair<Short, Short> {
+    fun applyRadialDeadZone(x: Float, y: Float, deadZone: Float, sensitivity: Float = 1.0f): Pair<Short, Short> {
+        val dz = deadZone.coerceIn(0f, 0.9f)
         val mag = hypot(x, y)
-        if (mag <= deadZone || mag < 1e-5f) return 0.toShort() to 0.toShort()
-        val scaled = ((mag - deadZone) / (1f - deadZone)).coerceIn(0f, 1f)
+        if (mag <= dz || mag < 1e-5f) return 0.toShort() to 0.toShort()
+        val scaled = (((mag - dz) / (1f - dz)) * sensitivity).coerceIn(0f, 1f)
         val nx = (x / mag) * scaled
         val ny = (y / mag) * scaled
         return (nx * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort() to
