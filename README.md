@@ -16,6 +16,23 @@
 
 ---
 
+## Supported Emulators & Platforms
+
+Pre-configured keymaps (all buttons & sticks click-to-remap on macOS and Windows):
+
+| Category | Profiles |
+| --- | --- |
+| **Switch** | Ryujinx, Eden / Citron / Sudachi, NX Play |
+| **Nintendo Handheld** | Azahar / Citra (3DS), melonDS (DS), mGBA (GB / GBC / GBA) |
+| **GameCube / Wii** | Dolphin |
+| **PlayStation** | PCSX2 (PS2), DuckStation (PS1), PPSSPP (PSP), RPCS3 (PS3) |
+| **Multi-System** | RetroArch, OpenEmu |
+| **PC Games** | PC Games (WASD + custom bindings) |
+
+Android layouts: **Switch**, **PlayStation**, **PC / Xbox**, **DS / 3DS**, **GBA**, **GB / GBC**.
+
+---
+
 ## Screenshots
 
 | macOS / Desktop Host | Android Client (Dark Mode) |
