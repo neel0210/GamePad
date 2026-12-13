@@ -237,7 +237,7 @@ jobs:
           body: |
             ### macOS One-Liner Installer (bypasses Gatekeeper security prompt)
             ```bash
-            curl -fsSL https://raw.githubusercontent.com/neel0210/PokePad/main/install.sh | bash
+            curl -fsSL https://raw.githubusercontent.com/neel0210/GamePad/main/install.sh | bash
             ```
 
             commit:${{ github.sha }}

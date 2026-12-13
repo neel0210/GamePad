@@ -15,18 +15,18 @@ Open-source, non-profit Wi-Fi gamepad and keyboard remote controller from an And
 Installs `PokePadHost.app` into `/Applications` (or `~/Applications`), clears macOS Gatekeeper quarantine (`xattr -cr`), and launches the app:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/neel0210/PokePad/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/neel0210/GamePad/main/install.sh | bash
 ```
 
 To install the cross-platform Rust host (`PokePadHost-RS.app`) instead of the native Swift host:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/neel0210/PokePad/main/install.sh | bash -s -- --rs
+curl -fsSL https://raw.githubusercontent.com/neel0210/GamePad/main/install.sh | bash -s -- --rs
 ```
 
 ### Windows & Android
 
-Download binaries from [GitHub Releases](https://github.com/neel0210/PokePad/releases):
+Download binaries from [GitHub Releases](https://github.com/neel0210/GamePad/releases):
 
 | Platform | Artifact | Notes |
 | --- | --- | --- |

@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use crate::network::SharedHostState;
 
-const RELEASES_URL: &str = "https://api.github.com/repos/neel0210/PokePad/releases";
+const RELEASES_URL: &str = "https://api.github.com/repos/neel0210/GamePad/releases";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateState {

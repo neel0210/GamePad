@@ -164,7 +164,13 @@ class AppUpdater @Inject constructor(
             if (rel.optBoolean("draft", false)) continue
 
             val assets = rel.optJSONArray("assets") ?: continue
-            val apkUrl = selectApkAssetUrl(assets) ?: continue
+            val pairs = buildList {
+                for (j in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(j) ?: continue
+                    add(asset.optString("name", "") to asset.optString("browser_download_url", ""))
+                }
+            }
+            val apkUrl = selectApkAssetUrl(pairs) ?: continue
 
             val tag = rel.optString("tag_name", "")
             val remoteSha = extractCommitSha(rel.optString("body", ""))
@@ -190,19 +196,16 @@ class AppUpdater @Inject constructor(
 
     companion object {
         private const val RELEASES_API =
-            "https://api.github.com/repos/neel0210/PokePad/releases?per_page=10"
+            "https://api.github.com/repos/neel0210/GamePad/releases?per_page=10"
 
         internal fun extractCommitSha(body: String): String? {
             val regex = Regex("""commit:([0-9a-fA-F]{7,40})""")
             return regex.find(body)?.groupValues?.getOrNull(1)?.take(7)?.lowercase()
         }
 
-        internal fun selectApkAssetUrl(assets: JSONArray): String? {
+        internal fun selectApkAssetUrl(assets: List<Pair<String, String>>): String? {
             var chosen: String? = null
-            for (j in 0 until assets.length()) {
-                val asset = assets.optJSONObject(j) ?: continue
-                val name = asset.optString("name", "")
-                val url = asset.optString("browser_download_url", "")
+            for ((name, url) in assets) {
                 if (name.endsWith(".apk", ignoreCase = true) &&
                     !name.contains("unsigned", ignoreCase = true) &&
                     url.isNotEmpty()

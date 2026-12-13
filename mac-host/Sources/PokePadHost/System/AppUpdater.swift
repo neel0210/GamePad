@@ -18,7 +18,7 @@ public final class AppUpdater: ObservableObject {
     public let currentVersion: String
     public let currentBuildSha: String
 
-    private static let releasesEndpoint = URL(string: "https://api.github.com/repos/neel0210/PokePad/releases")!
+    private static let releasesEndpoint = URL(string: "https://api.github.com/repos/neel0210/GamePad/releases")!
 
     nonisolated public init() {
         let info = Bundle.main.infoDictionary

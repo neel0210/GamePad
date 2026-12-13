@@ -3,14 +3,14 @@
 # PokePad Host Installer & Updater for macOS
 #
 # One-liner to install / update (bypasses macOS Gatekeeper quarantine):
-#   curl -fsSL https://raw.githubusercontent.com/neel0210/PokePad/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/neel0210/GamePad/main/install.sh | bash
 #
 # Pass --rs for the Rust macOS build instead of the native Swift app:
-#   curl -fsSL https://raw.githubusercontent.com/neel0210/PokePad/main/install.sh | bash -s -- --rs
+#   curl -fsSL https://raw.githubusercontent.com/neel0210/GamePad/main/install.sh | bash -s -- --rs
 # ==============================================================================
 set -euo pipefail
 
-REPO="neel0210/PokePad"
+REPO="neel0210/GamePad"
 APP_NAME="PokePadHost"
 ZIP_ASSET="PokePadHost-macOS.zip"
 DMG_ASSET="PokePadHost.dmg"

@@ -31,7 +31,7 @@ import com.pokepad.remote.ui.theme.PokePalette
 import com.pokepad.remote.update.UpdateState
 import androidx.compose.runtime.getValue
 
-internal const val POKEPAD_REPO_URL = "https://github.com/neel0210/PokePad"
+internal const val POKEPAD_REPO_URL = "https://github.com/neel0210/GamePad"
 
 @Composable
 fun AboutScreen(
@@ -66,7 +66,7 @@ fun AboutScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     OutlinedButton(onClick = { uriHandler.openUri(POKEPAD_REPO_URL) }) {
-                        Text("GitHub: github.com/neel0210/PokePad", maxLines = 1)
+                        Text("GitHub: github.com/neel0210/GamePad", maxLines = 1)
                     }
                 }
             }

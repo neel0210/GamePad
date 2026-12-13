@@ -28,6 +28,7 @@ public final class HostController: ObservableObject {
     @Published public private(set) var lastMouseDy: Int16 = 0
     @Published public private(set) var lastMouseAt: Date?
     @Published public private(set) var pairedDevices: [TrustedDevice] = []
+    @Published public var forcePairMode = false
     @Published public private(set) var lastButtons: UInt32 = 0
     @Published public private(set) var packetCount: UInt64 = 0
     @Published public var injectionEnabled: Bool = true {
@@ -114,6 +115,7 @@ public final class HostController: ObservableObject {
                 self.connectedDeviceId = peerIp
                 self.connectedDeviceName = resolvedName
                 self.connectedPeerEndpoint = "\(peerIp):\(defPort)"
+                self.forcePairMode = false
                 self.isRemoteControlActive = true
                 self.connectionHealth = .connected
                 self.sessionStartedAt = now
@@ -270,8 +272,12 @@ public final class HostController: ObservableObject {
     }
 
     public func updateKeyBinding(button: GamepadButton, keyCode: UInt16) {
+        updateKeyBinding(rawBit: button.rawValue, keyCode: keyCode)
+    }
+
+    public func updateKeyBinding(rawBit: Int, keyCode: UInt16) {
         var next = activeKeyMap
-        next.bindings[button.rawValue] = keyCode
+        next.bindings[rawBit] = keyCode
         activeKeyMap = next
         inputInjector.activeProfile = next
         KeyMapProfile.save(next)

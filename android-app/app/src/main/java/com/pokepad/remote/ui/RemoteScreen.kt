@@ -413,7 +413,7 @@ fun RemoteViewScreen(
                             onClick = { uriHandler.openUri(POKEPAD_REPO_URL) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("GitHub: neel0210/PokePad", maxLines = 1)
+                            Text("GitHub: neel0210/GamePad", maxLines = 1)
                         }
                     }
                 },

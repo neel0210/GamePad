@@ -24,10 +24,13 @@ public final class EmulatorLauncher: ObservableObject {
 
     private let gamesFolderKey = "pokepad.gamesFolderPath"
     private let nxModsRootKey = "pokepad.nxModsRootPath"
+    private let gameEmulatorsKey = "pokepad.gameEmulatorOverrides"
+    @Published public private(set) var gameEmulatorOverrides: [String: String] = [:]
     private let supportedApps = ["NX", "Ryujinx", "Sudachi", "Yuzu", "mGBA", "melonDS", "OpenEmu", "Citra", "Azahar", "Lime3DS"]
     private let supportedExtensions: Set<String> = ["gb", "gbc", "gba", "nds", "3ds", "cia", "nsp", "xci"]
 
     public init() {
+        gameEmulatorOverrides = (UserDefaults.standard.dictionary(forKey: gameEmulatorsKey) as? [String: String]) ?? [:]
         scanEmulators()
         if let savedMods = UserDefaults.standard.string(forKey: nxModsRootKey),
            FileManager.default.fileExists(atPath: savedMods) {
@@ -259,6 +262,41 @@ public final class EmulatorLauncher: ObservableObject {
         DispatchQueue.main.async {
             self.games = found
         }
+    }
+
+    public func emulatorChoice(for game: LocalGameFile) -> EmulatorId {
+        if let raw = gameEmulatorOverrides[game.id], let found = EmulatorId(rawValue: raw) {
+            return found
+        }
+        switch game.ext.uppercased() {
+        case "GB", "GBC", "GBA": return .mgba
+        case "NDS": return .melonds
+        case "3DS", "CIA": return .citra
+        case "NSP", "XCI": return .nxplay
+        default: return .openemu
+        }
+    }
+
+    public func setEmulatorChoice(_ emu: EmulatorId, for game: LocalGameFile) {
+        gameEmulatorOverrides[game.id] = emu.rawValue
+        UserDefaults.standard.set(gameEmulatorOverrides, forKey: gameEmulatorsKey)
+    }
+
+    public func installedApp(for emulator: EmulatorId) -> InstalledEmulator? {
+        let keywords: [String] = switch emulator {
+        case .nxplay: ["NX", "Sudachi", "Yuzu", "Ryujinx"]
+        case .mgba: ["mGBA", "OpenEmu"]
+        case .melonds: ["melonDS", "OpenEmu"]
+        case .openemu: ["OpenEmu"]
+        case .ryujinx: ["Ryujinx", "NX"]
+        case .citra: ["Citra", "Azahar", "Lime3DS"]
+        }
+        for kw in keywords {
+            if let match = installedEmulators.first(where: { $0.name.localizedCaseInsensitiveContains(kw) }) {
+                return match
+            }
+        }
+        return installedEmulators.first
     }
 
     public func launch(emulator: InstalledEmulator, game: LocalGameFile? = nil) {

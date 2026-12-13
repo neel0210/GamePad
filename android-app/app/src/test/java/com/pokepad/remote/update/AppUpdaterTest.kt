@@ -1,7 +1,5 @@
 package com.pokepad.remote.update
 
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -20,24 +18,20 @@ class AppUpdaterTest {
 
     @Test
     fun selectApkAssetUrl_skipsUnsignedAndPrefersRelease() {
-        val arr = JSONArray(
-            listOf(
-                JSONObject(mapOf("name" to "app-release-unsigned.apk", "browser_download_url" to "https://x/unsigned.apk")),
-                JSONObject(mapOf("name" to "app-debug.apk", "browser_download_url" to "https://x/debug.apk")),
-                JSONObject(mapOf("name" to "app-release.apk", "browser_download_url" to "https://x/release.apk"))
-            )
+        val assets = listOf(
+            "app-release-unsigned.apk" to "https://x/unsigned.apk",
+            "app-debug.apk" to "https://x/debug.apk",
+            "app-release.apk" to "https://x/release.apk"
         )
-        assertEquals("https://x/release.apk", AppUpdater.selectApkAssetUrl(arr))
+        assertEquals("https://x/release.apk", AppUpdater.selectApkAssetUrl(assets))
     }
 
     @Test
     fun selectApkAssetUrl_fallsBackToDebugWhenOnlyUnsignedReleasePresent() {
-        val arr = JSONArray(
-            listOf(
-                JSONObject(mapOf("name" to "app-release-unsigned.apk", "browser_download_url" to "https://x/unsigned.apk")),
-                JSONObject(mapOf("name" to "app-debug.apk", "browser_download_url" to "https://x/debug.apk"))
-            )
+        val assets = listOf(
+            "app-release-unsigned.apk" to "https://x/unsigned.apk",
+            "app-debug.apk" to "https://x/debug.apk"
         )
-        assertEquals("https://x/debug.apk", AppUpdater.selectApkAssetUrl(arr))
+        assertEquals("https://x/debug.apk", AppUpdater.selectApkAssetUrl(assets))
     }
 }

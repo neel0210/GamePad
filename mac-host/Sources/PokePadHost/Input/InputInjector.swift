@@ -49,18 +49,20 @@ public final class InputInjector {
             }
         }
         if activeProfile.emulator == .nxplay {
-            let stickMap: [(UInt32, UInt16, Bool)] = [
-                (Self.lStickUpBit, UInt16(kVK_ANSI_W), false),
-                (Self.lStickDownBit, UInt16(kVK_ANSI_S), false),
-                (Self.lStickLeftBit, UInt16(kVK_ANSI_A), false),
-                (Self.lStickRightBit, UInt16(kVK_ANSI_D), false),
-                (Self.rStickUpBit, UInt16(kVK_UpArrow), true),
-                (Self.rStickDownBit, UInt16(kVK_DownArrow), true),
-                (Self.rStickLeftBit, UInt16(kVK_LeftArrow), true),
-                (Self.rStickRightBit, UInt16(kVK_RightArrow), true),
+            let stickMap: [(Int, UInt32, UInt16, Bool)] = [
+                (21, Self.lStickUpBit, UInt16(kVK_ANSI_W), false),
+                (22, Self.lStickDownBit, UInt16(kVK_ANSI_S), false),
+                (23, Self.lStickLeftBit, UInt16(kVK_ANSI_A), false),
+                (24, Self.lStickRightBit, UInt16(kVK_ANSI_D), false),
+                (25, Self.rStickUpBit, UInt16(kVK_UpArrow), true),
+                (26, Self.rStickDownBit, UInt16(kVK_DownArrow), true),
+                (27, Self.rStickLeftBit, UInt16(kVK_LeftArrow), true),
+                (28, Self.rStickRightBit, UInt16(kVK_RightArrow), true),
             ]
-            for (bit, code, shift) in stickMap where (changed & bit) != 0 {
-                out.append(KeyTransition(keyCode: code, isDown: (newMask & bit) != 0, shiftHeld: shift))
+            for (bindKey, bit, fallback, defaultShift) in stickMap where (changed & bit) != 0 {
+                let code = activeProfile.bindings[bindKey] ?? fallback
+                let useShift = activeProfile.bindings[bindKey] == nil ? defaultShift : false
+                out.append(KeyTransition(keyCode: code, isDown: (newMask & bit) != 0, shiftHeld: useShift))
             }
         }
         return out

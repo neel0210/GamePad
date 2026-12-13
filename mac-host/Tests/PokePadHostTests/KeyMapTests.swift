@@ -52,4 +52,18 @@ final class KeyMapTests: XCTestCase {
         XCTAssertEqual(migrated.bindings[GamepadButton.dpadRight.rawValue], 124)
         _ = KeyMapProfile.reset(for: .nxplay)
     }
+
+    func testKeyGlyphFormatting() {
+        XCTAssertEqual(KeyMapProfile.keyGlyph(for: 36).short, "↵")
+        XCTAssertEqual(KeyMapProfile.keyGlyph(for: 48).short, "⇥")
+        XCTAssertEqual(KeyMapProfile.keyGlyph(for: 38).short, "J")
+    }
+
+    func testEmulatorChoiceDefaultsByExtension() {
+        let launcher = EmulatorLauncher()
+        let gba = LocalGameFile(id: "gba-test", title: "Emerald", ext: "GBA", fileURL: URL(fileURLWithPath: "/tmp/Emerald.gba"))
+        let nsp = LocalGameFile(id: "nsp-test", title: "Violet", ext: "NSP", fileURL: URL(fileURLWithPath: "/tmp/Violet.nsp"))
+        XCTAssertEqual(launcher.emulatorChoice(for: gba), .mgba)
+        XCTAssertEqual(launcher.emulatorChoice(for: nsp), .nxplay)
+    }
 }

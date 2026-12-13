@@ -102,19 +102,19 @@
   const cmdMap = {
     studio: {
       title: "bash // build.py",
-      code: `git clone https://github.com/neel0210/PokePad.git\ncd PokePad\npython build.py            # Launch PySide6 Dark Build & Release Studio`,
+      code: `git clone https://github.com/neel0210/GamePad.git\ncd GamePad\npython build.py            # Launch PySide6 Dark Build & Release Studio`,
     },
     windows: {
       title: "pwsh // windows host",
-      code: `git clone https://github.com/neel0210/PokePad.git\ncd PokePad\npython build.py --exe      # Run Rust tests + build pokepad-host.exe`,
+      code: `git clone https://github.com/neel0210/GamePad.git\ncd GamePad\npython build.py --exe      # Run Rust tests + build pokepad-host.exe`,
     },
     mac: {
       title: "zsh // macos app + dmg",
-      code: `git clone https://github.com/neel0210/PokePad.git\ncd PokePad/mac-host\nswift test\nbash scripts/build_dmg.sh  # Package PokePadHost.app & .dmg`,
+      code: `git clone https://github.com/neel0210/GamePad.git\ncd GamePad/mac-host\nswift test\nbash scripts/build_dmg.sh  # Package PokePadHost.app & .dmg`,
     },
     android: {
       title: "bash // android apk",
-      code: `git clone https://github.com/neel0210/PokePad.git\ncd PokePad\npython build.py --android  # Unit tests + assembleDebug APK\npython build.py --reinstall-apk  # Clean install via ADB`,
+      code: `git clone https://github.com/neel0210/GamePad.git\ncd GamePad\npython build.py --android  # Unit tests + assembleDebug APK\npython build.py --reinstall-apk  # Clean install via ADB`,
     },
   };
 

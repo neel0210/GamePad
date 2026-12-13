@@ -11,6 +11,17 @@ public enum EmulatorId: String, CaseIterable, Codable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
+    public var shortLabel: String {
+        switch self {
+        case .nxplay: return "Switch"
+        case .mgba: return "mGBA"
+        case .melonds: return "melonDS"
+        case .openemu: return "OpenEmu"
+        case .ryujinx: return "Ryujinx"
+        case .citra: return "Citra"
+        }
+    }
+
     public var hint: String {
         switch self {
         case .nxplay: return "WASD(L-Stick) Arrows(D-Pad) Shift+Arrows(R-Stick) + J(A) K(B) U(X) I(Y) F(L3) G(R3) Q(L) E(R) Z(ZL) C(ZR) Return(+) Tab(-)"
@@ -176,4 +187,30 @@ public struct KeyMapProfile: Codable, Equatable, Sendable {
         ("Shift", UInt16(kVK_Shift)), ("Space", UInt16(kVK_Space)),
         ("F1", UInt16(kVK_F1)), ("F2", UInt16(kVK_F2)), ("F12", UInt16(kVK_F12))
     ]
+
+    public static func keyGlyph(for keyCode: UInt16) -> (short: String, full: String) {
+        switch Int(keyCode) {
+        case kVK_Return: return ("↵", "Return")
+        case kVK_Tab: return ("⇥", "Tab")
+        case kVK_Space: return ("␣", "Space")
+        case kVK_Shift, kVK_RightShift: return ("⇧", "Shift")
+        case kVK_UpArrow: return ("↑", "Up Arrow")
+        case kVK_DownArrow: return ("↓", "Down Arrow")
+        case kVK_LeftArrow: return ("←", "Left Arrow")
+        case kVK_RightArrow: return ("→", "Right Arrow")
+        case kVK_Escape: return ("⎋", "Escape")
+        case kVK_Delete: return ("⌫", "Delete")
+        case kVK_ANSI_0: return ("0", "0")
+        case kVK_ANSI_5: return ("5", "5")
+        case kVK_ANSI_6: return ("6", "6")
+        case kVK_ANSI_7: return ("7", "7")
+        case kVK_ANSI_8: return ("8", "8")
+        case kVK_ANSI_9: return ("9", "9")
+        default:
+            if let match = selectableKeys.first(where: { $0.code == keyCode }) {
+                return (match.label, match.label)
+            }
+            return ("#\(keyCode)", "Key \(keyCode)")
+        }
+    }
 }
