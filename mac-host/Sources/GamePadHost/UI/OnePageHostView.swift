@@ -6,16 +6,12 @@ struct OnePageHostView: View {
     @ObservedObject var controller: HostController
     @ObservedObject var advertiser: HostDiscoveryAdvertiser
     @ObservedObject var permissions: PermissionsManager
-    @ObservedObject var launcher: EmulatorLauncher
 
     @State private var showSettingsSheet = false
     @State private var settingsInitialTab: MacSettingsTab = .general
     @State private var selectedTarget: MapperTarget?
     @State private var pendingConflict: (keyCode: UInt16, conflictingLabel: String)?
     @State private var keyMonitor: Any?
-    @State private var gameSearch = ""
-    @State private var showSearch = false
-    @FocusState private var searchFocused: Bool
 
     private var isPaired: Bool {
         controller.connectedDeviceName != nil
@@ -41,15 +37,6 @@ struct OnePageHostView: View {
             return ("\(name) · Lost", HostTheme.action)
         case .standby:
             return ("\(name) · Standby", HostTheme.textSecondary)
-        }
-    }
-
-    private var filteredGames: [LocalGameFile] {
-        let q = gameSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return launcher.games }
-        return launcher.games.filter {
-            $0.title.localizedCaseInsensitiveContains(q) ||
-            $0.ext.localizedCaseInsensitiveContains(q)
         }
     }
 
@@ -104,14 +91,6 @@ struct OnePageHostView: View {
         }
         .onAppear { installKeyCapture() }
         .onDisappear { removeKeyCapture() }
-        .background(
-            Button("") {
-                showSearch = true
-                searchFocused = true
-            }
-            .keyboardShortcut("f", modifiers: .command)
-            .opacity(0)
-        )
     }
 
     // MARK: - Top Bar
@@ -366,17 +345,15 @@ struct OnePageHostView: View {
         }
     }
 
-    // MARK: - Compact Bottom Row (Phone, Games, Controls)
+    // MARK: - Compact Bottom Row (Phone, Controls)
     private var bottomCardsRow: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 16) {
-                phoneCard.frame(minWidth: 230)
-                gamesCard.frame(minWidth: 230)
-                controlsCard.frame(minWidth: 230)
+                phoneCard.frame(minWidth: 280)
+                controlsCard.frame(minWidth: 280)
             }
             VStack(spacing: 16) {
                 phoneCard
-                gamesCard
                 controlsCard
             }
         }
@@ -431,71 +408,6 @@ struct OnePageHostView: View {
                     Button("Disconnect") { controller.disconnectSession() }
                         .buttonStyle(CleanSecondaryButtonStyle(compact: true))
                         .disabled(!isPaired)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private var gamesCard: some View {
-        SurfacePanel(padding: 18) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Games")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(HostTheme.textPrimary)
-                    Spacer()
-                    Button("Choose folder") { launcher.pickGamesFolder() }
-                        .buttonStyle(CleanSecondaryButtonStyle(compact: true))
-                }
-
-                if showSearch || !gameSearch.isEmpty {
-                    TextField("Search", text: $gameSearch)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.caption)
-                        .focused($searchFocused)
-                }
-
-                if launcher.games.isEmpty {
-                    Text("Switch, 3DS, DS, GBA, GC/Wii, PS1–PS3, PSP & retro ROMs.")
-                        .font(.caption)
-                        .foregroundColor(HostTheme.textSecondary)
-                } else {
-                    ScrollView {
-                        VStack(spacing: 8) {
-                            ForEach(filteredGames.prefix(20)) { game in
-                                let chosen = launcher.emulatorChoice(for: game)
-                                HStack(spacing: 8) {
-                                    Text(game.title)
-                                        .font(.system(size: 12.5, weight: .medium))
-                                        .foregroundColor(HostTheme.textPrimary)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    Picker("", selection: Binding(
-                                        get: { chosen },
-                                        set: { launcher.setEmulatorChoice($0, for: game) }
-                                    )) {
-                                        ForEach(EmulatorId.allCases) { emu in
-                                            Text(emu.shortLabel).tag(emu)
-                                        }
-                                    }
-                                    .labelsHidden()
-                                    .frame(width: 86)
-
-                                    Button("Play") {
-                                        controller.selectedEmulator = chosen
-                                        if let app = launcher.installedApp(for: chosen) {
-                                            launcher.launch(emulator: app, game: game)
-                                        } else {
-                                            controller.lastError = "\(chosen.shortLabel) is not installed on this Mac"
-                                        }
-                                    }
-                                    .buttonStyle(CleanActionButtonStyle(compact: true))
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxHeight: 112)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

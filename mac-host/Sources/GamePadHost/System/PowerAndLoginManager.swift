@@ -21,12 +21,22 @@ public final class PowerAndLoginManager: ObservableObject {
             }
         }
     }
+    private static let muteKeySoundKey = "gamepad.muteKeyPressSound"
+    @Published public var muteKeyPressSound: Bool = UserDefaults.standard.bool(forKey: muteKeySoundKey) {
+        didSet {
+            UserDefaults.standard.set(muteKeyPressSound, forKey: Self.muteKeySoundKey)
+            let shouldMute = lock.withLock { isConnected && muteKeyPressSound }
+            applyAlertMute(shouldMute)
+        }
+    }
 
     private let lock = NSLock()
     private var isInitializing = true
     private var isConnected = false
     private var sleepAssertionID: IOPMAssertionID = 0
     private var isAssertionActive = false
+    private var savedAlertVolume: Int?
+    private let soundQueue = DispatchQueue(label: "com.gamepad.host.sound")
 
     public init() {
         if #available(macOS 13.0, *) {
@@ -60,14 +70,56 @@ public final class PowerAndLoginManager: ObservableObject {
     }
 
     public func setConnected(_ connected: Bool) {
-        lock.withLock {
+        let shouldMute: Bool = lock.withLock {
             isConnected = connected
             if connected && keepAwakeWhileConnected {
                 enableKeepAwakeLocked()
             } else {
                 disableKeepAwakeLocked()
             }
+            return connected && muteKeyPressSound
         }
+        applyAlertMute(shouldMute)
+    }
+
+    private func applyAlertMute(_ mute: Bool) {
+        soundQueue.async { [weak self] in
+            guard let self else { return }
+            if mute {
+                if self.savedAlertVolume == nil {
+                    self.savedAlertVolume = Self.readAlertVolume() ?? 100
+                }
+                Self.writeAlertVolume(0)
+            } else if let prev = self.savedAlertVolume {
+                Self.writeAlertVolume(prev)
+                self.savedAlertVolume = nil
+            }
+        }
+    }
+
+    private static func readAlertVolume() -> Int? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        proc.arguments = ["-e", "alert volume of (get volume settings)"]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        guard (try? proc.run()) != nil else { return nil }
+        proc.waitUntilExit()
+        let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return out.flatMap(Int.init)
+    }
+
+    private static func writeAlertVolume(_ level: Int) {
+        let clamped = max(0, min(100, level))
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        proc.arguments = ["-e", "set volume alert volume \(clamped)"]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try? proc.run()
+        proc.waitUntilExit()
     }
 
     private func enableKeepAwakeLocked() {
@@ -95,6 +147,9 @@ public final class PowerAndLoginManager: ObservableObject {
     deinit {
         lock.withLock {
             disableKeepAwakeLocked()
+        }
+        if let prev = savedAlertVolume {
+            Self.writeAlertVolume(prev)
         }
     }
 }

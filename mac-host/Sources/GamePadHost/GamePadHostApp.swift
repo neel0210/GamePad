@@ -10,8 +10,7 @@ struct GamePadHostApp: App {
             OnePageHostView(
                 controller: controller,
                 advertiser: controller.advertiser,
-                permissions: controller.permissions,
-                launcher: controller.emulatorLauncher
+                permissions: controller.permissions
             )
             .frame(minWidth: 720, minHeight: 560)
         }
