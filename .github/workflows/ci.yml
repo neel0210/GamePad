@@ -20,7 +20,7 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
       tag: ${{ steps.ver.outputs.tag }}
     steps:
-      - name: Compute next 0.10+ version
+      - name: Compute next 0.21+ version
         id: ver
         env:
           GH_TOKEN: ${{ github.token }}
@@ -29,7 +29,7 @@ jobs:
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import os, re, subprocess
-          minors = []
+          minors = [20]
           for endpoint, jq_expr in (("releases", ".[].tag_name"), ("tags", ".[].name")):
               try:
                   out = subprocess.check_output(
@@ -44,9 +44,9 @@ jobs:
               except Exception:
                   pass
           if os.environ.get("IS_MAIN_PUSH") == "true":
-              next_minor = (max(minors) + 1) if minors else 10
+              next_minor = max(minors) + 1
           else:
-              next_minor = max(minors) if minors else 10
+              next_minor = max(minors)
           ver = f"0.{next_minor}"
           print(f"version={ver}")
           print(f"tag=v{ver}")

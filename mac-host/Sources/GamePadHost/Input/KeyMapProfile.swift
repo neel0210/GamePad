@@ -22,12 +22,22 @@ public enum EmulatorId: String, CaseIterable, Codable, Identifiable, Sendable {
         }
     }
 
+    public var supportsAnalogSticks: Bool {
+        switch self {
+        case .nxplay, .ryujinx, .citra: return true
+        case .mgba, .melonds, .openemu: return false
+        }
+    }
+
     public var hint: String {
         switch self {
-        case .nxplay: return "WASD(L-Stick) Arrows(D-Pad) Shift+Arrows(R-Stick) + J(A) K(B) U(X) I(Y) F(L3) G(R3) Q(L) E(R) Z(ZL) C(ZR) Return(+) Tab(-)"
-        case .openemu: return "Arrows + K(A) J(B) S(X) A(Y) Q(L) W(R) 1(ZL) 2(ZR) Enter Shift"
-        case .mgba, .melonds, .ryujinx, .citra:
-            return "Arrows + X(A) Z(B) S(X) A(Y) Q(L) W(R) 1(ZL) 2(ZR) Enter Shift"
+        case .nxplay, .ryujinx:
+            return "WASD(L-Stick) Arrows(D-Pad) Shift+Arrows(R-Stick) + J(A) K(B) U(X) I(Y) F(L3) G(R3) Q(L) E(R) Z(ZL) C(ZR) Return(+) Tab(-)"
+        case .citra:
+            return "WASD(Circle Pad) Arrows(D-Pad) + J(A) K(B) U(X) I(Y) Q(L) E(R) Z(ZL) C(ZR) Return(Start) Tab(Select)"
+        case .openemu: return "Arrows + K(A) J(B) I(X) U(Y) Q(L) E(R) 1(ZL) 2(ZR) Return Space"
+        case .mgba, .melonds:
+            return "Arrows + X(A) Z(B) S(X) A(Y) Q(L) W(R) 1(ZL) 2(ZR) Return Shift"
         }
     }
 }
@@ -107,7 +117,7 @@ public struct KeyMapProfile: Codable, Equatable, Sendable {
             GamepadButton.loadState.rawValue: UInt16(kVK_F2),
             GamepadButton.screenshot.rawValue: UInt16(kVK_F12)
         ]
-        if emulator == .nxplay {
+        if emulator == .nxplay || emulator == .ryujinx || emulator == .citra {
             map[GamepadButton.a.rawValue] = UInt16(kVK_ANSI_J)
             map[GamepadButton.b.rawValue] = UInt16(kVK_ANSI_K)
             map[GamepadButton.x.rawValue] = UInt16(kVK_ANSI_U)
@@ -128,6 +138,10 @@ public struct KeyMapProfile: Codable, Equatable, Sendable {
         } else if emulator == .openemu {
             map[GamepadButton.a.rawValue] = UInt16(kVK_ANSI_K)
             map[GamepadButton.b.rawValue] = UInt16(kVK_ANSI_J)
+            map[GamepadButton.x.rawValue] = UInt16(kVK_ANSI_I)
+            map[GamepadButton.y.rawValue] = UInt16(kVK_ANSI_U)
+            map[GamepadButton.r.rawValue] = UInt16(kVK_ANSI_E)
+            map[GamepadButton.select.rawValue] = UInt16(kVK_Space)
         }
         return KeyMapProfile(emulator: emulator, bindings: map)
     }
