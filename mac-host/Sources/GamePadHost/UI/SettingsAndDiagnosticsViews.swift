@@ -99,7 +99,7 @@ struct SettingsSheetView: View {
                 .background(HostTheme.canvas)
             }
         }
-        .frame(width: 680, height: 480)
+        .frame(width: 680, height: 540)
         .confirmationDialog(
             "Revoke \(deviceToRevoke?.name ?? "device")?",
             isPresented: Binding(
@@ -281,32 +281,41 @@ struct SettingsSheetView: View {
 
     private var permissionsPane: some View {
         let report = permissions.hardCheckReport
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                sectionTitle("macOS Privacy & Hard Check")
-                Spacer()
-                Button(permissions.isRunningHardCheck ? "Checking…" : "Run Hard Check") {
-                    permissions.runHardCheck(interactive: true)
-                }
-                .buttonStyle(CleanActionButtonStyle(compact: true))
-                .disabled(permissions.isRunningHardCheck)
-            }
-
+        let okCount = report.checks.filter(\.status.isOk).count
+        let totalCount = report.checks.count
+        return VStack(alignment: .leading, spacing: 12) {
             SurfacePanel(padding: 14) {
-                HStack(spacing: 10) {
-                    StatusDotLabel(
-                        text: permissions.summaryText,
-                        dotColor: report.allPassed ? HostTheme.statusGreen : HostTheme.action
-                    )
-                    Spacer()
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 7) {
+                            Circle()
+                                .fill(report.allPassed ? HostTheme.statusGreen : HostTheme.action)
+                                .frame(width: 8, height: 8)
+                            Text(report.allPassed ? "Ready for game input" : "Setup incomplete (\(okCount)/\(totalCount) passed)")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundColor(HostTheme.textPrimary)
+                        }
+                        Text(report.allPassed
+                             ? report.loopbackDetail
+                             : "Grant pending permissions below.")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(HostTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
                     if !report.allPassed {
-                        Button("Fix Missing") { permissions.fixFirstMissing() }
+                        Button("Fix Next") { permissions.fixFirstMissing() }
                             .buttonStyle(CleanActionButtonStyle(compact: true))
                     }
-                    Button("Reset TCC") { permissions.resetOldAccessibilityEntries() }
-                        .buttonStyle(CleanSecondaryButtonStyle(compact: true))
+                    Button(permissions.isRunningHardCheck ? "Checking…" : "Run Check") {
+                        permissions.runHardCheck(interactive: true)
+                    }
+                    .buttonStyle(CleanSecondaryButtonStyle(compact: true))
+                    .disabled(permissions.isRunningHardCheck)
                 }
             }
+
+            sectionTitle("System Checks (\(okCount)/\(totalCount))")
 
             SurfacePanel(padding: 0) {
                 VStack(spacing: 0) {
@@ -315,31 +324,57 @@ struct SettingsSheetView: View {
                             Divider().overlay(HostTheme.border)
                         }
                         HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
+                            Circle()
+                                .fill(permissionDotColor(item.status))
+                                .frame(width: 7, height: 7)
+                            VStack(alignment: .leading, spacing: 1) {
                                 Text(item.title)
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundColor(HostTheme.textPrimary)
                                 Text(item.detail)
                                     .font(.system(size: 11.5))
                                     .foregroundColor(HostTheme.textSecondary)
+                                    .lineLimit(1)
                             }
-                            Spacer()
-                            if let fixLabel = item.fixLabel, let action = item.action, !item.status.isOk {
+                            Spacer(minLength: 8)
+                            if item.status.isOk {
+                                Label(item.status.badgeLabel, systemImage: "checkmark.circle.fill")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundColor(HostTheme.statusGreen)
+                            } else if let fixLabel = item.fixLabel, let action = item.action {
                                 Button(fixLabel) {
                                     permissions.performFix(action)
                                 }
                                 .buttonStyle(CleanActionButtonStyle(compact: true))
+                            } else {
+                                Text(item.status.badgeLabel)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(HostTheme.accentAmber)
                             }
-                            statusBadge(
-                                text: item.status.isOk ? "OK" : (item.status == .missing ? "Missing" : "Blocked"),
-                                color: item.status.isOk ? HostTheme.statusGreen : HostTheme.action
-                            )
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 11)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
                     }
                 }
             }
+
+            HStack {
+                Text("Replaced the app or upgraded? Reset stale TCC entries before re-enabling.")
+                    .font(.system(size: 11))
+                    .foregroundColor(HostTheme.textSecondary)
+                Spacer()
+                Button("Reset TCC") { permissions.resetOldAccessibilityEntries() }
+                    .buttonStyle(CleanSecondaryButtonStyle(compact: true))
+            }
+            .padding(.top, 2)
+        }
+    }
+
+    private func permissionDotColor(_ status: PermissionStatus) -> Color {
+        switch status {
+        case .granted: return HostTheme.statusGreen
+        case .waiting: return HostTheme.accentAmber
+        case .missing, .blocked: return HostTheme.action
         }
     }
 

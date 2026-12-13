@@ -3,23 +3,31 @@ import ApplicationServices
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
-import Security
 
 public enum PermissionStatus: Equatable, Sendable {
     case granted
     case missing
+    case waiting(String)
     case blocked(String)
-    case checking
 
     public var isOk: Bool {
         if case .granted = self { return true }
         return false
     }
+
+    public var badgeLabel: String {
+        switch self {
+        case .granted: return "Active"
+        case .missing: return "Missing"
+        case .waiting(let msg): return msg
+        case .blocked: return "Blocked"
+        }
+    }
 }
 
 public enum PermissionFixAction: String, Sendable {
     case grantAccessibility
-    case grantPostEvent
+    case relaunchApp
     case grantInputMonitoring
     case openLocalNetwork
     case resetTcc
@@ -119,8 +127,9 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
     @Published public private(set) var hasPostEvent: Bool = false
     @Published public private(set) var hasListenEvent: Bool = false
     @Published public private(set) var isSecureInputActive: Bool = false
-    @Published public private(set) var bonjourReady: Bool = true
-    @Published public private(set) var udpBound: Bool = true
+    @Published public private(set) var bonjourReady: Bool = false
+    @Published public private(set) var udpBound: Bool = false
+    @Published public private(set) var networkSettled: Bool = false
     @Published public private(set) var localNetworkIssue: String?
     @Published public private(set) var isRunningHardCheck: Bool = false
     @Published public private(set) var hardCheckReport: HardCheckReport
@@ -132,9 +141,10 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
     private var appActiveObserver: NSObjectProtocol?
     private var tccObserver: NSObjectProtocol?
     private var wasReadyBefore: Bool
+    private var lastLoggedSummary: String?
     private var lastLoopbackLatencyMs: Double?
     private var lastLoopbackVerified = false
-    private var lastLoopbackDetail = "Pending live HID probe"
+    private var lastLoopbackDetail = "Pending HID tap check"
     private var hardCheckSeq: UInt64 = 0
     private let probeQueue = DispatchQueue(label: "com.gamepad.host.hardcheck", qos: .userInitiated)
 
@@ -148,26 +158,29 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
         self.hasPostEvent = post
         self.hasListenEvent = listen
         self.isSecureInputActive = secure
-        self.wasReadyBefore = ax && post && listen && !secure
+        self.wasReadyBefore = false
 
         self.hardCheckReport = Self.buildReport(
             ax: ax,
             post: post,
             listen: listen,
             secure: secure,
-            bonjourReady: true,
-            udpBound: true,
+            bonjourReady: false,
+            udpBound: false,
+            networkSettled: false,
             localNetworkIssue: nil,
             loopbackVerified: false,
             loopbackLatencyMs: nil,
-            loopbackDetail: "Pending live HID probe"
+            loopbackDetail: "Pending HID tap check"
         )
 
         setupObservers()
-        if !self.wasReadyBefore {
+        if !(ax && post && listen && !secure) {
             startUntrustedPolling()
         }
-        runHardCheck(interactive: false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            self?.runHardCheck(interactive: false)
+        }
     }
 
     deinit {
@@ -184,17 +197,33 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
         hardCheckReport.checks.filter { !$0.status.isOk }
     }
 
+    public var shortMissingNames: [String] {
+        var names: [String] = []
+        if !hasAccessibility { names.append("Accessibility") }
+        if hasAccessibility && !hasPostEvent { names.append("Relaunch Required") }
+        if !hasListenEvent { names.append("Input Monitoring") }
+        if localNetworkIssue != nil || (networkSettled && (!bonjourReady || !udpBound)) {
+            names.append("Local Network")
+        }
+        if isSecureInputActive { names.append("Secure Input") }
+        if names.isEmpty && !hardCheckReport.loopbackVerified {
+            names.append("HID Loopback")
+        }
+        return names
+    }
+
     public var summaryText: String {
         if isRunningHardCheck {
-            return "Checking permissions…"
+            return "Verifying permissions…"
         }
         if hardCheckReport.allPassed {
             if let ms = hardCheckReport.loopbackLatencyMs {
-                return String(format: "All perms + HID OK (%.0f ms)", ms)
+                return String(format: "Verified · HID %.0f ms", ms)
             }
-            return "All permissions OK"
+            return "All permissions active"
         }
-        return "Missing: \(hardCheckReport.missingTitles.joined(separator: ", "))"
+        let short = shortMissingNames
+        return short.isEmpty ? "Permissions pending" : "Missing: \(short.joined(separator: ", "))"
     }
 
     public func updateNetworkHealth(bonjourReady: Bool, udpBound: Bool, issue: String?) {
@@ -202,6 +231,7 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
             guard let self else { return }
             self.bonjourReady = bonjourReady
             self.udpBound = udpBound
+            self.networkSettled = true
             self.localNetworkIssue = issue
             self.rebuildPublishedReport()
         }
@@ -224,10 +254,18 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
             self.hasListenEvent = listen
             self.isSecureInputActive = secure
 
-            if !ax || !post || !listen {
+            if !ax || !post || !listen || secure {
                 self.lastLoopbackVerified = false
                 self.lastLoopbackLatencyMs = nil
-                self.lastLoopbackDetail = "Blocked until Accessibility, Post Event, and Input Monitoring are granted"
+                if !ax {
+                    self.lastLoopbackDetail = "Grant Accessibility first"
+                } else if !post {
+                    self.lastLoopbackDetail = "Relaunch app to activate PostEvent"
+                } else if !listen {
+                    self.lastLoopbackDetail = "Grant Input Monitoring to verify tap"
+                } else {
+                    self.lastLoopbackDetail = "Blocked by Secure Input in another app"
+                }
             }
 
             self.rebuildPublishedReport()
@@ -241,7 +279,7 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
             if nowAll && !prevAll {
                 self.onAllPermissionsReady?()
             }
-            if ax && post && listen && !secure && self.localNetworkIssue == nil {
+            if ax && post && listen && !secure && self.localNetworkIssue == nil && self.lastLoopbackVerified {
                 self.stopPolling()
             } else {
                 self.startUntrustedPolling()
@@ -266,14 +304,15 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
             let postNow = CGPreflightPostEventAccess()
             let listenNow = CGPreflightListenEventAccess()
             if !axNow {
-                let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-                _ = AXIsProcessTrustedWithOptions(opts)
+                requestAccessibility()
+                return
             }
             if !postNow {
                 _ = CGRequestPostEventAccess()
             }
             if !listenNow {
-                _ = CGRequestListenEventAccess()
+                requestInputMonitoring()
+                return
             }
         }
 
@@ -289,7 +328,13 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
                 let post = CGPreflightPostEventAccess()
                 let listen = CGPreflightListenEventAccess()
                 let secure = IsSecureEventInputEnabled()
-                let probe = Self.performLiveEventLoopback(ax: ax, post: post, listen: listen, secure: secure, allowTapProbe: interactive || (ax && post && listen))
+                let probe = Self.performLiveEventLoopback(
+                    ax: ax,
+                    post: post,
+                    listen: listen,
+                    secure: secure,
+                    allowTapProbe: interactive || (ax && post && listen)
+                )
 
                 DispatchQueue.main.async { [weak self] in
                     guard let self, seq == self.hardCheckSeq else { return }
@@ -314,11 +359,11 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
                     } else {
                         self.startUntrustedPolling()
                     }
-                    if interactive || !ready {
-                        HostLogger.shared.log(
-                            "Hard check: \(self.summaryText) (\(probe.detail))",
-                            level: ready ? .info : .warn
-                        )
+
+                    let summary = "\(self.summaryText) (\(probe.detail))"
+                    if interactive || self.lastLoggedSummary != summary {
+                        self.lastLoggedSummary = summary
+                        HostLogger.shared.log("Hard check: \(summary)", level: ready ? .info : .warn)
                     }
                 }
             }
@@ -329,8 +374,8 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
         switch action {
         case .grantAccessibility:
             requestAccessibility()
-        case .grantPostEvent:
-            requestPostEvent()
+        case .relaunchApp:
+            relaunchApp()
         case .grantInputMonitoring:
             requestInputMonitoring()
         case .openLocalNetwork:
@@ -343,7 +388,7 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
     }
 
     public func fixFirstMissing() {
-        if let firstAction = missingChecks.first?.action {
+        if let firstAction = missingChecks.first(where: { $0.action != nil })?.action {
             performFix(firstAction)
         } else {
             runHardCheck(interactive: true)
@@ -359,20 +404,22 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
         refresh()
     }
 
-    public func requestPostEvent() {
-        _ = CGRequestPostEventAccess()
-        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(opts)
-        openPrivacyPane("Privacy_Accessibility")
-        startUntrustedPolling()
-        refresh()
-    }
-
     public func requestInputMonitoring() {
         _ = CGRequestListenEventAccess()
         openPrivacyPane("Privacy_ListenEvent")
         startUntrustedPolling()
         refresh()
+    }
+
+    public func relaunchApp() {
+        let bundleURL = Bundle.main.bundleURL
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: bundleURL, configuration: cfg) { _, _ in
+            DispatchQueue.main.async {
+                NSApplication.shared.terminate(nil)
+            }
+        }
     }
 
     public func resetOldAccessibilityEntries() {
@@ -389,7 +436,9 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
                 task.waitUntilExit()
             }
         }
-        HostLogger.shared.log("Reset Accessibility, PostEvent & Input Monitoring TCC entries — re-enable in System Settings", level: .warn)
+        HostLogger.shared.log("Reset TCC entries (Accessibility, PostEvent, ListenEvent) — grant in Settings", level: .warn)
+        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(opts)
         openPrivacyPane("Privacy_Accessibility")
         startUntrustedPolling()
         refresh(runHardProbe: false)
@@ -413,6 +462,7 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
             secure: isSecureInputActive,
             bonjourReady: bonjourReady,
             udpBound: udpBound,
+            networkSettled: networkSettled,
             localNetworkIssue: localNetworkIssue,
             loopbackVerified: lastLoopbackVerified,
             loopbackLatencyMs: lastLoopbackLatencyMs,
@@ -427,7 +477,7 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
             queue: .main
         ) { [weak self] _ in
             self?.refresh(runHardProbe: false)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 self?.refresh(runHardProbe: true)
             }
         }
@@ -437,7 +487,7 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
                 self?.refresh(runHardProbe: true)
             }
         }
@@ -449,7 +499,7 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
             let timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
                 self?.refresh(runHardProbe: true)
             }
-            timer.tolerance = 0.25
+            timer.tolerance = 0.3
             self.pollTimer = timer
         }
     }
@@ -478,6 +528,7 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
         secure: Bool,
         bonjourReady: Bool,
         udpBound: Bool,
+        networkSettled: Bool = true,
         localNetworkIssue: String?,
         loopbackVerified: Bool,
         loopbackLatencyMs: Double?,
@@ -488,37 +539,54 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
         if let localNetworkIssue {
             netStatus = .blocked(localNetworkIssue)
             netDetail = localNetworkIssue
+        } else if !networkSettled {
+            netStatus = .waiting("Starting")
+            netDetail = "Starting Bonjour and UDP 47890 listener…"
         } else if !bonjourReady || !udpBound {
             netStatus = .missing
-            netDetail = !udpBound ? "UDP port 47890 failed to bind" : "Bonjour discovery offline (check Local Network)"
+            netDetail = !udpBound ? "UDP port 47890 failed to bind" : "Bonjour discovery offline"
         } else {
             netStatus = .granted
-            netDetail = "Bonjour (_gamepad._tcp) and UDP listener active"
+            netDetail = "Bonjour & UDP 47890 listening"
         }
 
-        let loopbackStatus: PermissionStatus = loopbackVerified ? .granted : (ax && post && listen && !secure ? .blocked(loopbackDetail) : .missing)
+        let postStatus: PermissionStatus = post ? .granted : (ax ? .blocked("Relaunch needed") : .waiting("Needs AX"))
+        let postDetail = post
+            ? "WindowServer event posting active"
+            : (ax ? "Accessibility enabled — relaunch app to apply PostEvent" : "Unlocked automatically once Accessibility is granted")
+        let postFixLabel: String? = post ? nil : (ax ? "Relaunch" : nil)
+        let postFixAction: PermissionFixAction? = post ? nil : (ax ? .relaunchApp : nil)
+
+        let loopbackStatus: PermissionStatus
+        if loopbackVerified {
+            loopbackStatus = .granted
+        } else if ax && post && listen && !secure {
+            loopbackStatus = .blocked("Failed")
+        } else {
+            loopbackStatus = .waiting("Pending")
+        }
 
         let items: [PermissionCheckItem] = [
             PermissionCheckItem(
                 id: "accessibility",
                 title: "Accessibility",
-                detail: ax ? "Trusted in Privacy & Security > Accessibility" : "Required so macOS permits synthetic key and mouse control",
+                detail: "Send keystrokes & mouse input to games",
                 status: ax ? .granted : .missing,
                 fixLabel: ax ? nil : "Grant",
                 action: ax ? nil : .grantAccessibility
             ),
             PermissionCheckItem(
                 id: "post_event",
-                title: "Post Event (HID Injection)",
-                detail: post ? "CGPreflightPostEventAccess granted" : "macOS is silently dropping CGEvent keystrokes — toggle Accessibility off/on or Reset TCC",
-                status: post ? .granted : .missing,
-                fixLabel: post ? nil : "Fix PostEvent",
-                action: post ? nil : .grantPostEvent
+                title: "HID Event Injection",
+                detail: postDetail,
+                status: postStatus,
+                fixLabel: postFixLabel,
+                action: postFixAction
             ),
             PermissionCheckItem(
                 id: "input_monitoring",
                 title: "Input Monitoring",
-                detail: listen ? "CGPreflightListenEventAccess granted" : "Needed for global event taps, emergency hotkey, and HID loopback verification",
+                detail: "Global emergency hotkey & live tap check",
                 status: listen ? .granted : .missing,
                 fixLabel: listen ? nil : "Grant",
                 action: listen ? nil : .grantInputMonitoring
@@ -534,18 +602,18 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
             PermissionCheckItem(
                 id: "secure_input",
                 title: "Secure Keyboard Entry",
-                detail: secure ? "Another app (password field or Terminal Secure Entry) is blocking synthetic keys" : "Clear (no Secure Input lock active)",
-                status: secure ? .blocked("Blocked by Secure Input") : .granted,
+                detail: secure ? "Close password prompt / Terminal Secure Entry" : "No app blocking keyboard events",
+                status: secure ? .blocked("Blocked") : .granted,
                 fixLabel: secure ? "Re-check" : nil,
                 action: secure ? .runHardCheck : nil
             ),
             PermissionCheckItem(
                 id: "hid_loopback",
-                title: "HID Pipeline (Hard Check)",
+                title: "Live HID Pipeline (Hard Check)",
                 detail: loopbackDetail,
                 status: loopbackStatus,
-                fixLabel: loopbackVerified ? nil : (ax && post && listen ? "Reset TCC" : "Run Check"),
-                action: loopbackVerified ? nil : (ax && post && listen ? .resetTcc : .runHardCheck)
+                fixLabel: (!loopbackVerified && ax && post && listen && !secure) ? "Reset TCC" : nil,
+                action: (!loopbackVerified && ax && post && listen && !secure) ? .resetTcc : nil
             )
         ]
 
@@ -568,25 +636,25 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
         allowTapProbe: Bool
     ) -> (verified: Bool, latencyMs: Double?, detail: String) {
         if !ax {
-            return (false, nil, "Blocked: Accessibility off")
+            return (false, nil, "Waiting for Accessibility")
         }
         if !post {
-            return (false, nil, "Blocked: CGPreflightPostEventAccess is false")
+            return (false, nil, "Accessibility granted — relaunch app to apply PostEvent")
         }
         if secure {
-            return (false, nil, "Blocked: Secure Event Input active in another app")
+            return (false, nil, "Blocked by Secure Event Input in another app")
         }
         guard let src = CGEventSource(stateID: .hidSystemState) else {
-            return (false, nil, "Failed to allocate CGEventSource(hidSystemState)")
+            return (false, nil, "Failed to allocate CGEventSource")
         }
         guard CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(kVK_ANSI_A), keyDown: true) != nil else {
-            return (false, nil, "Failed to construct CGEvent keyboard event")
+            return (false, nil, "Failed to construct CGEvent")
         }
         if !listen {
-            return (false, nil, "Grant Input Monitoring to run live event tap loopback")
+            return (false, nil, "Waiting for Input Monitoring")
         }
         if !allowTapProbe {
-            return (false, nil, "Live HID tap check pending")
+            return (false, nil, "Pending HID tap check")
         }
 
         let startNs = DispatchTime.now().uptimeNanoseconds
@@ -647,11 +715,11 @@ public final class PermissionsManager: ObservableObject, @unchecked Sendable {
         let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - startNs) / 1_000_000.0
 
         if !box.didTapCreate() {
-            return (false, nil, "CGEvent.tapCreate denied (check Input Monitoring / Reset TCC)")
+            return (false, nil, "CGEvent.tapCreate denied — Reset TCC and re-grant")
         }
         if box.received {
-            return (true, elapsedMs, String(format: "HID event loopback delivered in %.1f ms", elapsedMs))
+            return (true, elapsedMs, String(format: "HID event delivered end-to-end in %.1f ms", elapsedMs))
         }
-        return (false, nil, "Posted HID event was dropped before reaching session tap (Reset TCC and re-enable)")
+        return (false, nil, "Posted HID event dropped by macOS — Reset TCC & relaunch")
     }
 }
