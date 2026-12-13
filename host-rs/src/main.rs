@@ -654,51 +654,50 @@ impl GamePadHostApp {
     fn show_accessibility_banner(&mut self, ui: &mut egui::Ui) {
         let perms = self.mac_perms.clone();
         card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 status_dot_label(ui, &perms.summary(), ACCENT_RED);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(outlined_button("Settings")).clicked() {
-                        self.settings_tab = SettingsTab::Permissions;
-                        self.show_settings = true;
-                    }
-                    let check_lbl = if self.checking_perms { "Checking..." } else { "Check" };
-                    if ui.add_enabled(!self.checking_perms, outlined_button(check_lbl)).clicked() {
-                        self.checking_perms = true;
-                        let slot = Arc::clone(&self.perms_result);
-                        let ctx_clone = ui.ctx().clone();
-                        std::thread::spawn(move || {
-                            let next = crate::input::check_mac_permissions(true);
-                            if let Ok(mut guard) = slot.lock() {
-                                *guard = Some(next);
-                            }
-                            ctx_clone.request_repaint();
-                        });
-                    }
-                    let fix_label = if !perms.accessibility || !perms.post_event {
-                        "Grant Access"
+                ui.add_space(8.0);
+                let fix_label = if !perms.accessibility || !perms.post_event {
+                    "Grant Access"
+                } else if !perms.listen_event {
+                    "Grant Input Mon"
+                } else {
+                    "Run Check"
+                };
+                if ui
+                    .add(
+                        egui::Button::new(egui::RichText::new(fix_label).color(egui::Color32::WHITE))
+                            .fill(ACCENT_RED)
+                            .corner_radius(8.0),
+                    )
+                    .clicked()
+                {
+                    if !perms.accessibility || !perms.post_event {
+                        crate::input::request_accessibility_prompt();
                     } else if !perms.listen_event {
-                        "Grant Input Mon"
+                        crate::input::request_input_monitoring_prompt();
                     } else {
-                        "Run Check"
-                    };
-                    if ui
-                        .add(
-                            egui::Button::new(egui::RichText::new(fix_label).color(egui::Color32::WHITE))
-                                .fill(ACCENT_RED)
-                                .corner_radius(8.0),
-                        )
-                        .clicked()
-                    {
-                        if !perms.accessibility || !perms.post_event {
-                            crate::input::request_accessibility_prompt();
-                        } else if !perms.listen_event {
-                            crate::input::request_input_monitoring_prompt();
-                        } else {
-                            self.mac_perms = crate::input::check_mac_permissions(true);
-                            self.last_mac_perm_check = Instant::now();
-                        }
+                        self.mac_perms = crate::input::check_mac_permissions(true);
+                        self.last_mac_perm_check = Instant::now();
                     }
-                });
+                }
+                let check_lbl = if self.checking_perms { "Checking..." } else { "Check" };
+                if ui.add_enabled(!self.checking_perms, outlined_button(check_lbl)).clicked() {
+                    self.checking_perms = true;
+                    let slot = Arc::clone(&self.perms_result);
+                    let ctx_clone = ui.ctx().clone();
+                    std::thread::spawn(move || {
+                        let next = crate::input::check_mac_permissions(true);
+                        if let Ok(mut guard) = slot.lock() {
+                            *guard = Some(next);
+                        }
+                        ctx_clone.request_repaint();
+                    });
+                }
+                if ui.add(outlined_button("Settings")).clicked() {
+                    self.settings_tab = SettingsTab::Permissions;
+                    self.show_settings = true;
+                }
             });
         });
         ui.add_space(12.0);
@@ -908,7 +907,7 @@ impl GamePadHostApp {
             ui.add_space(10.0);
             render_pin_tiles(ui, &snap.pin);
             ui.add_space(12.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.add(outlined_button("New PIN")).clicked() {
                     lock_shared(&self.shared).rotate_pairing_secrets(
                         true,
@@ -925,14 +924,12 @@ impl GamePadHostApp {
                         lock_shared(&self.shared).pairing_open = self.force_pair_hero;
                     }
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let disc_btn = outlined_button("Disconnect");
-                    if ui.add_enabled(snap.peer.is_some(), disc_btn).clicked() {
-                        crate::network::send_disconnect_notice(&self.shared);
-                        lock_shared(&self.shared).disconnect_session("Session disconnected");
-                        self.force_pair_hero = false;
-                    }
-                });
+                let disc_btn = outlined_button("Disconnect");
+                if ui.add_enabled(snap.peer.is_some(), disc_btn).clicked() {
+                    crate::network::send_disconnect_notice(&self.shared);
+                    lock_shared(&self.shared).disconnect_session("Session disconnected");
+                    self.force_pair_hero = false;
+                }
             });
         });
     }
@@ -1514,7 +1511,13 @@ impl GamePadHostApp {
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.add(outlined_button("Revoke")).clicked() {
-                                crate::network::send_disconnect_notice(&self.shared);
+                                let is_active = lock_shared(&self.shared)
+                                    .session
+                                    .as_ref()
+                                    .is_some_and(|s| s.device_id == dev.device_id);
+                                if is_active {
+                                    crate::network::send_disconnect_notice(&self.shared);
+                                }
                                 lock_shared(&self.shared).revoke_device(&dev.device_id);
                             }
                         });

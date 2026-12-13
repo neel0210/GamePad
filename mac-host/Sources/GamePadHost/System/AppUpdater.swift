@@ -112,15 +112,34 @@ public final class AppUpdater: ObservableObject {
         case relaunch(URL)
     }
 
+    nonisolated private static func isAllowedDownloadURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else {
+            return false
+        }
+        return host == "github.com"
+            || host == "objects.githubusercontent.com"
+            || host == "release-assets.githubusercontent.com"
+            || host.hasSuffix(".githubusercontent.com")
+    }
+
     nonisolated private static func downloadVerifyAndStage(
         from url: URL,
         sigUrl: URL,
         currentBundle: URL,
         onProgress: @escaping @Sendable (Double) -> Void
     ) async throws -> InstallOutcome {
+        guard isAllowedDownloadURL(url), isAllowedDownloadURL(sigUrl) else {
+            throw NSError(domain: "AppUpdater", code: 400, userInfo: [NSLocalizedDescriptionKey: "Untrusted update download URL"])
+        }
         let (sigTmp, sigResp) = try await URLSession.shared.download(from: sigUrl)
         if let http = sigResp as? HTTPURLResponse, http.statusCode != 200 {
+            try? FileManager.default.removeItem(at: sigTmp)
             throw NSError(domain: "AppUpdater", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Signature HTTP \(http.statusCode)"])
+        }
+        let sigSize = (try? FileManager.default.attributesOfItem(atPath: sigTmp.path)[.size] as? NSNumber)?.int64Value ?? 0
+        guard sigSize > 0 && sigSize <= 1024 else {
+            try? FileManager.default.removeItem(at: sigTmp)
+            throw NSError(domain: "AppUpdater", code: 403, userInfo: [NSLocalizedDescriptionKey: "Invalid signature file size"])
         }
         let sigBytes = try Data(contentsOf: sigTmp)
         try? FileManager.default.removeItem(at: sigTmp)
@@ -128,7 +147,14 @@ public final class AppUpdater: ObservableObject {
 
         let (tmpFile, resp) = try await URLSession.shared.download(from: url)
         if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
+            try? FileManager.default.removeItem(at: tmpFile)
             throw NSError(domain: "AppUpdater", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Download HTTP \(http.statusCode)"])
+        }
+        let maxArtifactBytes: Int64 = 150 * 1024 * 1024
+        let fileSize = (try? FileManager.default.attributesOfItem(atPath: tmpFile.path)[.size] as? NSNumber)?.int64Value ?? 0
+        guard fileSize > 0 && fileSize <= maxArtifactBytes else {
+            try? FileManager.default.removeItem(at: tmpFile)
+            throw NSError(domain: "AppUpdater", code: 413, userInfo: [NSLocalizedDescriptionKey: "Update archive exceeds size limit"])
         }
         let artifactData = try Data(contentsOf: tmpFile)
         guard CryptoEngine.verifyReleaseEd25519(payload: artifactData, signature: sigBytes) else {
@@ -317,10 +343,23 @@ public final class AppUpdater: ObservableObject {
     }
 
     nonisolated private static func replaceBundleWithAdminPrompt(extractedApp: URL, targetApp: URL) -> Bool {
-        let escapedSrc = extractedApp.path.replacingOccurrences(of: "'", with: "'\\''")
-        let escapedDst = targetApp.path.replacingOccurrences(of: "'", with: "'\\''")
-        let escapedOld = (targetApp.path + ".old").replacingOccurrences(of: "'", with: "'\\''")
-        let shellCmd = "/bin/rm -rf '\(escapedOld)' '\(escapedDst)' && /usr/bin/ditto '\(escapedSrc)' '\(escapedDst)'"
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let parentDir = targetApp.deletingLastPathComponent().path
+        let stagedNew = "\(parentDir)/.GamePadHost.app.new-\(pid)"
+        let backupOld = "\(parentDir)/.GamePadHost.app.old-\(pid)"
+        let esc: (String) -> String = { $0.replacingOccurrences(of: "'", with: "'\\''") }
+        let shellCmd = """
+            /bin/rm -rf '\(esc(stagedNew))' '\(esc(backupOld))' && \
+            /usr/bin/ditto '\(esc(extractedApp.path))' '\(esc(stagedNew))' && \
+            ([ ! -e '\(esc(targetApp.path))' ] || /bin/mv '\(esc(targetApp.path))' '\(esc(backupOld))') && \
+            if /bin/mv '\(esc(stagedNew))' '\(esc(targetApp.path))'; then \
+              /bin/rm -rf '\(esc(backupOld))'; \
+            else \
+              [ -e '\(esc(backupOld))' ] && /bin/mv '\(esc(backupOld))' '\(esc(targetApp.path))'; \
+              /bin/rm -rf '\(esc(stagedNew))'; \
+              exit 1; \
+            fi
+            """
         let appleScriptSource = "do shell script \"\(shellCmd.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" with administrator privileges"
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")

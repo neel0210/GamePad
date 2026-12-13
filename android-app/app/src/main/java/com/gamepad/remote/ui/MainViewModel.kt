@@ -450,7 +450,9 @@ class MainViewModel @Inject constructor(
     fun disconnect() {
         RemoteSessionService.markDisconnected()
         _peerVersionNotice.value = null
-        sessionClient.stopSession(sendNotice = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            sessionClient.stopSession(sendNotice = true)
+        }
         runCatching { context.stopService(Intent(context, RemoteSessionService::class.java)) }
     }
 

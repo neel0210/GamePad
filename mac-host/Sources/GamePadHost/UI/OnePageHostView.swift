@@ -87,6 +87,7 @@ struct OnePageHostView: View {
             }
             .padding(24)
             .frame(maxWidth: 960, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(HostTheme.canvas.ignoresSafeArea())
@@ -192,56 +193,70 @@ struct OnePageHostView: View {
 
     // MARK: - Hero Area
     private var qrHeroCard: some View {
-        SurfacePanel(padding: 28) {
-            HStack(alignment: .center, spacing: 36) {
-                Group {
-                    if let qr = advertiser.qrImage {
-                        Image(nsImage: qr)
-                            .resizable()
-                            .interpolation(.none)
-                            .frame(width: 210, height: 210)
-                            .padding(10)
-                            .background(Color.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    } else {
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(HostTheme.surfaceInset)
-                            .frame(width: 230, height: 230)
-                    }
+        SurfacePanel(padding: 24) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 28) {
+                    qrCodeTile(size: 196)
+                    qrPairingDetails
+                    Spacer(minLength: 0)
                 }
-
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Pair your phone")
-                        .font(.system(size: 22, weight: .bold))
-                        .foregroundColor(HostTheme.textPrimary)
-
-                    Text("Open GamePad on Android and scan this code, or enter the PIN:")
-                        .font(.system(size: 13))
-                        .foregroundColor(HostTheme.textSecondary)
-
-                    PinTilesView(pin: advertiser.currentPin)
-
-                    let port = advertiser.listeningPort == 0 ? 47890 : advertiser.listeningPort
-                    Text("\(advertiser.lanIp):\(String(port)) · Same Wi-Fi required")
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundColor(HostTheme.textSecondary)
-
-                    HStack(spacing: 10) {
-                        Button("New PIN") {
-                            advertiser.regeneratePairingCode()
-                            HostLogger.shared.log("Regenerated pairing PIN")
-                        }
-                        .buttonStyle(CleanSecondaryButtonStyle())
-
-                        if isPaired {
-                            Button("Show controller") {
-                                controller.forcePairMode = false
-                            }
-                            .buttonStyle(CleanSecondaryButtonStyle())
-                        }
-                    }
+                VStack(alignment: .center, spacing: 18) {
+                    qrCodeTile(size: 180)
+                    qrPairingDetails
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func qrCodeTile(size: CGFloat) -> some View {
+        if let qr = advertiser.qrImage {
+            Image(nsImage: qr)
+                .resizable()
+                .interpolation(.none)
+                .frame(width: size, height: size)
+                .padding(10)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        } else {
+            RoundedRectangle(cornerRadius: 12)
+                .fill(HostTheme.surfaceInset)
+                .frame(width: size + 20, height: size + 20)
+        }
+    }
+
+    private var qrPairingDetails: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Pair your phone")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundColor(HostTheme.textPrimary)
+
+            Text("Open GamePad on Android and scan this code, or enter the PIN:")
+                .font(.system(size: 13))
+                .foregroundColor(HostTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            PinTilesView(pin: advertiser.currentPin)
+
+            let port = advertiser.listeningPort == 0 ? 47890 : advertiser.listeningPort
+            Text("\(advertiser.lanIp):\(String(port)) · Same Wi-Fi required")
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundColor(HostTheme.textSecondary)
+
+            HStack(spacing: 10) {
+                Button("New PIN") {
+                    advertiser.regeneratePairingCode()
+                    HostLogger.shared.log("Regenerated pairing PIN")
+                }
+                .buttonStyle(CleanSecondaryButtonStyle())
+
+                if isPaired {
+                    Button("Show controller") {
+                        controller.forcePairMode = false
+                    }
+                    .buttonStyle(CleanSecondaryButtonStyle())
+                }
             }
         }
     }
@@ -289,16 +304,17 @@ struct OnePageHostView: View {
     @ViewBuilder
     private func remapBar(for target: MapperTarget) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(alignment: .center, spacing: 10) {
                 let code = currentBindingCode(for: target)
                 let keyLabel = code.map { KeyMapProfile.keyGlyph(for: $0).full } ?? "Unassigned"
-                Text("\(target.displayName) sends \(keyLabel)")
+                (Text("\(target.displayName) sends \(keyLabel)")
                     .font(.system(size: 13.5, weight: .bold))
                     .foregroundColor(HostTheme.textPrimary)
-                Text("— Press a key to bind, or Esc to finish.")
+                + Text(" — Press a key to bind, or Esc to finish.")
                     .font(.system(size: 12.5))
-                    .foregroundColor(HostTheme.textSecondary)
-                Spacer()
+                    .foregroundColor(HostTheme.textSecondary))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
                 Button("Done") {
                     pendingConflict = nil
                     selectedTarget = nil
@@ -354,9 +370,9 @@ struct OnePageHostView: View {
     private var bottomCardsRow: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 16) {
-                phoneCard
-                gamesCard
-                controlsCard
+                phoneCard.frame(minWidth: 230)
+                gamesCard.frame(minWidth: 230)
+                controlsCard.frame(minWidth: 230)
             }
             VStack(spacing: 16) {
                 phoneCard

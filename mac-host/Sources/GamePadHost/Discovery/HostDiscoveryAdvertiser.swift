@@ -285,11 +285,15 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
             return "peer"
         }()
 
+        var slotReleased = false
         let releaseSlot = { [weak self] in
             guard let self else { return }
             self.stateLock.lock()
-            if self.concurrentTcpCount > 0 {
-                self.concurrentTcpCount -= 1
+            if !slotReleased {
+                slotReleased = true
+                if self.concurrentTcpCount > 0 {
+                    self.concurrentTcpCount -= 1
+                }
             }
             self.stateLock.unlock()
         }
@@ -491,6 +495,26 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     }
 
     private func handleSessionHello(_ conn: NWConnection, req: Data, peerIp: String, finish: @escaping () -> Void) {
+        let now = Date()
+        stateLock.lock()
+        if let until = globalLockedUntil, until > now {
+            stateLock.unlock()
+            HostLogger.shared.log("Re-auth rate-limited for \(peerIp)", level: .warn)
+            sendPairResult(conn, status: 4, completion: finish)
+            return
+        }
+        globalAttempts.removeAll { now.timeIntervalSince($0) >= Self.pairWindowSeconds }
+        globalAttempts.append(now)
+        if globalAttempts.count > Self.maxPairAttempts {
+            globalLockedUntil = now.addingTimeInterval(Self.pairLockoutSeconds)
+            globalAttempts.removeAll()
+            stateLock.unlock()
+            HostLogger.shared.log("Global auth limit reached from \(peerIp)", level: .warn)
+            sendPairResult(conn, status: 4, completion: finish)
+            return
+        }
+        stateLock.unlock()
+
         let base = ProtocolConstants.headerSize
         guard req.count >= base + 34 else {
             finish()

@@ -252,9 +252,23 @@ pub fn install_update(
     });
 }
 
+fn is_allowed_download_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let host = rest.split('/').next().unwrap_or("").to_ascii_lowercase();
+    host == "github.com"
+        || host == "objects.githubusercontent.com"
+        || host == "release-assets.githubusercontent.com"
+        || host.ends_with(".githubusercontent.com")
+}
+
 fn download_bytes(url: &str, max_secs: &str) -> Result<Vec<u8>, String> {
+    if !is_allowed_download_url(url) {
+        return Err("Untrusted update download URL".to_string());
+    }
     let out = Command::new("curl")
-        .args(["-sfL", "--max-time", max_secs, url])
+        .args(["-sfL", "--proto", "=https", "--max-time", max_secs, "--", url])
         .output()
         .map_err(|e| e.to_string())?;
     if !out.status.success() {
@@ -286,9 +300,15 @@ fn perform_install(url: &str, sig_url: &str) -> Result<String, String> {
         std::process::exit(0);
     }
 
-    let tmp_dir = std::env::temp_dir().join(format!("gamepad-rs-update-{}", std::process::id()));
+    let base_stage = crate::config::app_data_dir().unwrap_or_else(std::env::temp_dir);
+    let tmp_dir = base_stage.join(format!("update-stage-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp_dir);
     std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp_dir, std::fs::Permissions::from_mode(0o700));
+    }
     let zip_path = tmp_dir.join("GamePadHost-RS-macOS.zip");
     std::fs::write(&zip_path, &artifact_bytes).map_err(|e| e.to_string())?;
 
