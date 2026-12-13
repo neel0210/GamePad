@@ -311,8 +311,16 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
 
         connection.start(queue: netQueue)
         readTcpFrame(connection) { [weak self] req in
-            guard let self, let req, let hdr = try? PacketHeader.decode(from: req),
-                  hdr.channel == .control else {
+            guard let self, let req, let hdr = try? PacketHeader.decode(from: req) else {
+                finishConn()
+                return
+            }
+            if (hdr.flags & ProtocolConstants.flagEncrypted) != 0 {
+                timeoutWork.cancel()
+                self.handleTcpUsbTunnel(connection, firstFrame: req, peerIp: peerIp, finish: finishConn)
+                return
+            }
+            guard hdr.channel == .control else {
                 finishConn()
                 return
             }
@@ -324,6 +332,167 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
             default:
                 finishConn()
             }
+        }
+    }
+
+    private func handleTcpUsbTunnel(_ conn: NWConnection, firstFrame: Data, peerIp: String, finish: @escaping () -> Void) {
+        if !processEncryptedTcpFrame(firstFrame, conn: conn, peerIp: peerIp) {
+            finish()
+            return
+        }
+        func readNext() {
+            readTcpFrame(conn) { [weak self] frame in
+                guard let self, let frame else {
+                    finish()
+                    return
+                }
+                if self.processEncryptedTcpFrame(frame, conn: conn, peerIp: peerIp) {
+                    readNext()
+                } else {
+                    finish()
+                }
+            }
+        }
+        readNext()
+    }
+
+    private func processEncryptedTcpFrame(_ pktData: Data, conn: NWConnection, peerIp: String) -> Bool {
+        guard pktData.count >= ProtocolConstants.headerSize + ProtocolConstants.aeadTagSize,
+              let hdr = try? PacketHeader.decode(from: pktData) else {
+            return true
+        }
+        stateLock.lock()
+        let kIn = activeKc2h
+        let kOut = activeKh2c
+        let expectedIp = pairedPeerIp
+        stateLock.unlock()
+
+        let isEnc = (hdr.flags & ProtocolConstants.flagEncrypted) != 0
+        let isLoopback = peerIp == "127.0.0.1" || peerIp == "::1" || peerIp == "::ffff:127.0.0.1"
+        guard isEnc, let kIn, let expectedIp, (peerIp == expectedIp || isLoopback) else {
+            onDecryptError?(peerIp)
+            return kIn != nil
+        }
+        let aad = pktData.prefix(ProtocolConstants.headerSize)
+        let ct = pktData.dropFirst(ProtocolConstants.headerSize)
+        guard let nonce = try? CryptoEngine.buildNonce(direction: .phoneToMac, sequence: hdr.sequence),
+              let payload = try? CryptoEngine.decrypt(key: kIn, nonce: nonce, ciphertextWithTag: Data(ct), aad: aad) else {
+            onDecryptError?(peerIp)
+            return true
+        }
+        stateLock.lock()
+        let accepted = activeKc2h != nil && replayWindow.checkAndAccept(hdr.sequence)
+        stateLock.unlock()
+        guard accepted else {
+            onDecryptError?(peerIp)
+            return true
+        }
+
+        if hdr.channel == .input {
+            if hdr.msgType == InputMsg.gamepadState, let gp = try? GamepadState.decode(from: payload) {
+                onGamepadInput?(gp, hdr.sequence, peerIp, 0)
+            } else if hdr.msgType == InputMsg.mouseEvent, payload.count >= 10 {
+                let action = payload[0]
+                let button = payload[1]
+                let dx = Int16(bitPattern: payload.readBigEndian(at: 2))
+                let dy = Int16(bitPattern: payload.readBigEndian(at: 4))
+                let sx = Int16(bitPattern: payload.readBigEndian(at: 6))
+                let sy = Int16(bitPattern: payload.readBigEndian(at: 8))
+                onMouseInput?(action, button, dx, dy, sx, sy, peerIp, 0)
+            }
+        } else if hdr.channel == .control && hdr.msgType == ControlMsg.disconnect {
+            onPeerDisconnected?()
+            return false
+        } else if hdr.channel == .control && hdr.msgType == ControlMsg.clipboardSync && !payload.isEmpty {
+            if payload.count <= Self.maxClipboardBytes, let text = String(data: payload, encoding: .utf8) {
+                onClipboardSync?(text)
+            }
+        } else if hdr.channel == .control && hdr.msgType == ControlMsg.versionInfo && !payload.isEmpty && payload.count <= 32 {
+            if let peerVer = String(data: payload, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !peerVer.isEmpty {
+                onPeerVersion?(peerVer)
+            }
+            if let kOut, let replyPayload = localAppVersion.data(using: .utf8), !replyPayload.isEmpty {
+                let ts = (DispatchTime.now().uptimeNanoseconds - startTimeNs) / 1000
+                sendEncryptedTcpControl(conn: conn, msgType: ControlMsg.versionInfo, payload: replyPayload, ts: ts, key: kOut)
+            }
+        } else if hdr.channel == .control && hdr.msgType == ControlMsg.clockSyncPing && payload.count >= 8 {
+            onClockPing?(peerIp, 0)
+            if let kOut {
+                let t1: UInt64 = payload.readBigEndian(at: 0)
+                let t2 = (DispatchTime.now().uptimeNanoseconds - startTimeNs) / 1000
+                let t3 = (DispatchTime.now().uptimeNanoseconds - startTimeNs) / 1000
+                let pong = ClockSyncPong(t1: t1, t2: t2, t3: t3).encode()
+                sendEncryptedTcpControl(conn: conn, msgType: ControlMsg.clockSyncPong, payload: pong, ts: t3, key: kOut)
+            }
+        }
+        return true
+    }
+
+    private func sendEncryptedTcpControl(
+        conn: NWConnection,
+        msgType: UInt8,
+        payload: Data,
+        ts: UInt64,
+        key: SymmetricKey
+    ) {
+        stateLock.lock()
+        h2cTxSeq &+= 1
+        let seq = h2cTxSeq
+        stateLock.unlock()
+        let hdr = PacketHeader(
+            channel: .control,
+            msgType: msgType,
+            flags: ProtocolConstants.flagEncrypted,
+            sequence: seq,
+            timestampUs: ts,
+            payloadLen: UInt16(payload.count)
+        ).encode()
+        if let txNonce = try? CryptoEngine.buildNonce(direction: .macToPhone, sequence: seq),
+           let sealed = try? CryptoEngine.encrypt(key: key, nonce: txNonce, plaintext: payload, aad: hdr) {
+            writeTcpFrame(conn, header: hdr, payload: sealed) { _ in }
+        }
+    }
+
+    public func setupAdbUsbBridge(completion: ((Result<String, Error>) -> Void)? = nil) {
+        let port = listeningPort == 0 ? UInt16(47890) : listeningPort
+        DispatchQueue.global(qos: .userInitiated).async {
+            let candidates = [
+                "/opt/homebrew/bin/adb",
+                "/usr/local/bin/adb",
+                FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Android/sdk/platform-tools/adb").path
+            ]
+            let spec = "tcp:\(port)"
+            for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: path)
+                proc.arguments = ["reverse", spec, spec]
+                let errPipe = Pipe()
+                proc.standardOutput = FileHandle.nullDevice
+                proc.standardError = errPipe
+                do {
+                    try proc.run()
+                    proc.waitUntilExit()
+                    if proc.terminationStatus == 0 {
+                        let msg = "USB ADB tunnel ready (127.0.0.1:\(port))"
+                        HostLogger.shared.log(msg)
+                        completion?(.success(msg))
+                        return
+                    }
+                    let errStr = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? "No USB Android device detected"
+                    let err = NSError(domain: "USB", code: Int(proc.terminationStatus), userInfo: [NSLocalizedDescriptionKey: errStr.isEmpty ? "No USB Android device detected (enable USB debugging)" : errStr])
+                    HostLogger.shared.log("ADB reverse failed: \(err.localizedDescription)", level: .warn)
+                    completion?(.failure(err))
+                    return
+                } catch {
+                    completion?(.failure(error))
+                    return
+                }
+            }
+            let err = NSError(domain: "USB", code: 127, userInfo: [NSLocalizedDescriptionKey: "adb not found (brew install android-platform-tools)"])
+            HostLogger.shared.log(err.localizedDescription, level: .warn)
+            completion?(.failure(err))
         }
     }
 

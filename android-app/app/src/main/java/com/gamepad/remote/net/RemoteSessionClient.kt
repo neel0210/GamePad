@@ -56,6 +56,7 @@ class RemoteSessionClient @Inject constructor(
     private val rxReplay = ReplayGuard()
 
     @Volatile private var udpSocket: DatagramSocket? = null
+    @Volatile private var usbTcpSocket: Socket? = null
     @Volatile private var peerAddress: InetAddress? = null
     @Volatile private var peerPort: Int = 47890
     @Volatile private var c2hKey: ByteArray? = null
@@ -314,37 +315,84 @@ class RemoteSessionClient @Inject constructor(
         rxReplay.reset()
         txQueue.clear()
 
-        val sock = DatagramSocket().apply {
-            soTimeout = 0
-            trafficClass = 0x10 // IPTOS_LOWDELAY
-        }
-        udpSocket = sock
-
-        txJob = scope.launch {
-            val txPkt = DatagramPacket(ByteArray(0), 0)
-            while (isActive && generation.get() == gen) {
-                val item = runCatching { txQueue.poll(150L, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull()
-                    ?: continue
-                val frame = item.first
-                val addr = peerAddress ?: continue
-                txPkt.setData(frame, 0, frame.size)
-                txPkt.address = addr
-                txPkt.port = peerPort
-                runCatching { sock.send(txPkt) }
+        if (address.isLoopbackAddress) {
+            val tcpSock = Socket().apply {
+                tcpNoDelay = true
+                connect(InetSocketAddress(address, port), 5_000)
+                soTimeout = 0
             }
-        }
+            usbTcpSocket = tcpSock
+            val outStream = DataOutputStream(tcpSock.getOutputStream())
+            val inStream = DataInputStream(tcpSock.getInputStream())
 
-        rxJob = scope.launch {
-            val buf = ByteArray(UDP_RX_BUF_BYTES)
-            val pkt = DatagramPacket(buf, buf.size)
-            while (isActive && generation.get() == gen) {
-                runCatching {
-                    sock.receive(pkt)
-                    if (pkt.address == peerAddress && pkt.port == peerPort) {
-                        handleIncomingUdp(gen, pkt.data, pkt.length)
+            txJob = scope.launch {
+                while (isActive && generation.get() == gen) {
+                    val item = runCatching { txQueue.poll(150L, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull()
+                        ?: continue
+                    val frame = item.first
+                    val ok = runCatching {
+                        outStream.writeShort(frame.size)
+                        outStream.write(frame)
+                        outStream.flush()
+                    }.isSuccess
+                    if (!ok && isActive && generation.get() == gen) {
+                        onHostDisconnected?.invoke("USB connection closed")
+                        break
                     }
-                }.onFailure {
-                    if (!isActive || generation.get() != gen) return@launch
+                }
+            }
+
+            rxJob = scope.launch {
+                while (isActive && generation.get() == gen) {
+                    val ok = runCatching {
+                        val len = inStream.readUnsignedShort()
+                        if (len in 1..4096) {
+                            val frame = ByteArray(len)
+                            inStream.readFully(frame)
+                            handleIncomingUdp(gen, frame, frame.size)
+                        }
+                    }.isSuccess
+                    if (!ok) {
+                        if (isActive && generation.get() == gen) {
+                            onHostDisconnected?.invoke("USB connection closed")
+                        }
+                        break
+                    }
+                }
+            }
+        } else {
+            val sock = DatagramSocket().apply {
+                soTimeout = 0
+                trafficClass = 0x10 // IPTOS_LOWDELAY
+            }
+            udpSocket = sock
+
+            txJob = scope.launch {
+                val txPkt = DatagramPacket(ByteArray(0), 0)
+                while (isActive && generation.get() == gen) {
+                    val item = runCatching { txQueue.poll(150L, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull()
+                        ?: continue
+                    val frame = item.first
+                    val addr = peerAddress ?: continue
+                    txPkt.setData(frame, 0, frame.size)
+                    txPkt.address = addr
+                    txPkt.port = peerPort
+                    runCatching { sock.send(txPkt) }
+                }
+            }
+
+            rxJob = scope.launch {
+                val buf = ByteArray(UDP_RX_BUF_BYTES)
+                val pkt = DatagramPacket(buf, buf.size)
+                while (isActive && generation.get() == gen) {
+                    runCatching {
+                        sock.receive(pkt)
+                        if (pkt.address == peerAddress && pkt.port == peerPort) {
+                            handleIncomingUdp(gen, pkt.data, pkt.length)
+                        }
+                    }.onFailure {
+                        if (!isActive || generation.get() != gen) return@launch
+                    }
                 }
             }
         }
@@ -384,6 +432,8 @@ class RemoteSessionClient @Inject constructor(
         txQueue.clear()
         runCatching { udpSocket?.close() }
         udpSocket = null
+        runCatching { usbTcpSocket?.close() }
+        usbTcpSocket = null
         c2hKey = null
         h2cKey = null
         peerAddress = null

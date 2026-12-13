@@ -435,11 +435,59 @@ impl Drop for ActiveConnGuard {
 }
 
 pub fn start_servers(shared: Arc<Mutex<SharedHostState>>) {
+    let port = lock_shared(&shared).port;
+    let usb_shared = Arc::clone(&shared);
+    thread::spawn(move || {
+        if let Ok(msg) = setup_adb_usb_bridge(port) {
+            lock_shared(&usb_shared).push_log(msg);
+        }
+    });
+
     let tcp_shared = Arc::clone(&shared);
     thread::spawn(move || tcp_loop(tcp_shared));
 
     let udp_shared = Arc::clone(&shared);
     thread::spawn(move || udp_loop(udp_shared));
+}
+
+pub fn setup_adb_usb_bridge(port: u16) -> Result<String, String> {
+    let mut candidates: Vec<std::path::PathBuf> = vec![std::path::PathBuf::from("adb")];
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(std::path::PathBuf::from("/opt/homebrew/bin/adb"));
+        candidates.push(std::path::PathBuf::from("/usr/local/bin/adb"));
+        if let Ok(home) = std::env::var("HOME") {
+            candidates.push(std::path::PathBuf::from(home).join("Library/Android/sdk/platform-tools/adb"));
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            candidates.push(std::path::PathBuf::from(local).join("Android\\Sdk\\platform-tools\\adb.exe"));
+        }
+    }
+    let spec = format!("tcp:{port}");
+    for adb in candidates {
+        let mut cmd = std::process::Command::new(&adb);
+        cmd.args(["reverse", &spec, &spec]);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                return Ok(format!("USB ADB tunnel ready (127.0.0.1:{port})"));
+            }
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(if err.is_empty() {
+                "No USB Android device detected (enable USB debugging)".to_string()
+            } else {
+                format!("ADB reverse failed: {err}")
+            });
+        }
+    }
+    Err("adb not found (install Android Platform Tools for USB mode)".to_string())
 }
 
 fn tcp_loop(shared: Arc<Mutex<SharedHostState>>) {
@@ -503,10 +551,19 @@ fn send_pair_result(stream: &mut TcpStream, status: u8, extra: &[u8]) {
 fn handle_tcp_client(mut stream: TcpStream, shared: Arc<Mutex<SharedHostState>>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-    let peer = stream.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default();
+    let peer_addr = stream
+        .peer_addr()
+        .unwrap_or_else(|_| SocketAddr::from(([127, 0, 0, 1], 0)));
+    let peer = peer_addr.ip().to_string();
 
     let Ok(req) = read_tcp_frame(&mut stream) else { return };
     let Ok(hdr) = PacketHeader::decode(&req) else { return };
+
+    if (hdr.flags & FLAG_ENCRYPTED) != 0 {
+        handle_tcp_usb_tunnel(stream, req, peer_addr, &shared);
+        return;
+    }
+
     if hdr.channel != CH_CONTROL {
         return;
     }
@@ -516,6 +573,258 @@ fn handle_tcp_client(mut stream: TcpStream, shared: Arc<Mutex<SharedHostState>>)
         MSG_SESSION_HELLO => handle_reauth(&mut stream, &req, &peer, &shared),
         _ => {}
     }
+}
+
+fn write_tcp_raw(stream: &mut TcpStream, wire: &[u8]) -> std::io::Result<()> {
+    let len = wire.len();
+    if len > 4096 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "frame too large",
+        ));
+    }
+    stream.write_all(&(len as u16).to_be_bytes())?;
+    stream.write_all(wire)?;
+    stream.flush()
+}
+
+fn handle_tcp_usb_tunnel(
+    mut stream: TcpStream,
+    first_frame: Vec<u8>,
+    peer_addr: SocketAddr,
+    shared: &Arc<Mutex<SharedHostState>>,
+) {
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+
+    let start_instant = Instant::now();
+    let mut injector = InputInjector::new();
+    let mut cur_frame = first_frame;
+
+    loop {
+        let (has_session, inj_enabled, profile, clip_enabled, overrides) = {
+            let st = lock_shared(shared);
+            (
+                st.session.is_some(),
+                st.injection_enabled,
+                st.keymap_profile,
+                st.clipboard_sync,
+                st.custom_keys.clone(),
+            )
+        };
+        if !has_session {
+            break;
+        }
+        injector.set_overrides(&overrides);
+
+        let keep_going = process_encrypted_packet(
+            &cur_frame,
+            peer_addr,
+            shared,
+            &mut injector,
+            inj_enabled,
+            profile,
+            clip_enabled,
+            &start_instant,
+            |reply| {
+                let _ = write_tcp_raw(&mut stream, reply);
+            },
+        );
+        if !keep_going {
+            break;
+        }
+        match read_tcp_frame(&mut stream) {
+            Ok(next) => cur_frame = next,
+            Err(_) => break,
+        }
+    }
+    injector.release_all();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn process_encrypted_packet<F: FnMut(&[u8])>(
+    buf: &[u8],
+    addr: SocketAddr,
+    shared: &Arc<Mutex<SharedHostState>>,
+    injector: &mut InputInjector,
+    inj_enabled: bool,
+    profile: KeymapProfile,
+    clip_enabled: bool,
+    start_instant: &Instant,
+    mut send_reply: F,
+) -> bool {
+    let len = buf.len();
+    if len < HEADER_SIZE + 16 {
+        return true;
+    }
+    let Ok(hdr) = PacketHeader::decode(buf) else { return true };
+    if (hdr.flags & FLAG_ENCRYPTED) == 0 || usize::from(hdr.payload_len) != len - HEADER_SIZE - 16 {
+        let mut st = lock_shared(shared);
+        st.decrypt_errors += 1;
+        st.notify_ui();
+        return true;
+    }
+    let peer_ip = addr.ip().to_string();
+    let (k_c2h, expected_ip) = {
+        let mut st = lock_shared(shared);
+        if let Some(sess) = st.session.as_ref() {
+            (Zeroizing::new(*sess.k_c2h), sess.peer_ip.clone())
+        } else {
+            st.decrypt_errors += 1;
+            return false;
+        }
+    };
+    if peer_ip != expected_ip && !addr.ip().is_loopback() {
+        let mut st = lock_shared(shared);
+        st.decrypt_errors += 1;
+        st.notify_ui();
+        return true;
+    }
+    let nonce = build_nonce(DIR_CLIENT_TO_HOST, hdr.sequence);
+    let Ok(payload) = decrypt(&k_c2h, &nonce, &buf[HEADER_SIZE..len], &buf[..HEADER_SIZE]) else {
+        let mut st = lock_shared(shared);
+        st.decrypt_errors += 1;
+        st.notify_ui();
+        return true;
+    };
+    {
+        let mut st = lock_shared(shared);
+        let accepted = st
+            .session
+            .as_mut()
+            .is_some_and(|sess| sess.replay.check_and_accept(hdr.sequence));
+        if !accepted {
+            st.decrypt_errors += 1;
+            st.notify_ui();
+            return true;
+        }
+    }
+
+    if hdr.channel == CH_INPUT {
+        if hdr.msg_type == INPUT_GAMEPAD_STATE {
+            if let Ok(gp) = GamepadState::decode(&payload) {
+                injector.apply_gamepad_state(gp, inj_enabled, profile);
+                let mut st = lock_shared(shared);
+                st.last_buttons = compose_effective_buttons_for_profile(gp, profile);
+                st.last_gamepad = gp;
+                st.last_input_at = Some(Instant::now());
+                st.input_packets += 1;
+                st.record_packet(addr, len);
+            }
+        } else if hdr.msg_type == INPUT_MOUSE_EVENT && payload.len() >= 10 {
+            let dx = i16::from_be_bytes([payload[2], payload[3]]);
+            let dy = i16::from_be_bytes([payload[4], payload[5]]);
+            let scroll_x = i16::from_be_bytes([payload[6], payload[7]]);
+            let scroll_y = i16::from_be_bytes([payload[8], payload[9]]);
+            injector.apply_mouse(
+                MouseInput {
+                    action: payload[0],
+                    button: payload[1],
+                    dx,
+                    dy,
+                    scroll_x,
+                    scroll_y,
+                },
+                inj_enabled,
+            );
+            let mut st = lock_shared(shared);
+            st.mouse_packets += 1;
+            st.input_packets += 1;
+            st.last_mouse_dx = dx;
+            st.last_mouse_dy = dy;
+            st.last_mouse_at = Some(Instant::now());
+            st.record_packet(addr, len);
+        }
+    } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_DISCONNECT {
+        injector.apply_gamepad_state(GamepadState::default(), false, profile);
+        lock_shared(shared).disconnect_session("Remote device disconnected");
+        return false;
+    } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_CLIPBOARD_SYNC && !payload.is_empty() {
+        if clip_enabled && payload.len() <= MAX_CLIPBOARD_BYTES {
+            if let Ok(text) = std::str::from_utf8(&payload) {
+                let mut st = lock_shared(shared);
+                st.clipboard_seq += 1;
+                st.latest_clipboard = Some(text.to_string());
+                st.record_packet(addr, len);
+                st.push_log(format!("Synced {} chars to clipboard", text.len()));
+            }
+        }
+    } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_VERSION_INFO && !payload.is_empty() && payload.len() <= 32 {
+        if let Ok(ver_str) = std::str::from_utf8(&payload) {
+            let clean = ver_str.trim().to_string();
+            if !clean.is_empty() {
+                let (k_h2c_opt, seq_opt) = {
+                    let mut st = lock_shared(shared);
+                    st.peer_version = Some(clean);
+                    let res = if let Some(sess) = st.session.as_mut() {
+                        sess.h2c_tx_seq = sess.h2c_tx_seq.wrapping_add(1);
+                        (Some(*sess.k_h2c), Some(sess.h2c_tx_seq))
+                    } else {
+                        (None, None)
+                    };
+                    st.notify_ui();
+                    res
+                };
+                if let (Some(k_h2c), Some(seq)) = (k_h2c_opt, seq_opt) {
+                    let host_ver = crate::updater::current_app_version().as_bytes();
+                    let ts = start_instant.elapsed().as_micros() as u64;
+                    let reply_hdr = PacketHeader {
+                        channel: CH_CONTROL,
+                        msg_type: MSG_VERSION_INFO,
+                        flags: FLAG_ENCRYPTED,
+                        sequence: seq,
+                        timestamp_us: ts,
+                        payload_len: host_ver.len() as u16,
+                    }
+                    .encode();
+                    let tx_nonce = build_nonce(DIR_HOST_TO_CLIENT, seq);
+                    if let Ok(ct) = encrypt(&k_h2c, &tx_nonce, host_ver, &reply_hdr) {
+                        let mut wire = Vec::with_capacity(HEADER_SIZE + ct.len());
+                        wire.extend_from_slice(&reply_hdr);
+                        wire.extend_from_slice(&ct);
+                        send_reply(&wire);
+                    }
+                }
+            }
+        }
+    } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_CLOCK_SYNC_PING && payload.len() >= 8 {
+        let t1 = u64::from_be_bytes([
+            payload[0], payload[1], payload[2], payload[3], payload[4], payload[5], payload[6],
+            payload[7],
+        ]);
+        let t2 = start_instant.elapsed().as_micros() as u64;
+        let t3 = start_instant.elapsed().as_micros() as u64;
+        let (seq, key) = {
+            let mut st = lock_shared(shared);
+            st.ping_packets += 1;
+            st.record_packet(addr, len);
+            let Some(sess) = st.session.as_mut() else { return false };
+            sess.h2c_tx_seq += 1;
+            (sess.h2c_tx_seq, *sess.k_h2c)
+        };
+        let mut pong_pt = [0u8; 24];
+        pong_pt[0..8].copy_from_slice(&t1.to_be_bytes());
+        pong_pt[8..16].copy_from_slice(&t2.to_be_bytes());
+        pong_pt[16..24].copy_from_slice(&t3.to_be_bytes());
+        let pong_hdr = PacketHeader {
+            channel: CH_CONTROL,
+            msg_type: MSG_CLOCK_SYNC_PONG,
+            flags: FLAG_ENCRYPTED,
+            sequence: seq,
+            timestamp_us: t3,
+            payload_len: 24,
+        }
+        .encode();
+        let nonce_tx = build_nonce(DIR_HOST_TO_CLIENT, seq);
+        if let Ok(ct) = encrypt(&key, &nonce_tx, &pong_pt, &pong_hdr) {
+            let mut wire = Vec::with_capacity(pong_hdr.len() + ct.len());
+            wire.extend_from_slice(&pong_hdr);
+            wire.extend_from_slice(&ct);
+            send_reply(&wire);
+        }
+    }
+    true
 }
 
 fn handle_pake_pairing(

@@ -32,7 +32,7 @@ Pre-configured keymaps (all buttons & sticks click-to-remap on macOS and Windows
 Android layouts: **Switch**, **PlayStation**, **PC / Xbox**, **DS / 3DS**, **GBA**, **GB / GBC**.
 
 - **Auto-Switch by Active App**: macOS & Windows hosts detect the focused emulator and switch keymaps automatically (per-profile custom bindings + JSON import/export on macOS).
-- **USB Tether (Optional Low-Latency)**: `adb reverse tcp:47890 tcp:47890` → connect to `127.0.0.1:47890` over USB.
+- **USB Connect & Play**: Plug in over USB (with USB debugging + `adb`), click **USB** on the host, and tap **Connect via USB** on Android — streams encrypted `ChaCha20-Poly1305` input over `TCP_NODELAY` (`127.0.0.1:47890`) with zero Wi-Fi needed.
 - **Signed Release Manifest**: Every release publishes Ed25519-signed `manifest.json` + `.sig` checksums.
 
 ---
