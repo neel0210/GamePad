@@ -6,10 +6,12 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 
 enum class ConsoleLayoutType(val label: String) {
-    GB_GBC("Game Boy / GBC"),
-    GBA("Game Boy Advance"),
-    NDS("Nintendo DS"),
-    SWITCH("Switch / Dual Stick")
+    SWITCH("Switch / Dual Stick"),
+    PLAYSTATION("PlayStation"),
+    PC_XBOX("PC / Xbox"),
+    NDS("DS / 3DS"),
+    GBA("GBA"),
+    GB_GBC("GB / GBC")
 }
 
 enum class ControlElementId(val label: String, val buttonMask: Int) {
@@ -66,21 +68,29 @@ object ControllerLayoutEngine {
             ControlPlacement(ControlElementId.FAST_FORWARD, 0.48f, 0.18f, 0.78f),
             ControlPlacement(ControlElementId.LOAD_STATE, 0.58f, 0.18f, 0.78f)
         )
-        if (type == ConsoleLayoutType.GBA || type == ConsoleLayoutType.NDS || type == ConsoleLayoutType.SWITCH) {
+        val isDualStick = type == ConsoleLayoutType.SWITCH ||
+            type == ConsoleLayoutType.PLAYSTATION ||
+            type == ConsoleLayoutType.PC_XBOX
+        if (type == ConsoleLayoutType.GBA || type == ConsoleLayoutType.NDS || isDualStick) {
             base.add(ControlPlacement(ControlElementId.L, if (portrait) 0.10f else 0.09f, if (portrait) 0.27f else 0.20f, 0.9f))
             base.add(ControlPlacement(ControlElementId.R, if (portrait) 0.90f else 0.91f, if (portrait) 0.27f else 0.20f, 0.9f))
         }
-        if (type == ConsoleLayoutType.NDS || type == ConsoleLayoutType.SWITCH) {
+        if (type == ConsoleLayoutType.NDS || isDualStick) {
             base.add(ControlPlacement(ControlElementId.X, if (portrait) 0.78f else 0.84f, if (portrait) 0.48f else 0.40f, 1.0f))
             base.add(ControlPlacement(ControlElementId.Y, if (portrait) 0.67f else 0.76f, if (portrait) 0.58f else 0.52f, 1.0f))
         }
         if (type == ConsoleLayoutType.NDS) {
             base.add(ControlPlacement(ControlElementId.NDS_TOUCH, 0.50f, if (portrait) 0.42f else 0.52f, 1.0f, 0.35f))
         }
-        if (type == ConsoleLayoutType.SWITCH) {
+        if (isDualStick) {
             base.removeAll { it.id == ControlElementId.DPAD }
-            base.add(ControlPlacement(ControlElementId.LEFT_STICK, if (portrait) 0.18f else 0.13f, if (portrait) 0.54f else 0.48f, if (portrait) 1.0f else 1.05f))
-            base.add(ControlPlacement(ControlElementId.DPAD, if (portrait) 0.24f else 0.24f, if (portrait) 0.77f else 0.74f, 0.88f))
+            if (type == ConsoleLayoutType.PLAYSTATION) {
+                base.add(ControlPlacement(ControlElementId.DPAD, if (portrait) 0.18f else 0.13f, if (portrait) 0.54f else 0.48f, if (portrait) 0.92f else 0.98f))
+                base.add(ControlPlacement(ControlElementId.LEFT_STICK, if (portrait) 0.28f else 0.27f, if (portrait) 0.78f else 0.75f, if (portrait) 0.92f else 0.95f))
+            } else {
+                base.add(ControlPlacement(ControlElementId.LEFT_STICK, if (portrait) 0.18f else 0.13f, if (portrait) 0.54f else 0.48f, if (portrait) 1.0f else 1.05f))
+                base.add(ControlPlacement(ControlElementId.DPAD, if (portrait) 0.24f else 0.24f, if (portrait) 0.77f else 0.74f, 0.88f))
+            }
             base.add(ControlPlacement(ControlElementId.RIGHT_STICK, if (portrait) 0.71f else 0.71f, if (portrait) 0.78f else 0.75f, if (portrait) 0.88f else 0.92f))
             base.add(ControlPlacement(ControlElementId.ZL, if (portrait) 0.23f else 0.21f, if (portrait) 0.27f else 0.20f, 0.85f))
             base.add(ControlPlacement(ControlElementId.ZR, if (portrait) 0.77f else 0.79f, if (portrait) 0.27f else 0.20f, 0.85f))

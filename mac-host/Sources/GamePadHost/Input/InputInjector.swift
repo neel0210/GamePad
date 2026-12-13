@@ -88,20 +88,23 @@ public final class InputInjector {
             }
         }
         if activeProfile.emulator.supportsAnalogSticks {
-            let stickMap: [(Int, UInt32, UInt16, Bool)] = [
-                (21, Self.lStickUpBit, UInt16(kVK_ANSI_W), false),
-                (22, Self.lStickDownBit, UInt16(kVK_ANSI_S), false),
-                (23, Self.lStickLeftBit, UInt16(kVK_ANSI_A), false),
-                (24, Self.lStickRightBit, UInt16(kVK_ANSI_D), false),
-                (25, Self.rStickUpBit, UInt16(kVK_UpArrow), true),
-                (26, Self.rStickDownBit, UInt16(kVK_DownArrow), true),
-                (27, Self.rStickLeftBit, UInt16(kVK_LeftArrow), true),
-                (28, Self.rStickRightBit, UInt16(kVK_RightArrow), true),
+            let stickBits: [(Int, UInt32)] = [
+                (21, Self.lStickUpBit),
+                (22, Self.lStickDownBit),
+                (23, Self.lStickLeftBit),
+                (24, Self.lStickRightBit),
+                (25, Self.rStickUpBit),
+                (26, Self.rStickDownBit),
+                (27, Self.rStickLeftBit),
+                (28, Self.rStickRightBit),
             ]
-            for (bindKey, bit, fallback, defaultShift) in stickMap where (changed & bit) != 0 {
-                let code = activeProfile.bindings[bindKey] ?? fallback
-                let useShift = activeProfile.bindings[bindKey] == nil ? defaultShift : false
-                out.append(KeyTransition(keyCode: code, isDown: (newMask & bit) != 0, shiftHeld: useShift))
+            let defaults = KeyMapProfile.defaultProfile(for: activeProfile.emulator)
+            let useRsShift = activeProfile.emulator.usesRightStickShift
+            for (bindKey, bit) in stickBits where (changed & bit) != 0 {
+                if let code = activeProfile.bindings[bindKey] {
+                    let isDefaultArrow = (25...28).contains(bindKey) && defaults.bindings[bindKey] == code
+                    out.append(KeyTransition(keyCode: code, isDown: (newMask & bit) != 0, shiftHeld: useRsShift && isDefaultArrow))
+                }
             }
         }
         return out

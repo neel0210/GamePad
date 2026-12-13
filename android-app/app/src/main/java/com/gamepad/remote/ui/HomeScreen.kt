@@ -454,7 +454,7 @@ fun HomeScreen(
             SectionCard {
                 Column(modifier = Modifier.padding(18.dp)) {
                     Text(
-                        text = "Game profile",
+                        text = "Controller",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -462,9 +462,11 @@ fun HomeScreen(
 
                     val consoleLabel = when (profile.consoleType) {
                         ConsoleLayoutType.SWITCH -> "Switch"
+                        ConsoleLayoutType.PLAYSTATION -> "PlayStation"
+                        ConsoleLayoutType.PC_XBOX -> "PC / Xbox"
+                        ConsoleLayoutType.NDS -> "DS / 3DS"
                         ConsoleLayoutType.GBA -> "GBA"
                         ConsoleLayoutType.GB_GBC -> "GB / GBC"
-                        ConsoleLayoutType.NDS -> "NDS"
                     }
                     Row(
                         modifier = Modifier
@@ -622,9 +624,11 @@ fun HomeScreen(
                 ) {
                     val labels = mapOf(
                         ConsoleLayoutType.SWITCH to "Switch",
+                        ConsoleLayoutType.PLAYSTATION to "PlayStation",
+                        ConsoleLayoutType.PC_XBOX to "PC / Xbox",
+                        ConsoleLayoutType.NDS to "DS / 3DS",
                         ConsoleLayoutType.GBA to "GBA",
-                        ConsoleLayoutType.GB_GBC to "GB / GBC",
-                        ConsoleLayoutType.NDS to "NDS"
+                        ConsoleLayoutType.GB_GBC to "GB / GBC"
                     )
                     ConsoleLayoutType.entries.forEach { layout ->
                         FilterChip(
