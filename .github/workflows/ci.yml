@@ -306,6 +306,31 @@ jobs:
               openssl pkeyutl -sign -inkey "$PEM" -rawin -in "$f" -out "${f}.sig"
             fi
           done
+          python3 - "${{ needs.resolve-version.outputs.version }}" "${{ github.sha }}" <<'PY'
+          import hashlib, json, os, sys
+          version, commit = sys.argv[1], sys.argv[2]
+          files = [
+              "artifacts/gamepad-android-apk/app-release.apk",
+              "artifacts/gamepad-macos-app/GamePadHost-macOS.zip",
+              "artifacts/gamepad-macos-app/GamePadHost.dmg",
+              "artifacts/gamepad-macos-rust-app/GamePadHost-RS-macOS.zip",
+              "artifacts/gamepad-windows-exe/gamepad-host.exe",
+          ]
+          artifacts = {}
+          for path in files:
+              if os.path.isfile(path):
+                  h = hashlib.sha256()
+                  with open(path, "rb") as fp:
+                      for chunk in iter(lambda: fp.read(65536), b""):
+                          h.update(chunk)
+                  artifacts[os.path.basename(path)] = {
+                      "sha256": h.hexdigest(),
+                      "size": os.path.getsize(path),
+                  }
+          with open("artifacts/manifest.json", "w") as out:
+              json.dump({"version": version, "commit": commit, "artifacts": artifacts}, out, indent=2)
+          PY
+          openssl pkeyutl -sign -inkey "$PEM" -rawin -in artifacts/manifest.json -out artifacts/manifest.json.sig
 
       - name: Remove legacy rolling latest tag
         env:
@@ -338,3 +363,5 @@ jobs:
             artifacts/gamepad-macos-rust-app/GamePadHost-RS-macOS.zip.sig
             artifacts/gamepad-windows-exe/gamepad-host.exe
             artifacts/gamepad-windows-exe/gamepad-host.exe.sig
+            artifacts/manifest.json
+            artifacts/manifest.json.sig

@@ -61,6 +61,24 @@ public enum EmulatorId: String, CaseIterable, Codable, Identifiable, Sendable {
         default: return nil
         }
     }
+
+    public static func fromAppName(_ appName: String) -> EmulatorId? {
+        let low = appName.lowercased()
+        if low.contains("ryujinx") { return .ryujinx }
+        if low.contains("eden") || low.contains("citron") || low.contains("sudachi") || low.contains("yuzu") { return .yuzu }
+        if low.contains("nx play") || low == "nx" { return .nxplay }
+        if low.contains("azahar") || low.contains("citra") || low.contains("lime3ds") { return .citra }
+        if low.contains("melonds") { return .melonds }
+        if low.contains("mgba") { return .mgba }
+        if low.contains("retroarch") { return .retroarch }
+        if low.contains("openemu") { return .openemu }
+        if low.contains("dolphin") { return .dolphin }
+        if low.contains("pcsx2") { return .pcsx2 }
+        if low.contains("duckstation") { return .duckstation }
+        if low.contains("ppsspp") { return .ppsspp }
+        if low.contains("rpcs3") { return .rpcs3 }
+        return nil
+    }
 }
 
 public enum GamepadButton: Int, CaseIterable, Codable, Sendable {

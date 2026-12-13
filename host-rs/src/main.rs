@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use eframe::egui;
 
-use crate::config::{decode_hex, encode_hex, load_trusted_devices, parse_custom_keys, HostConfig, TrustedDeviceRecord};
+use crate::config::{decode_hex, encode_hex, load_trusted_devices, HostConfig, TrustedDeviceRecord};
 use crate::keymap::{display_key_for_bit, key_name_from_egui, KeymapProfile, BUTTON_LABELS};
 use crate::network::{lock_shared, start_servers, ConnectionStatus, SharedHostState};
 use crate::theme::*;
@@ -333,6 +333,15 @@ impl eframe::App for GamePadHostApp {
 
         if cfg!(target_os = "windows") && self.last_elev_check.elapsed() >= Duration::from_secs(1) {
             self.fg_elevated = win_sys::is_foreground_elevated();
+            if let Some(title) = win_sys::foreground_window_title() {
+                if let Some(detected) = KeymapProfile::from_app_name(&title) {
+                    let mut st = lock_shared(&self.shared);
+                    if st.auto_switch_keymap && st.keymap_profile != detected {
+                        st.switch_keymap(detected);
+                        st.push_log(format!("Auto-switched keymap → {}", detected.label()));
+                    }
+                }
+            }
             self.last_elev_check = Instant::now();
         }
 
@@ -1053,7 +1062,7 @@ impl GamePadHostApp {
                             for &p in KeymapProfile::ALL {
                                 if ui.selectable_label(snap.keymap == p, p.label()).clicked() {
                                     let mut st = lock_shared(&self.shared);
-                                    st.keymap_profile = p;
+                                    st.switch_keymap(p);
                                     save_host_config(&mut st);
                                     st.push_log(format!("Keymap: {}", p.label()));
                                 }
@@ -1669,10 +1678,20 @@ fn main() -> eframe::Result<()> {
         keep_awake_init = cfg.keep_awake;
         let mut st = lock_shared(&shared);
         st.injection_enabled = cfg.injection_enabled;
+        st.auto_switch_keymap = cfg.auto_switch_keymap;
         st.launch_at_login = cfg.launch_at_login;
         st.keep_awake = cfg.keep_awake;
         st.clipboard_sync = cfg.clipboard_sync;
-        st.custom_keys = parse_custom_keys(&cfg.custom_keys);
+        if let Some(prof) = KeymapProfile::from_saved_label(&cfg.keymap_label) {
+            st.keymap_profile = prof;
+        }
+        st.profile_overrides =
+            crate::config::parse_profile_overrides(&cfg.custom_keys, st.keymap_profile.id());
+        st.custom_keys = st
+            .profile_overrides
+            .get(st.keymap_profile.id())
+            .cloned()
+            .unwrap_or_default();
         st.custom_keys_dirty = !st.custom_keys.is_empty();
         if let Some(hid) = decode_hex::<16>(&cfg.host_id_hex) {
             st.host_id = hid;
@@ -1691,9 +1710,6 @@ fn main() -> eframe::Result<()> {
                 st.last_error = Some(err.clone());
                 st.push_log(err);
             }
-        }
-        if let Some(prof) = KeymapProfile::from_saved_label(&cfg.keymap_label) {
-            st.keymap_profile = prof;
         }
     }
     win_sys::set_keep_awake(keep_awake_init);
