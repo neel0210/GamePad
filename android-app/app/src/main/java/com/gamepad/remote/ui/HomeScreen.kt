@@ -93,6 +93,7 @@ fun HomeScreen(
     val activeGameProfile by viewModel.activeGameProfile.collectAsState()
     val savedPresets by viewModel.savedPresets.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
+    val isScanningHosts by viewModel.isScanningHosts.collectAsState()
 
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showPinChooser by remember { mutableStateOf(false) }
@@ -312,6 +313,24 @@ fun HomeScreen(
                             .defaultMinSize(minHeight = 48.dp)
                     ) {
                         Text("Enter 6-digit PIN", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isScanningHosts) "Scanning Wi-Fi…" else "${hosts.size} host(s) on Wi-Fi",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(onClick = { viewModel.refreshWifiDevices() }) {
+                            Text("Rescan", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    if (isScanningHosts) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                 }
             }
