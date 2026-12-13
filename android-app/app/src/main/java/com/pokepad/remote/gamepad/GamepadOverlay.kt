@@ -89,16 +89,16 @@ private fun styleForTheme(theme: RemoteTheme): OverlayStyle = if (theme == Remot
     )
 } else {
     OverlayStyle(
-        bgDeep = PokePalette.BgDeep,
-        surface = PokePalette.CardSurface,
-        elevated = PokePalette.CardSurfaceElevated,
-        border = PokePalette.CardBorder,
+        bgDeep = PokePalette.IndigoShell,
+        surface = PokePalette.IndigoWell,
+        elevated = PokePalette.IndigoPill,
+        border = Color.Transparent,
         accent = PokePalette.PokeRed,
-        secondary = PokePalette.PokeGold,
-        highlight = PokePalette.PokeRedBtn,
-        textPrimary = PokePalette.TextPrimary,
-        textSecondary = PokePalette.TextSecondary,
-        textMuted = PokePalette.TextMuted
+        secondary = PokePalette.PokeRed,
+        highlight = PokePalette.PokeRed,
+        textPrimary = Color.White,
+        textSecondary = PokePalette.IndigoShell,
+        textMuted = Color.White.copy(alpha = 0.72f)
     )
 }
 
@@ -107,8 +107,10 @@ fun GamepadOverlay(
     profile: ControllerProfileConfig,
     macroEngine: MacroEngine,
     activeGameProfile: PokemonGameProfile?,
-    remoteTheme: RemoteTheme = RemoteTheme.RAYQUAZA,
+    remoteTheme: RemoteTheme = RemoteTheme.CLASSIC,
     editMode: Boolean = false,
+    linkLost: Boolean = false,
+    showAssistBar: Boolean = false,
     onPlacementMoved: (ControlElementId, Float, Float) -> Unit = { _, _, _ -> },
     onControlSelected: (ControlElementId) -> Unit = {},
     onButtonMaskChanged: (Int) -> Unit = {},
@@ -139,6 +141,24 @@ fun GamepadOverlay(
     var isDimmed by remember { mutableStateOf(false) }
     val assistState by macroEngine.assistState.collectAsState()
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(linkLost) {
+        if (linkLost) {
+            pointerAssignments.clear()
+            dpadMask = 0
+            buttonsMask = 0
+            leftStickX = 0
+            leftStickY = 0
+            rightStickX = 0
+            rightStickY = 0
+            macroEngine.resetTurboPhase()
+            if (lastSentMask != 0) {
+                lastSentMask = 0
+                onButtonMaskChanged(0)
+            }
+            onStickChanged(0, 0, 0, 0)
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -325,10 +345,10 @@ fun GamepadOverlay(
                     p.id == ControlElementId.R ||
                     p.id == ControlElementId.ZL ||
                     p.id == ControlElementId.ZR
-                val itemW = if (isPill) baseSizeDp * effectiveScale * 1.45f else baseSizeDp * effectiveScale
+                val itemW = (if (isPill) baseSizeDp * effectiveScale * 1.45f else baseSizeDp * effectiveScale).coerceAtLeast(48.dp)
                 val itemH = when {
-                    p.id == ControlElementId.NDS_TOUCH -> 155.dp * effectiveScale
-                    isPill -> baseSizeDp * effectiveScale * 0.68f
+                    p.id == ControlElementId.NDS_TOUCH -> (155.dp * effectiveScale).coerceAtLeast(48.dp)
+                    isPill -> (baseSizeDp * effectiveScale * 0.68f).coerceAtLeast(48.dp)
                     else -> itemW
                 }
                 val xPx = (p.xNorm * widthPx - with(density) { itemW.toPx() } / 2f).roundToInt()
@@ -361,7 +381,7 @@ fun GamepadOverlay(
             }
         }
 
-        if (!editMode) {
+        if (!editMode && showAssistBar) {
             PokemonAssistBar(
                 macroEngine = macroEngine,
                 style = style,
@@ -526,86 +546,54 @@ private fun ControlVisual(
                 val r = size.minDimension / 2f
                 val cx = size.width / 2f
                 val cy = size.height / 2f
-                drawCircle(color = style.surface.copy(alpha = 0.86f))
-                drawCircle(
-                    color = if (isPressed) style.secondary.copy(alpha = 0.9f) else style.border,
-                    style = Stroke(width = if (isPressed) 2f else 1.5f)
-                )
-                val maxTravel = r * 0.42f
+                drawCircle(color = style.surface)
+                val maxTravel = r * 0.36f
                 val kx = cx + stickOffset.x.coerceIn(-1f, 1f) * maxTravel
                 val ky = cy + stickOffset.y.coerceIn(-1f, 1f) * maxTravel
                 drawCircle(
-                    color = if (isPressed) style.accent.copy(alpha = 0.35f) else style.elevated,
-                    radius = r * 0.48f,
+                    color = if (isPressed) style.accent else Color.White,
+                    radius = r * 0.56f,
                     center = Offset(kx, ky)
-                )
-                drawCircle(
-                    color = if (isPressed) style.secondary else style.textSecondary.copy(alpha = 0.65f),
-                    radius = r * 0.48f,
-                    center = Offset(kx, ky),
-                    style = Stroke(width = 1.6f)
                 )
             }
         }
         ControlElementId.DPAD -> {
             Canvas(modifier = modifier) {
-                val r = size.minDimension / 2f
-                drawCircle(color = style.surface.copy(alpha = 0.86f))
-                drawCircle(
-                    color = if (isPressed) style.secondary.copy(alpha = 0.85f) else style.border,
-                    style = Stroke(width = if (isPressed) 2f else 1.5f)
-                )
                 val cx = size.width / 2f
                 val cy = size.height / 2f
-                val armHalfW = size.width * 0.145f
-                val armHalfL = size.width * 0.39f
-                val cross = Path().apply {
-                    moveTo(cx - armHalfW, cy - armHalfL)
-                    lineTo(cx + armHalfW, cy - armHalfL)
-                    lineTo(cx + armHalfW, cy - armHalfW)
-                    lineTo(cx + armHalfL, cy - armHalfW)
-                    lineTo(cx + armHalfL, cy + armHalfW)
-                    lineTo(cx + armHalfW, cy + armHalfW)
-                    lineTo(cx + armHalfW, cy + armHalfL)
-                    lineTo(cx - armHalfW, cy + armHalfL)
-                    lineTo(cx - armHalfW, cy + armHalfW)
-                    lineTo(cx - armHalfL, cy + armHalfW)
-                    lineTo(cx - armHalfL, cy - armHalfW)
-                    lineTo(cx - armHalfW, cy - armHalfW)
-                    close()
-                }
-                drawPath(path = cross, color = style.elevated)
-                drawPath(
-                    path = cross,
-                    color = style.textPrimary.copy(alpha = 0.16f),
-                    style = Stroke(width = 1.2f)
+                val armW = size.width * 0.28f
+                val armL = size.width * 0.36f
+                val cr = CornerRadius(armW * 0.24f, armW * 0.24f)
+
+                drawRoundRect(
+                    color = Color.White,
+                    topLeft = Offset(cx - armW / 2f, cy - armW / 2f),
+                    size = Size(armW, armW),
+                    cornerRadius = CornerRadius(4f, 4f)
                 )
-                val pipRadius = r * 0.055f
-                val pipDist = armHalfL * 0.72f
-                drawCircle(
-                    color = if ((pressedDpadMask and ButtonMask.DPAD_UP) != 0) style.secondary else Color.White.copy(alpha = 0.22f),
-                    radius = pipRadius,
-                    center = Offset(cx, cy - pipDist)
+                drawRoundRect(
+                    color = if ((pressedDpadMask and ButtonMask.DPAD_UP) != 0) style.accent else Color.White,
+                    topLeft = Offset(cx - armW / 2f, cy - armW / 2f - armL + 4f),
+                    size = Size(armW, armL),
+                    cornerRadius = cr
                 )
-                drawCircle(
-                    color = if ((pressedDpadMask and ButtonMask.DPAD_DOWN) != 0) style.secondary else Color.White.copy(alpha = 0.22f),
-                    radius = pipRadius,
-                    center = Offset(cx, cy + pipDist)
+                drawRoundRect(
+                    color = if ((pressedDpadMask and ButtonMask.DPAD_DOWN) != 0) style.accent else Color.White,
+                    topLeft = Offset(cx - armW / 2f, cy + armW / 2f - 4f),
+                    size = Size(armW, armL),
+                    cornerRadius = cr
                 )
-                drawCircle(
-                    color = if ((pressedDpadMask and ButtonMask.DPAD_LEFT) != 0) style.secondary else Color.White.copy(alpha = 0.22f),
-                    radius = pipRadius,
-                    center = Offset(cx - pipDist, cy)
+                drawRoundRect(
+                    color = if ((pressedDpadMask and ButtonMask.DPAD_LEFT) != 0) style.accent else Color.White,
+                    topLeft = Offset(cx - armW / 2f - armL + 4f, cy - armW / 2f),
+                    size = Size(armL, armW),
+                    cornerRadius = cr
                 )
-                drawCircle(
-                    color = if ((pressedDpadMask and ButtonMask.DPAD_RIGHT) != 0) style.secondary else Color.White.copy(alpha = 0.22f),
-                    radius = pipRadius,
-                    center = Offset(cx + pipDist, cy)
-                )
-                drawCircle(
-                    color = style.bgDeep,
-                    radius = r * 0.12f,
-                    center = Offset(cx, cy)
+                drawRoundRect(
+                    color = if ((pressedDpadMask and ButtonMask.DPAD_RIGHT) != 0) style.accent else Color.White,
+                    topLeft = Offset(cx + armW / 2f - 4f, cy - armW / 2f),
+                    size = Size(armL, armW),
+                    cornerRadius = cr
                 )
             }
         }
@@ -635,30 +623,21 @@ private fun ControlVisual(
                 placement.id == ControlElementId.R ||
                 placement.id == ControlElementId.ZL ||
                 placement.id == ControlElementId.ZR
-            val shape = if (isPill) RoundedCornerShape(8.dp) else CircleShape
-            val accentColor = when (placement.id) {
-                ControlElementId.A -> style.highlight
-                ControlElementId.B -> style.secondary
-                ControlElementId.X -> style.accent
-                ControlElementId.Y -> if (style.accent == RayquazaPalette.EmeraldGlow) RayquazaPalette.OzoneTeal else PokePalette.PokeEmerald
-                ControlElementId.L3 -> style.secondary
-                else -> style.textPrimary
+            val shape = CircleShape
+            val fillCol = when {
+                isPressed -> style.accent
+                isPill -> style.elevated
+                else -> Color.White
             }
-            val fillCol = if (isPressed) {
-                accentColor.copy(alpha = 0.30f)
-            } else {
-                style.elevated.copy(alpha = 0.90f)
-            }
-            val borderCol = when {
-                isPressed -> accentColor.copy(alpha = 0.95f)
-                placement.id == ControlElementId.L3 -> style.secondary.copy(alpha = 0.55f)
-                else -> style.border
+            val labelColor = when {
+                isPressed || isPill -> Color.White
+                else -> PokePalette.IndigoShell
             }
 
             val displayLabel = if (isSwitch) {
                 when (placement.id) {
                     ControlElementId.START -> "+"
-                    ControlElementId.SELECT -> "-"
+                    ControlElementId.SELECT -> "−"
                     else -> placement.id.label
                 }
             } else {
@@ -668,21 +647,15 @@ private fun ControlVisual(
             Box(
                 modifier = modifier
                     .clip(shape)
-                    .background(fillCol)
-                    .border(width = if (isPressed) 1.5.dp else 1.dp, color = borderCol, shape = shape),
+                    .background(fillCol),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = displayLabel,
-                    color = when {
-                        isPressed -> Color.White
-                        placement.id in listOf(ControlElementId.A, ControlElementId.B, ControlElementId.X, ControlElementId.Y, ControlElementId.L3) -> accentColor
-                        else -> style.textPrimary
-                    },
-                    fontSize = if (compact) 8.sp else 12.sp,
+                    color = labelColor,
+                    fontSize = if (compact) 10.sp else 14.sp,
                     maxLines = 1,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.2.sp
+                    fontWeight = FontWeight.Bold
                 )
             }
         }

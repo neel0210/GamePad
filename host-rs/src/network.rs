@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use rand::Rng;
 
-use crate::config::{encode_hex_32, HostConfig};
+use crate::config::{encode_hex_32, format_custom_keys, HostConfig};
 use crate::crypto::{build_nonce, decrypt, derive_session_key, encrypt, generate_keypair, pairing_proof};
 use crate::input::{compose_effective_buttons_for_profile, InputInjector, KeymapProfile, MouseInput};
 use crate::protocol::{
@@ -32,6 +32,9 @@ pub struct SharedHostState {
     pub injection_enabled: bool,
     pub reinit_injector: bool,
     pub keymap_profile: KeymapProfile,
+    pub custom_keys: HashMap<u32, String>,
+    pub custom_keys_dirty: bool,
+    pub keep_awake: bool,
     pub test_key_requested: bool,
     pub unpaired_warned: bool,
     pub session_key: Option<[u8; 32]>,
@@ -86,6 +89,9 @@ impl SharedHostState {
             injection_enabled: true,
             reinit_injector: false,
             keymap_profile: KeymapProfile::default_for_os(),
+            custom_keys: HashMap::new(),
+            custom_keys_dirty: false,
+            keep_awake: true,
             test_key_requested: false,
             unpaired_warned: false,
             session_key: None,
@@ -162,6 +168,8 @@ impl SharedHostState {
             keymap_label: self.keymap_profile.label().to_string(),
             injection_enabled: self.injection_enabled,
             launch_at_login: self.launch_at_login,
+            keep_awake: self.keep_awake,
+            custom_keys: format_custom_keys(&self.custom_keys),
             trusted_devices: self.trusted_devices.clone(),
             session_key_hex: self.session_key.map(|k| encode_hex_32(&k)).unwrap_or_default(),
             last_peer_ip: self.connected_peer.clone().unwrap_or_else(|| self.saved_peer_ip.clone()),
@@ -434,7 +442,7 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
     let mut active_timeout = false;
 
     loop {
-        let (session_key, inj_enabled, reinit, profile, test_key, want_fast_timeout) = {
+        let (session_key, inj_enabled, reinit, profile, test_key, want_fast_timeout, new_overrides) = {
             let mut st = shared.lock().unwrap();
             let r = st.reinit_injector;
             if r {
@@ -444,11 +452,20 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
             if tk {
                 st.test_key_requested = false;
             }
+            let ov = if st.custom_keys_dirty {
+                st.custom_keys_dirty = false;
+                Some(st.custom_keys.clone())
+            } else {
+                None
+            };
             let recently_active = st
                 .last_seen
                 .is_some_and(|t| t.elapsed() < Duration::from_secs(5));
-            (st.session_key, st.injection_enabled, r, st.keymap_profile, tk, recently_active)
+            (st.session_key, st.injection_enabled, r, st.keymap_profile, tk, recently_active, ov)
         };
+        if let Some(ov) = new_overrides {
+            injector.set_overrides(&ov);
+        }
         if want_fast_timeout != active_timeout {
             active_timeout = want_fast_timeout;
             let ms = if active_timeout { 250 } else { 1500 };

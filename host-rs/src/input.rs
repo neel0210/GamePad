@@ -1,10 +1,12 @@
+use std::collections::HashMap;
+
 #[cfg(not(target_os = "macos"))]
 use enigo::{Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
 
 #[cfg(target_os = "macos")]
-pub use crate::keymap::map_button_to_mac_keycode;
+pub use crate::keymap::resolve_mac_keycode;
 #[cfg(not(target_os = "macos"))]
-pub use crate::keymap::map_button_to_enigo_key;
+pub use crate::keymap::resolve_enigo_key;
 pub use crate::keymap::{compose_effective_buttons_for_profile, KeymapProfile};
 use crate::protocol::GamepadState;
 
@@ -345,6 +347,7 @@ pub struct InputInjector {
     enigo: Option<Enigo>,
     prev_buttons: u32,
     active_profile: KeymapProfile,
+    overrides: HashMap<u32, String>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -366,6 +369,7 @@ impl InputInjector {
             enigo: Enigo::new(&Settings::default()).ok(),
             prev_buttons: 0,
             active_profile: KeymapProfile::default_for_os(),
+            overrides: HashMap::new(),
         }
     }
 
@@ -387,11 +391,18 @@ impl InputInjector {
         }
     }
 
+    pub fn set_overrides(&mut self, next: &HashMap<u32, String>) {
+        if &self.overrides != next {
+            self.release_all();
+            self.overrides = next.clone();
+        }
+    }
+
     pub fn tap_test_key(&mut self, profile: KeymapProfile) -> bool {
         self.set_profile(profile);
         #[cfg(target_os = "macos")]
         {
-            let Some(code) = map_button_to_mac_keycode(0, profile) else {
+            let Some(code) = resolve_mac_keycode(0, profile, &self.overrides) else {
                 return false;
             };
             if self.mac_poster.is_none() {
@@ -407,7 +418,7 @@ impl InputInjector {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let Some(key) = map_button_to_enigo_key(0, profile) else {
+            let Some(key) = resolve_enigo_key(0, profile, &self.overrides) else {
                 return false;
             };
             if self.enigo.is_none() {
@@ -453,7 +464,7 @@ impl InputInjector {
             for bit in 0..=28 {
                 let mask = 1u32 << bit;
                 if (changed & mask) != 0 {
-                    if let Some(code) = map_button_to_mac_keycode(bit, profile) {
+                    if let Some(code) = resolve_mac_keycode(bit, profile, &self.overrides) {
                         let down = (buttons & mask) != 0;
                         let shift_held = (25..=28).contains(&bit);
                         poster.post_key(code, down, shift_held);
@@ -480,7 +491,7 @@ impl InputInjector {
             for bit in 0..=28 {
                 let mask = 1u32 << bit;
                 if (changed & mask) != 0 {
-                    if let Some(key) = map_button_to_enigo_key(bit, profile) {
+                    if let Some(key) = resolve_enigo_key(bit, profile, &self.overrides) {
                         let dir = if (buttons & mask) != 0 {
                             Direction::Press
                         } else {
@@ -606,7 +617,7 @@ impl InputInjector {
             if let Some(poster) = self.mac_poster.as_ref() {
                 for bit in 0..=28 {
                     if (active & (1u32 << bit)) != 0 {
-                        if let Some(code) = map_button_to_mac_keycode(bit, profile) {
+                        if let Some(code) = resolve_mac_keycode(bit, profile, &self.overrides) {
                             poster.post_key(code, false, false);
                         }
                     }
@@ -619,7 +630,7 @@ impl InputInjector {
             if let Some(enigo) = self.enigo.as_mut() {
                 for bit in 0..=28 {
                     if (active & (1u32 << bit)) != 0 {
-                        if let Some(key) = map_button_to_enigo_key(bit, profile) {
+                        if let Some(key) = resolve_enigo_key(bit, profile, &self.overrides) {
                             let _ = enigo.key(key, Direction::Release);
                         }
                     }

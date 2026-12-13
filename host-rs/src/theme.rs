@@ -1,50 +1,37 @@
+use std::collections::HashMap;
+
 use eframe::egui;
 
-use crate::keymap::BUTTON_LABELS;
+use crate::keymap::{display_key_for_bit, KeymapProfile, BUTTON_LABELS};
 use crate::network::ConnectionStatus;
 use crate::protocol::GamepadState;
 
-pub const BG_DEEP: egui::Color32 = egui::Color32::from_rgb(14, 15, 18);
-pub const HEADER_BG: egui::Color32 = egui::Color32::from_rgb(17, 18, 22);
-pub const CARD_SURFACE: egui::Color32 = egui::Color32::from_rgb(21, 23, 28);
-pub const CARD_INSET: egui::Color32 = egui::Color32::from_rgb(28, 31, 38);
-pub const CARD_BORDER: egui::Color32 = egui::Color32::from_rgb(42, 45, 54);
+pub const BG_DEEP: egui::Color32 = egui::Color32::from_rgb(238, 240, 250);
+pub const HEADER_BG: egui::Color32 = egui::Color32::from_rgb(238, 240, 250);
+pub const CARD_SURFACE: egui::Color32 = egui::Color32::from_rgb(255, 255, 255);
+pub const CARD_INSET: egui::Color32 = egui::Color32::from_rgb(230, 233, 246);
+pub const CARD_BORDER: egui::Color32 = egui::Color32::from_rgb(218, 221, 240);
+pub const SHELL_INDIGO: egui::Color32 = egui::Color32::from_rgb(61, 52, 139);
+pub const SHELL_WELL: egui::Color32 = egui::Color32::from_rgb(43, 36, 109);
+pub const SHELL_ACCENT: egui::Color32 = egui::Color32::from_rgb(91, 82, 176);
 pub const POKE_RED: egui::Color32 = egui::Color32::from_rgb(229, 72, 77);
-pub const POKE_RED_BTN: egui::Color32 = egui::Color32::from_rgb(209, 58, 63);
 pub const AMBER: egui::Color32 = egui::Color32::from_rgb(217, 155, 38);
-pub const STATUS_GREEN: egui::Color32 = egui::Color32::from_rgb(76, 195, 138);
-pub const TEXT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(238, 240, 245);
-pub const TEXT_SECONDARY: egui::Color32 = egui::Color32::from_rgb(161, 166, 179);
-pub const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(111, 118, 133);
+pub const STATUS_GREEN: egui::Color32 = egui::Color32::from_rgb(28, 156, 100);
+pub const TEXT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(23, 21, 46);
+pub const TEXT_SECONDARY: egui::Color32 = egui::Color32::from_rgb(93, 90, 120);
 
 pub fn section_heading(ui: &mut egui::Ui, title: &str) {
     ui.label(
         egui::RichText::new(title)
-            .size(13.5)
+            .size(14.0)
             .strong()
             .color(TEXT_PRIMARY),
     );
 }
 
-pub fn keycap(ui: &mut egui::Ui, text: &str) {
-    egui::Frame::NONE
-        .fill(CARD_INSET)
-        .stroke(egui::Stroke::new(1.0_f32, CARD_BORDER))
-        .corner_radius(6.0)
-        .inner_margin(egui::Margin::symmetric(8, 4))
-        .show(ui, |ui| {
-            ui.label(
-                egui::RichText::new(text)
-                    .monospace()
-                    .size(11.5)
-                    .color(TEXT_SECONDARY),
-            );
-        });
-}
-
 pub fn render_kv_row(ui: &mut egui::Ui, label: &str, value: &str) {
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(label).size(12.0).color(TEXT_MUTED));
+        ui.label(egui::RichText::new(label).size(12.0).color(TEXT_SECONDARY));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
                 egui::RichText::new(value)
@@ -60,98 +47,223 @@ pub fn card_frame() -> egui::Frame {
     egui::Frame::NONE
         .fill(CARD_SURFACE)
         .stroke(egui::Stroke::new(1.0_f32, CARD_BORDER))
-        .corner_radius(12.0)
-        .inner_margin(16.0)
+        .corner_radius(18.0)
+        .inner_margin(18.0)
+}
+
+pub fn outlined_button(text: &str) -> egui::Button<'_> {
+    egui::Button::new(egui::RichText::new(text).size(12.5).color(TEXT_PRIMARY))
+        .fill(CARD_SURFACE)
+        .stroke(egui::Stroke::new(1.0_f32, CARD_BORDER))
+        .corner_radius(8.0)
+        .min_size(egui::vec2(64.0, 28.0))
+}
+
+pub fn hairline_separator(ui: &mut egui::Ui) {
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), egui::Sense::hover());
+    ui.painter().line_segment(
+        [rect.left_center(), rect.right_center()],
+        egui::Stroke::new(1.0_f32, CARD_BORDER),
+    );
 }
 
 pub fn render_header(
     ui: &mut egui::Ui,
-    always_on_top: &mut bool,
+    inj_enabled: &mut bool,
+    show_settings: &mut bool,
     device_name: Option<&str>,
     peer: Option<&str>,
     status: ConnectionStatus,
+    on_toggle_inj: &mut bool,
 ) {
-    let ctx = ui.ctx().clone();
     ui.horizontal(|ui| {
-        let (badge_rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
-        paint_mini_pokeball(ui.painter(), badge_rect.center(), 10.0);
-        ui.add_space(8.0);
-
-        ui.label(
-            egui::RichText::new("PokePad Host")
-                .size(16.0)
-                .strong()
-                .color(TEXT_PRIMARY),
-        );
+        let name = device_name.or(peer).unwrap_or("Phone");
+        let (label, dot_col, text_col) = match status {
+            ConnectionStatus::Connected => (format!("{name} connected"), STATUS_GREEN, STATUS_GREEN),
+            ConnectionStatus::Stale => (format!("{name} quiet"), AMBER, AMBER),
+            ConnectionStatus::Disconnected => (format!("{name} lost"), POKE_RED, POKE_RED),
+            ConnectionStatus::Waiting => ("Waiting to pair".to_string(), TEXT_SECONDARY, TEXT_SECONDARY),
+        };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 7.0;
+            let (dot, _) = ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
+            ui.painter().circle_filled(dot.center(), 4.5, dot_col);
+            ui.label(egui::RichText::new(label).size(13.5).strong().color(text_col));
+        });
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.add(egui::Button::new("Min").corner_radius(6.0)).clicked() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            if ui.add(outlined_button("Settings")).clicked() {
+                *show_settings = !*show_settings;
             }
-            let pin_lbl = if *always_on_top { "Pinned" } else { "Pin" };
-            if ui.selectable_label(*always_on_top, pin_lbl).clicked() {
-                *always_on_top = !*always_on_top;
-                let lvl = if *always_on_top {
-                    egui::WindowLevel::AlwaysOnTop
-                } else {
-                    egui::WindowLevel::Normal
-                };
-                ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(lvl));
-            }
-            let name = device_name.or(peer).unwrap_or("Device");
-            let (label, col) = match status {
-                ConnectionStatus::Connected => (name.to_string(), STATUS_GREEN),
-                ConnectionStatus::Stale => (format!("{name} (Idle)"), AMBER),
-                ConnectionStatus::Disconnected => (format!("{name} (Lost)"), POKE_RED),
-                ConnectionStatus::Waiting => ("Standby".to_string(), TEXT_MUTED),
+
+            let pause_lbl = if *inj_enabled { "Pause input" } else { "Resume input" };
+            let pause_btn = if *inj_enabled {
+                outlined_button(pause_lbl)
+            } else {
+                egui::Button::new(egui::RichText::new(pause_lbl).size(12.5).color(egui::Color32::WHITE))
+                    .fill(POKE_RED)
+                    .corner_radius(8.0)
+                    .min_size(egui::vec2(96.0, 28.0))
             };
-            status_dot_label(ui, &label, col);
+            if ui.add(pause_btn).clicked() {
+                *inj_enabled = !*inj_enabled;
+                *on_toggle_inj = true;
+            }
         });
     });
 }
 
-pub fn draw_visual_controller(ui: &mut egui::Ui, mask: u32, gp: GamepadState) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(250.0, 74.0), egui::Sense::hover());
-    let p = ui.painter();
-    p.rect_filled(rect, 14.0, CARD_INSET);
-    p.rect_stroke(rect, 14.0, egui::Stroke::new(1.0_f32, CARD_BORDER), egui::StrokeKind::Inside);
+pub fn draw_visual_controller(
+    ui: &mut egui::Ui,
+    mask: u32,
+    gp: GamepadState,
+    selected_bit: Option<u32>,
+    profile: KeymapProfile,
+    overrides: &HashMap<u32, String>,
+) -> Option<u32> {
+    let eff = mask
+        | if gp.left_trigger > 64 { 1u32 << 6 } else { 0 }
+        | if gp.right_trigger > 64 { 1u32 << 7 } else { 0 };
+    let on = |bit: u32| (eff & (1u32 << bit)) != 0;
 
-    let on = |bit: u32| (mask & (1u32 << bit)) != 0;
-    let col = |active: bool| if active { POKE_RED } else { CARD_BORDER };
+    let (outer, _) = ui.allocate_exact_size(egui::vec2(450.0, 224.0), egui::Sense::hover());
+    let mut clicked_bit: Option<u32> = None;
 
-    // L / R shoulders
-    p.rect_filled(egui::Rect::from_min_size(rect.min + egui::vec2(14.0, 6.0), egui::vec2(38.0, 8.0)), 4.0, col(on(4) || on(6)));
-    p.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.max.x - 52.0, rect.min.y + 6.0), egui::vec2(38.0, 8.0)), 4.0, col(on(5) || on(7)));
+    // Shoulder & center pills
+    let pill = |ui: &mut egui::Ui, rect: egui::Rect, bit: u32, lbl: &str| -> Option<u32> {
+        let active = on(bit);
+        let selected = selected_bit == Some(bit);
+        let resp = ui.interact(rect, ui.id().with(("ctrl_btn", bit)), egui::Sense::click());
+        let clicked = resp.clicked();
+        let p = ui.painter();
+        let fill = if active { POKE_RED } else { SHELL_ACCENT };
+        p.rect_filled(rect, 12.0, fill);
+        if selected || resp.hovered() {
+            let stroke_col = if selected { POKE_RED } else { egui::Color32::WHITE };
+            p.rect_stroke(rect, 12.0, egui::Stroke::new(2.0_f32, stroke_col), egui::StrokeKind::Outside);
+        }
+        p.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            lbl,
+            egui::FontId::proportional(11.0),
+            egui::Color32::WHITE,
+        );
+        let mapped = display_key_for_bit(bit, profile, overrides);
+        resp.on_hover_text(format!("{lbl} → {mapped} (click to remap)"));
+        clicked.then_some(bit)
+    };
+    clicked_bit = clicked_bit.or(pill(ui, egui::Rect::from_center_size(egui::pos2(outer.min.x + 74.0, outer.min.y + 14.0), egui::vec2(72.0, 22.0)), 6, "ZL"));
+    clicked_bit = clicked_bit.or(pill(ui, egui::Rect::from_center_size(egui::pos2(outer.min.x + 154.0, outer.min.y + 22.0), egui::vec2(72.0, 22.0)), 4, "L"));
+    clicked_bit = clicked_bit.or(pill(ui, egui::Rect::from_center_size(egui::pos2(outer.max.x - 154.0, outer.min.y + 22.0), egui::vec2(72.0, 22.0)), 5, "R"));
+    clicked_bit = clicked_bit.or(pill(ui, egui::Rect::from_center_size(egui::pos2(outer.max.x - 74.0, outer.min.y + 14.0), egui::vec2(72.0, 22.0)), 7, "ZR"));
 
-    // D-Pad cross (UP=11, DOWN=12, LEFT=13, RIGHT=14)
-    let dc = rect.min + egui::vec2(42.0, 38.0);
-    p.rect_filled(egui::Rect::from_center_size(dc + egui::vec2(0.0, -10.0), egui::vec2(9.0, 9.0)), 2.0, col(on(11)));
-    p.rect_filled(egui::Rect::from_center_size(dc + egui::vec2(0.0, 10.0), egui::vec2(9.0, 9.0)), 2.0, col(on(12)));
-    p.rect_filled(egui::Rect::from_center_size(dc + egui::vec2(-10.0, 0.0), egui::vec2(9.0, 9.0)), 2.0, col(on(13)));
-    p.rect_filled(egui::Rect::from_center_size(dc + egui::vec2(10.0, 0.0), egui::vec2(9.0, 9.0)), 2.0, col(on(14)));
+    // Handheld indigo shell
+    let shell_rect = egui::Rect::from_min_max(
+        egui::pos2(outer.min.x + 8.0, outer.min.y + 40.0),
+        egui::pos2(outer.max.x - 8.0, outer.max.y - 6.0),
+    );
+    ui.painter().rect_filled(shell_rect, 84.0, SHELL_INDIGO);
 
-    // SELECT=9 / START=8
-    p.rect_filled(egui::Rect::from_center_size(rect.center() + egui::vec2(-16.0, 10.0), egui::vec2(18.0, 6.0)), 3.0, col(on(9)));
-    p.rect_filled(egui::Rect::from_center_size(rect.center() + egui::vec2(16.0, 10.0), egui::vec2(18.0, 6.0)), 3.0, col(on(8)));
+    // D-Pad cross on left (UP=11, DOWN=12, LEFT=13, RIGHT=14)
+    let dc = egui::pos2(shell_rect.min.x + 70.0, shell_rect.center().y - 6.0);
+    ui.painter().rect_filled(egui::Rect::from_center_size(dc, egui::vec2(24.0, 24.0)), 3.0, egui::Color32::WHITE);
+    let dpad_arm = |ui: &mut egui::Ui, offset: egui::Vec2, bit: u32, lbl: &str| -> Option<u32> {
+        let rect = egui::Rect::from_center_size(dc + offset, egui::vec2(24.0, 24.0));
+        let resp = ui.interact(rect, ui.id().with(("ctrl_btn", bit)), egui::Sense::click());
+        let clicked = resp.clicked();
+        let active = on(bit);
+        let selected = selected_bit == Some(bit);
+        let col = if active { POKE_RED } else { egui::Color32::WHITE };
+        let p = ui.painter();
+        p.rect_filled(rect, 4.0, col);
+        if selected || resp.hovered() {
+            p.rect_stroke(
+                rect,
+                4.0,
+                egui::Stroke::new(2.0_f32, if selected { POKE_RED } else { SHELL_ACCENT }),
+                egui::StrokeKind::Outside,
+            );
+        }
+        let mapped = display_key_for_bit(bit, profile, overrides);
+        resp.on_hover_text(format!("{lbl} → {mapped} (click to remap)"));
+        clicked.then_some(bit)
+    };
+    clicked_bit = clicked_bit.or(dpad_arm(ui, egui::vec2(0.0, -22.0), 11, "D-Pad Up"));
+    clicked_bit = clicked_bit.or(dpad_arm(ui, egui::vec2(0.0, 22.0), 12, "D-Pad Down"));
+    clicked_bit = clicked_bit.or(dpad_arm(ui, egui::vec2(-22.0, 0.0), 13, "D-Pad Left"));
+    clicked_bit = clicked_bit.or(dpad_arm(ui, egui::vec2(22.0, 0.0), 14, "D-Pad Right"));
 
-    // L-Stick & R-Stick
-    let ls = rect.center() + egui::vec2(-32.0, -6.0);
-    let rs = rect.center() + egui::vec2(32.0, -6.0);
-    p.circle_stroke(ls, 10.0, egui::Stroke::new(1.2_f32, CARD_BORDER));
-    p.circle_stroke(rs, 10.0, egui::Stroke::new(1.2_f32, CARD_BORDER));
-    let lx = (gp.left_stick_x as f32 / 32767.0).clamp(-1.0, 1.0) * 6.0;
-    let ly = (gp.left_stick_y as f32 / 32767.0).clamp(-1.0, 1.0) * 6.0;
-    let rx = (gp.right_stick_x as f32 / 32767.0).clamp(-1.0, 1.0) * 6.0;
-    let ry = (gp.right_stick_y as f32 / 32767.0).clamp(-1.0, 1.0) * 6.0;
-    p.circle_filled(ls + egui::vec2(lx, ly), 4.0, if lx.abs() > 0.5 || ly.abs() > 0.5 { POKE_RED } else { TEXT_MUTED });
-    p.circle_filled(rs + egui::vec2(rx, ry), 4.0, if rx.abs() > 0.5 || ry.abs() > 0.5 { POKE_RED } else { TEXT_MUTED });
+    // SELECT(9) / START(8) center pills
+    clicked_bit = clicked_bit.or(pill(ui, egui::Rect::from_center_size(egui::pos2(shell_rect.center().x - 32.0, shell_rect.center().y - 26.0), egui::vec2(54.0, 20.0)), 9, "SELECT"));
+    clicked_bit = clicked_bit.or(pill(ui, egui::Rect::from_center_size(egui::pos2(shell_rect.center().x + 32.0, shell_rect.center().y - 26.0), egui::vec2(54.0, 20.0)), 8, "START"));
 
-    // A=0, B=1, X=2, Y=3 diamond
-    let fc = egui::pos2(rect.max.x - 42.0, rect.min.y + 38.0);
-    p.circle_filled(fc + egui::vec2(11.0, 0.0), 5.0, col(on(0)));
-    p.circle_filled(fc + egui::vec2(0.0, 11.0), 5.0, col(on(1)));
-    p.circle_filled(fc + egui::vec2(0.0, -11.0), 5.0, col(on(2)));
-    p.circle_filled(fc + egui::vec2(-11.0, 0.0), 5.0, col(on(3)));
+    // Left Stick (15) & Right Stick (16) wells
+    let draw_stick = |ui: &mut egui::Ui, center: egui::Pos2, sx: i16, sy: i16, bit: u32, lbl: &str| -> Option<u32> {
+        let hit = egui::Rect::from_center_size(center, egui::vec2(48.0, 48.0));
+        let resp = ui.interact(hit, ui.id().with(("ctrl_btn", bit)), egui::Sense::click());
+        let clicked = resp.clicked();
+        let p = ui.painter();
+        p.circle_filled(center, 25.0, SHELL_WELL);
+        let nx = (sx as f32 / 32767.0).clamp(-1.0, 1.0) * 8.0;
+        let ny = (sy as f32 / 32767.0).clamp(-1.0, 1.0) * 8.0;
+        let active = on(bit) || nx.abs() > 1.0 || ny.abs() > 1.0;
+        let selected = selected_bit == Some(bit);
+        p.circle_filled(
+            center + egui::vec2(nx, ny),
+            14.5,
+            if active { POKE_RED } else { egui::Color32::WHITE },
+        );
+        if selected || resp.hovered() {
+            p.circle_stroke(
+                center,
+                25.0,
+                egui::Stroke::new(2.0_f32, if selected { POKE_RED } else { egui::Color32::WHITE }),
+            );
+        }
+        let mapped = display_key_for_bit(bit, profile, overrides);
+        resp.on_hover_text(format!("{lbl} → {mapped} (click to remap)"));
+        clicked.then_some(bit)
+    };
+    clicked_bit = clicked_bit.or(draw_stick(ui, egui::pos2(shell_rect.center().x - 44.0, shell_rect.center().y + 24.0), gp.left_stick_x, gp.left_stick_y, 15, "L3"));
+    clicked_bit = clicked_bit.or(draw_stick(ui, egui::pos2(shell_rect.center().x + 44.0, shell_rect.center().y + 24.0), gp.right_stick_x, gp.right_stick_y, 16, "R3"));
+
+    // Face diamond on right: X(2) top, Y(3) left, B(1) bottom, A(0) right
+    let fc = egui::pos2(shell_rect.max.x - 70.0, shell_rect.center().y - 4.0);
+    let face_btn = |ui: &mut egui::Ui, offset: egui::Vec2, bit: u32, lbl: &str| -> Option<u32> {
+        let c = fc + offset;
+        let hit = egui::Rect::from_center_size(c, egui::vec2(32.0, 32.0));
+        let resp = ui.interact(hit, ui.id().with(("ctrl_btn", bit)), egui::Sense::click());
+        let clicked = resp.clicked();
+        let active = on(bit);
+        let selected = selected_bit == Some(bit);
+        let p = ui.painter();
+        p.circle_filled(c, 15.0, if active { POKE_RED } else { egui::Color32::WHITE });
+        if selected || resp.hovered() {
+            p.circle_stroke(
+                c,
+                16.0,
+                egui::Stroke::new(2.0_f32, if selected { POKE_RED } else { egui::Color32::WHITE }),
+            );
+        }
+        p.text(
+            c,
+            egui::Align2::CENTER_CENTER,
+            lbl,
+            egui::FontId::proportional(12.0),
+            if active { egui::Color32::WHITE } else { SHELL_INDIGO },
+        );
+        let mapped = display_key_for_bit(bit, profile, overrides);
+        resp.on_hover_text(format!("{lbl} → {mapped} (click to remap)"));
+        clicked.then_some(bit)
+    };
+    clicked_bit = clicked_bit.or(face_btn(ui, egui::vec2(0.0, -26.0), 2, "X"));
+    clicked_bit = clicked_bit.or(face_btn(ui, egui::vec2(-26.0, 0.0), 3, "Y"));
+    clicked_bit = clicked_bit.or(face_btn(ui, egui::vec2(0.0, 26.0), 1, "B"));
+    clicked_bit = clicked_bit.or(face_btn(ui, egui::vec2(26.0, 0.0), 0, "A"));
+
+    clicked_bit
 }
 
 pub fn apply_win_dark_titlebar() {
@@ -168,65 +280,26 @@ pub fn apply_win_dark_titlebar() {
         unsafe {
             let hwnd = GetActiveWindow();
             if hwnd != 0 {
-                let dark: i32 = 1;
-                let _ = DwmSetWindowAttribute(hwnd, 20, &dark as *const i32, 4);
+                let light: i32 = 0;
+                let _ = DwmSetWindowAttribute(hwnd, 20, &light as *const i32, 4);
             }
         }
     }
 }
 
-pub fn paint_mini_pokeball(painter: &egui::Painter, c: egui::Pos2, r: f32) {
-    painter.circle_filled(c, r, POKE_RED);
-    let bottom = egui::Rect::from_min_max(
-        egui::pos2(c.x - r, c.y),
-        egui::pos2(c.x + r, c.y + r),
-    );
-    painter.rect_filled(bottom, 2.0, egui::Color32::from_rgb(240, 244, 248));
-    painter.circle_stroke(c, r, egui::Stroke::new(2.0_f32, BG_DEEP));
-    painter.line_segment(
-        [egui::pos2(c.x - r, c.y), egui::pos2(c.x + r, c.y)],
-        egui::Stroke::new(2.5_f32, BG_DEEP),
-    );
-    painter.circle_filled(c, 4.2, BG_DEEP);
-    painter.circle_filled(c, 2.2, egui::Color32::WHITE);
-}
-
-pub fn render_pin_tiles(ui: &mut egui::Ui, pin: &str) {
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("PIN").size(12.0).color(TEXT_MUTED));
-        ui.add_space(6.0);
-        for ch in pin.chars() {
-            egui::Frame::NONE
-                .fill(CARD_INSET)
-                .stroke(egui::Stroke::new(1.0_f32, CARD_BORDER))
-                .corner_radius(6.0)
-                .inner_margin(egui::Margin::symmetric(8, 4))
-                .show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(ch.to_string())
-                            .size(16.0)
-                            .monospace()
-                            .strong()
-                            .color(TEXT_PRIMARY),
-                    );
-                });
-        }
-    });
-}
-
 pub fn render_button_pills(ui: &mut egui::Ui, mask: u32) {
     if mask == 0 {
         ui.label(
-            egui::RichText::new("No active input")
+            egui::RichText::new("Press anything on your phone")
                 .size(12.0)
-                .color(TEXT_MUTED),
+                .color(TEXT_SECONDARY),
         );
         return;
     }
     ui.horizontal_wrapped(|ui| {
         for &(bit, label) in BUTTON_LABELS {
             if (mask & (1u32 << bit)) != 0 {
-                pill_badge(ui, label, egui::Color32::WHITE, POKE_RED_BTN);
+                pill_badge(ui, label, egui::Color32::WHITE, POKE_RED);
             }
         }
     });
@@ -236,19 +309,18 @@ pub fn status_dot_label(ui: &mut egui::Ui, text: &str, dot_color: egui::Color32)
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-        ui.painter().circle_filled(dot.center(), 3.5, dot_color);
-        ui.label(egui::RichText::new(text).size(12.0).color(TEXT_SECONDARY));
+        ui.painter().circle_filled(dot.center(), 4.0, dot_color);
+        ui.label(egui::RichText::new(text).size(12.5).color(TEXT_SECONDARY));
     });
 }
 
 pub fn pill_badge(ui: &mut egui::Ui, text: &str, fg: egui::Color32, bg: egui::Color32) {
     egui::Frame::NONE
         .fill(bg)
-        .stroke(egui::Stroke::new(1.0_f32, CARD_BORDER))
         .corner_radius(6.0)
         .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {
-            ui.label(egui::RichText::new(text).size(11.5).color(fg));
+            ui.label(egui::RichText::new(text).size(11.5).strong().color(fg));
         });
 }
 
@@ -261,7 +333,7 @@ pub fn log_line_color(line: &str) -> egui::Color32 {
     } else if lower.contains("regenerated") || lower.contains("listening") {
         AMBER
     } else {
-        TEXT_MUTED
+        TEXT_SECONDARY
     }
 }
 

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -6,6 +7,8 @@ pub struct HostConfig {
     pub keymap_label: String,
     pub injection_enabled: bool,
     pub launch_at_login: bool,
+    pub keep_awake: bool,
+    pub custom_keys: String,
     pub trusted_devices: Vec<String>,
     pub session_key_hex: String,
     pub last_peer_ip: String,
@@ -18,12 +21,40 @@ impl Default for HostConfig {
             keymap_label: String::new(),
             injection_enabled: true,
             launch_at_login: false,
+            keep_awake: true,
+            custom_keys: String::new(),
             trusted_devices: Vec::new(),
             session_key_hex: String::new(),
             last_peer_ip: String::new(),
             last_device_name: String::new(),
         }
     }
+}
+
+pub fn parse_custom_keys(raw: &str) -> HashMap<u32, String> {
+    let mut map = HashMap::new();
+    for entry in raw.split(',') {
+        let entry = entry.trim();
+        if let Some((b, k)) = entry.split_once(':') {
+            if let Ok(bit) = b.trim().parse::<u32>() {
+                let key = k.trim();
+                if !key.is_empty() {
+                    map.insert(bit, key.to_string());
+                }
+            }
+        }
+    }
+    map
+}
+
+pub fn format_custom_keys(map: &HashMap<u32, String>) -> String {
+    let mut pairs: Vec<(u32, &str)> = map.iter().map(|(&b, k)| (b, k.as_str())).collect();
+    pairs.sort_by_key(|&(b, _)| b);
+    pairs
+        .into_iter()
+        .map(|(b, k)| format!("{b}:{k}"))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 pub fn encode_hex_32(bytes: &[u8; 32]) -> String {
@@ -88,6 +119,8 @@ impl HostConfig {
                     "keymap_label" => cfg.keymap_label = v.trim().to_string(),
                     "injection_enabled" => cfg.injection_enabled = v.trim() != "false",
                     "launch_at_login" => cfg.launch_at_login = v.trim() == "true",
+                    "keep_awake" => cfg.keep_awake = v.trim() != "false",
+                    "custom_keys" => cfg.custom_keys = v.trim().to_string(),
                     "trusted_devices" => {
                         cfg.trusted_devices = v
                             .split(';')
@@ -107,10 +140,12 @@ impl HostConfig {
 
     pub fn serialize(&self) -> String {
         format!(
-            "keymap_label={}\ninjection_enabled={}\nlaunch_at_login={}\ntrusted_devices={}\nsession_key_hex={}\nlast_peer_ip={}\nlast_device_name={}\n",
+            "keymap_label={}\ninjection_enabled={}\nlaunch_at_login={}\nkeep_awake={}\ncustom_keys={}\ntrusted_devices={}\nsession_key_hex={}\nlast_peer_ip={}\nlast_device_name={}\n",
             self.keymap_label,
             self.injection_enabled,
             self.launch_at_login,
+            self.keep_awake,
+            self.custom_keys,
             self.trusted_devices.join(";"),
             self.session_key_hex,
             self.last_peer_ip,
@@ -160,6 +195,8 @@ mod tests {
             keymap_label: "Switch / NX".to_string(),
             injection_enabled: false,
             launch_at_login: true,
+            keep_awake: false,
+            custom_keys: "0:Space,1:B".to_string(),
             trusted_devices: vec!["Pixel (192.168.1.12)".to_string()],
             session_key_hex: hex,
             last_peer_ip: "192.168.1.12".to_string(),
@@ -167,5 +204,8 @@ mod tests {
         };
         let parsed = HostConfig::parse(&cfg.serialize());
         assert_eq!(parsed, cfg);
+        let map = parse_custom_keys(&parsed.custom_keys);
+        assert_eq!(map.get(&0).map(String::as_str), Some("Space"));
+        assert_eq!(format_custom_keys(&map), "0:Space,1:B");
     }
 }

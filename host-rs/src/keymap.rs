@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+
+use eframe::egui;
 #[cfg(not(target_os = "macos"))]
 use enigo::Key;
 
@@ -80,16 +83,6 @@ impl KeymapProfile {
             KeymapProfile::OpenEmu => "OpenEmu",
             KeymapProfile::MelonDs => "melonDS",
             KeymapProfile::Wasd => "WASD / PC",
-        }
-    }
-
-    pub fn hint(self) -> &'static str {
-        match self {
-            KeymapProfile::NxPlay => "WASD(L-Stick) Arrows(D-Pad) Shift+Arrows(R-Stick) + J(A) K(B) U(X) I(Y) F(L3) G(R3) Q(L) E(R) Z(ZL) C(ZR) Enter(+) Tab(-)",
-            KeymapProfile::Mgba => "Arrows + X(A) Z(B) S(X) A(Y) Q(L) W(R) Enter Shift",
-            KeymapProfile::OpenEmu => "Arrows + K(A) J(B) I(X) U(Y) Q(L) E(R) Enter Space",
-            KeymapProfile::MelonDs => "Arrows + L(A) K(B) I(X) J(Y) Q(L) W(R) Enter Shift",
-            KeymapProfile::Wasd => "WASD + Space(A) Esc(B) E(X) Q(Y) 1(L) 2(R) Enter Tab",
         }
     }
 }
@@ -473,6 +466,164 @@ pub fn map_button_to_enigo_key(bit: u32, profile: KeymapProfile) -> Option<Key> 
     }
 }
 
+pub fn key_name_from_egui(key: egui::Key) -> Option<&'static str> {
+    use egui::Key as K;
+    Some(match key {
+        K::A => "A", K::B => "B", K::C => "C", K::D => "D", K::E => "E",
+        K::F => "F", K::G => "G", K::H => "H", K::I => "I", K::J => "J",
+        K::K => "K", K::L => "L", K::M => "M", K::N => "N", K::O => "O",
+        K::P => "P", K::Q => "Q", K::R => "R", K::S => "S", K::T => "T",
+        K::U => "U", K::V => "V", K::W => "W", K::X => "X", K::Y => "Y",
+        K::Z => "Z",
+        K::Num0 => "0", K::Num1 => "1", K::Num2 => "2", K::Num3 => "3", K::Num4 => "4",
+        K::Num5 => "5", K::Num6 => "6", K::Num7 => "7", K::Num8 => "8", K::Num9 => "9",
+        K::Space => "Space",
+        K::Enter => "Return",
+        K::Tab => "Tab",
+        K::ArrowUp => "Up",
+        K::ArrowDown => "Down",
+        K::ArrowLeft => "Left",
+        K::ArrowRight => "Right",
+        K::F1 => "F1", K::F2 => "F2", K::F3 => "F3", K::F4 => "F4",
+        K::F5 => "F5", K::F6 => "F6", K::F7 => "F7", K::F8 => "F8",
+        K::F9 => "F9", K::F10 => "F10", K::F11 => "F11", K::F12 => "F12",
+        _ => return None,
+    })
+}
+
+pub fn default_key_name(bit: u32, profile: KeymapProfile) -> &'static str {
+    match profile {
+        KeymapProfile::NxPlay => match bit {
+            0 => "J", 1 => "K", 2 => "U", 3 => "I",
+            4 => "Q", 5 => "E", 6 => "Z", 7 => "C",
+            8 => "Return", 9 => "Tab", 10 => "H",
+            11 => "Up", 12 => "Down", 13 => "Left", 14 => "Right",
+            15 => "F", 16 => "G", 17 => "F1", 18 => "F2", 19 => "F12", 20 => "Escape",
+            21 => "W", 22 => "S", 23 => "A", 24 => "D",
+            25 => "Up", 26 => "Down", 27 => "Left", 28 => "Right",
+            _ => "—",
+        },
+        KeymapProfile::Mgba => match bit {
+            0 => "X", 1 => "Z", 2 => "S", 3 => "A",
+            4 => "Q", 5 => "W", 6 => "1", 7 => "2",
+            8 => "Return", 9 => "Shift", 10 => "H",
+            11 => "Up", 12 => "Down", 13 => "Left", 14 => "Right",
+            15 => "F", 16 => "G", 17 => "F1", 18 => "F2", 19 => "F12", 20 => "Escape",
+            _ => "—",
+        },
+        KeymapProfile::OpenEmu => match bit {
+            0 => "K", 1 => "J", 2 => "I", 3 => "U",
+            4 => "Q", 5 => "E", 6 => "1", 7 => "2",
+            8 => "Return", 9 => "Space", 10 => "H",
+            11 => "Up", 12 => "Down", 13 => "Left", 14 => "Right",
+            15 => "F", 16 => "G", 17 => "F1", 18 => "F2", 19 => "F12", 20 => "Escape",
+            _ => "—",
+        },
+        KeymapProfile::MelonDs => match bit {
+            0 => "L", 1 => "K", 2 => "I", 3 => "J",
+            4 => "Q", 5 => "W", 6 => "1", 7 => "2",
+            8 => "Return", 9 => "Shift", 10 => "H",
+            11 => "Up", 12 => "Down", 13 => "Left", 14 => "Right",
+            15 => "F", 16 => "G", 17 => "F1", 18 => "F2", 19 => "F12", 20 => "Escape",
+            _ => "—",
+        },
+        KeymapProfile::Wasd => match bit {
+            0 => "Space", 1 => "Escape", 2 => "E", 3 => "Q",
+            4 => "1", 5 => "2", 6 => "Z", 7 => "X",
+            8 => "Return", 9 => "Tab", 10 => "H",
+            11 => "W", 12 => "S", 13 => "A", 14 => "D",
+            15 => "F", 16 => "G", 17 => "F1", 18 => "F2", 19 => "F12", 20 => "Escape",
+            _ => "—",
+        },
+    }
+}
+
+pub fn display_key_for_bit<'a>(
+    bit: u32,
+    profile: KeymapProfile,
+    overrides: &'a HashMap<u32, String>,
+) -> &'a str {
+    overrides
+        .get(&bit)
+        .map(String::as_str)
+        .unwrap_or_else(|| default_key_name(bit, profile))
+}
+
+#[cfg(target_os = "macos")]
+pub fn key_name_to_mac_keycode(name: &str) -> Option<u16> {
+    Some(match name {
+        "A" => 0x00, "S" => 0x01, "D" => 0x02, "F" => 0x03, "H" => 0x04,
+        "G" => 0x05, "Z" => 0x06, "X" => 0x07, "C" => 0x08, "V" => 0x09,
+        "B" => 0x0B, "Q" => 0x0C, "W" => 0x0D, "E" => 0x0E, "R" => 0x0F,
+        "Y" => 0x10, "T" => 0x11, "1" => 0x12, "2" => 0x13, "3" => 0x14,
+        "4" => 0x15, "6" => 0x16, "5" => 0x17, "9" => 0x19, "7" => 0x1A,
+        "8" => 0x1C, "0" => 0x1D, "O" => 0x1F, "U" => 0x20, "I" => 0x22,
+        "P" => 0x23, "Return" => 0x24, "L" => 0x25, "J" => 0x26, "K" => 0x28,
+        "N" => 0x2D, "M" => 0x2E, "Tab" => 0x30, "Space" => 0x31, "Escape" => 0x35,
+        "Shift" => 0x38, "F5" => 0x60, "F6" => 0x61, "F7" => 0x62, "F3" => 0x63,
+        "F8" => 0x64, "F9" => 0x65, "F11" => 0x67, "F10" => 0x6D, "F12" => 0x6F,
+        "F4" => 0x76, "F2" => 0x78, "F1" => 0x7A, "Left" => 0x7B, "Right" => 0x7C,
+        "Down" => 0x7D, "Up" => 0x7E,
+        _ => return None,
+    })
+}
+
+#[cfg(target_os = "macos")]
+pub fn resolve_mac_keycode(
+    bit: u32,
+    profile: KeymapProfile,
+    overrides: &HashMap<u32, String>,
+) -> Option<u16> {
+    if let Some(name) = overrides.get(&bit) {
+        if let Some(kc) = key_name_to_mac_keycode(name) {
+            return Some(kc);
+        }
+    }
+    map_button_to_mac_keycode(bit, profile)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn key_name_to_enigo_key(name: &str) -> Option<Key> {
+    if name.len() == 1 {
+        let ch = name.chars().next()?;
+        if ch.is_ascii_alphanumeric() {
+            #[cfg(target_os = "windows")]
+            return Some(win_vk(ch.to_ascii_uppercase() as u16));
+            #[cfg(not(target_os = "windows"))]
+            return Some(Key::Unicode(ch.to_ascii_lowercase()));
+        }
+    }
+    Some(match name {
+        "Space" => Key::Space,
+        "Return" => Key::Return,
+        "Tab" => Key::Tab,
+        "Escape" => Key::Escape,
+        "Shift" => Key::Shift,
+        "Up" => Key::UpArrow,
+        "Down" => Key::DownArrow,
+        "Left" => Key::LeftArrow,
+        "Right" => Key::RightArrow,
+        "F1" => Key::F1, "F2" => Key::F2, "F3" => Key::F3, "F4" => Key::F4,
+        "F5" => Key::F5, "F6" => Key::F6, "F7" => Key::F7, "F8" => Key::F8,
+        "F9" => Key::F9, "F10" => Key::F10, "F11" => Key::F11, "F12" => Key::F12,
+        _ => return None,
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn resolve_enigo_key(
+    bit: u32,
+    profile: KeymapProfile,
+    overrides: &HashMap<u32, String>,
+) -> Option<Key> {
+    if let Some(name) = overrides.get(&bit) {
+        if let Some(k) = key_name_to_enigo_key(name) {
+            return Some(k);
+        }
+    }
+    map_button_to_enigo_key(bit, profile)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -537,6 +688,19 @@ mod tests {
             assert_eq!(map_button_to_mac_keycode(21, KeymapProfile::NxPlay), Some(0x0D));
             assert_eq!(nx["rightStick"]["up"].as_str(), Some("Shift+Up"));
             assert_eq!(map_button_to_mac_keycode(25, KeymapProfile::NxPlay), Some(0x7E));
+        }
+    }
+
+    #[test]
+    fn custom_override_precedence_works() {
+        let mut overrides = HashMap::new();
+        overrides.insert(0u32, "Space".to_string());
+        assert_eq!(display_key_for_bit(0, KeymapProfile::NxPlay, &overrides), "Space");
+        assert_eq!(display_key_for_bit(1, KeymapProfile::NxPlay, &overrides), "K");
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(resolve_mac_keycode(0, KeymapProfile::NxPlay, &overrides), Some(0x31));
+            assert_eq!(resolve_mac_keycode(1, KeymapProfile::NxPlay, &overrides), Some(0x28));
         }
     }
 }

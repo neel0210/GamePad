@@ -8,7 +8,6 @@ const POKE_RED_EYE: egui::Color32 = egui::Color32::from_rgb(211, 47, 47);
 const PEARL_WHITE: egui::Color32 = egui::Color32::from_rgb(248, 250, 252);
 const PEARL_SHADOW: egui::Color32 = egui::Color32::from_rgb(220, 227, 236);
 const POKE_GOLD: egui::Color32 = egui::Color32::from_rgb(255, 202, 40);
-const CONNECTED_GREEN: egui::Color32 = egui::Color32::from_rgb(102, 187, 106);
 
 /// Generates a high-contrast, EcLevel::H Pokéball-styled QR image with a center Pokéball emblem.
 pub fn build_pokeball_qr_image(uri: &str) -> Option<egui::ColorImage> {
@@ -61,77 +60,6 @@ pub fn build_pokeball_qr_image(uri: &str) -> Option<egui::ColorImage> {
         size: [px_w, px_w],
         pixels,
     })
-}
-
-/// Paints the outer Pokéball frame cradling the QR card on the egui canvas.
-pub fn paint_outer_pokeball_frame(
-    painter: &egui::Painter,
-    qr_rect: egui::Rect,
-    connected: bool,
-) {
-    let center = qr_rect.center();
-    let outer_r = qr_rect.width() * 0.62;
-    let half_w = outer_r;
-
-    // Crisp neutral outer hairline step (no colored glow blur)
-    let ring_col = if connected {
-        CONNECTED_GREEN
-    } else {
-        egui::Color32::from_rgb(42, 45, 54)
-    };
-    painter.circle_stroke(center, outer_r + 2.5, egui::Stroke::new(1.5_f32, ring_col));
-
-    // Upper crimson hemisphere arc & lower pearl hemisphere arc
-    paint_hemisphere(painter, center, outer_r, true, POKE_RED_BRIGHT);
-    paint_hemisphere(painter, center, outer_r, false, egui::Color32::from_rgb(232, 236, 242));
-
-    // Equator belt across the outer Pokéball
-    let belt_half_h = 8.0;
-    let belt_rect = egui::Rect::from_min_max(
-        egui::pos2(center.x - half_w + 2.0, center.y - belt_half_h),
-        egui::pos2(center.x + half_w - 2.0, center.y + belt_half_h),
-    );
-    painter.rect_filled(belt_rect, 2.0, DARK_OBSIDIAN);
-
-    // Outer Pokéball rim stroke
-    painter.circle_stroke(center, outer_r, egui::Stroke::new(4.5_f32, DARK_OBSIDIAN));
-
-    // Side status nodes on the equator belt
-    let node_col = if connected { CONNECTED_GREEN } else { POKE_GOLD };
-    for dir in [-1.0_f32, 1.0_f32] {
-        let nx = center.x + dir * (qr_rect.width() * 0.5 + (outer_r - qr_rect.width() * 0.5) * 0.5);
-        let pos = egui::pos2(nx, center.y);
-        painter.circle_filled(pos, 6.5, DARK_OBSIDIAN);
-        painter.circle_filled(pos, 3.5, node_col);
-    }
-
-    // Crisp dark border around the white QR quiet-zone card
-    painter.rect_filled(qr_rect.expand(4.0), 14.0, DARK_OBSIDIAN);
-    painter.rect_filled(qr_rect.expand(1.0), 12.0, egui::Color32::WHITE);
-}
-
-fn paint_hemisphere(
-    painter: &egui::Painter,
-    center: egui::Pos2,
-    radius: f32,
-    top: bool,
-    color: egui::Color32,
-) {
-    let steps = 48usize;
-    let mut pts = Vec::with_capacity(steps + 1);
-    for i in 0..=steps {
-        let t = i as f32 / steps as f32;
-        let angle = if top {
-            std::f32::consts::PI + t * std::f32::consts::PI
-        } else {
-            t * std::f32::consts::PI
-        };
-        pts.push(egui::pos2(
-            center.x + radius * angle.cos(),
-            center.y + radius * angle.sin(),
-        ));
-    }
-    painter.add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
 }
 
 fn paint_center_pokeball(

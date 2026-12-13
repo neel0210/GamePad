@@ -9,16 +9,19 @@ mod protocol;
 mod qr_art;
 mod theme;
 mod updater;
+mod win_sys;
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use eframe::egui;
 use rand::Rng;
 
-use crate::config::HostConfig;
-use crate::keymap::KeymapProfile;
+use crate::config::{parse_custom_keys, HostConfig};
+use crate::keymap::{display_key_for_bit, key_name_from_egui, KeymapProfile, BUTTON_LABELS};
 use crate::network::{start_servers, ConnectionStatus, SharedHostState};
 use crate::theme::*;
+use crate::win_sys::{FirewallStatus, TrayAction, TrayController};
 
 struct FrameSnapshot {
     uri: String,
@@ -31,6 +34,7 @@ struct FrameSnapshot {
     conn_status: ConnectionStatus,
     inj_enabled: bool,
     keymap: KeymapProfile,
+    custom_keys: HashMap<u32, String>,
     last_buttons: u32,
     last_gamepad: crate::protocol::GamepadState,
     mouse_dx: i16,
@@ -42,6 +46,7 @@ struct FrameSnapshot {
     uptime_secs: u64,
     recently_active: bool,
     launch_at_login: bool,
+    keep_awake: bool,
     trusted_devices: Vec<String>,
     latest_clipboard: Option<String>,
     clipboard_seq: u64,
@@ -52,18 +57,43 @@ fn save_host_config(st: &SharedHostState) {
     st.save_to_config();
 }
 
+fn button_display_name(bit: u32) -> &'static str {
+    BUTTON_LABELS
+        .iter()
+        .find(|&&(b, _)| b == bit)
+        .map(|&(_, label)| label)
+        .unwrap_or("Button")
+}
+
+fn spaced_pin(pin: &str) -> String {
+    pin.chars()
+        .map(|c| c.to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 struct PokePadHostApp {
     shared: Arc<Mutex<SharedHostState>>,
     qr_texture: Option<egui::TextureHandle>,
     rendered_qr_uri: String,
-    copied_until: Option<std::time::Instant>,
-    logs_copied_until: Option<std::time::Instant>,
-    qr_zoom_open: bool,
+    copied_until: Option<Instant>,
+    logs_copied_until: Option<Instant>,
+    force_pair_hero: bool,
+    show_settings: bool,
     always_on_top: bool,
     log_errors_only: bool,
-    dark_titlebar_applied: bool,
+    titlebar_applied: bool,
     last_clipboard_seq: u64,
     ax_trusted: bool,
+    selected_btn: Option<u32>,
+    firewall_status: FirewallStatus,
+    fg_elevated: bool,
+    last_elev_check: Instant,
+    last_pkt_count: u64,
+    last_pps_sample: Instant,
+    packets_per_sec: u64,
+    tray: Option<TrayController>,
+    allow_quit: bool,
     update_state: Arc<Mutex<updater::UpdateState>>,
 }
 
@@ -71,22 +101,37 @@ impl PokePadHostApp {
     fn new(shared: Arc<Mutex<SharedHostState>>) -> Self {
         let update_state = Arc::new(Mutex::new(updater::UpdateState::Idle));
         updater::check_for_updates(Arc::clone(&update_state), Arc::clone(&shared));
+        let tray = TrayController::new();
+        if let Some(t) = tray.as_ref() {
+            let inj = shared.lock().unwrap().injection_enabled;
+            t.set_paused_label(!inj);
+        }
         Self {
             shared,
             qr_texture: None,
             rendered_qr_uri: String::new(),
             copied_until: None,
             logs_copied_until: None,
-            qr_zoom_open: false,
+            force_pair_hero: false,
+            show_settings: false,
             always_on_top: false,
             log_errors_only: false,
-            dark_titlebar_applied: false,
+            titlebar_applied: false,
             last_clipboard_seq: 0,
             ax_trusted: if cfg!(target_os = "macos") {
                 crate::input::is_accessibility_trusted()
             } else {
                 true
             },
+            selected_btn: None,
+            firewall_status: win_sys::check_firewall(),
+            fg_elevated: win_sys::is_foreground_elevated(),
+            last_elev_check: Instant::now(),
+            last_pkt_count: 0,
+            last_pps_sample: Instant::now(),
+            packets_per_sec: 0,
+            tray,
+            allow_quit: false,
             update_state,
         }
     }
@@ -100,15 +145,81 @@ impl PokePadHostApp {
             self.rendered_qr_uri = uri.to_string();
         }
     }
+
+    fn handle_tray_actions(&mut self, ctx: &egui::Context) {
+        let Some(tray) = self.tray.as_ref() else {
+            return;
+        };
+        for action in tray.poll_actions() {
+            match action {
+                TrayAction::Open => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                TrayAction::TogglePause => {
+                    let mut st = self.shared.lock().unwrap();
+                    st.injection_enabled = !st.injection_enabled;
+                    tray.set_paused_label(!st.injection_enabled);
+                    save_host_config(&st);
+                }
+                TrayAction::Quit => {
+                    self.allow_quit = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+        if cfg!(target_os = "windows")
+            && !self.allow_quit
+            && ctx.input(|i| i.viewport().close_requested())
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+    }
+
+    fn handle_key_remap(&mut self, ctx: &egui::Context) {
+        let Some(bit) = self.selected_btn else {
+            return;
+        };
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.selected_btn = None;
+            return;
+        }
+        let pressed = ctx.input(|i| {
+            i.events.iter().find_map(|ev| match ev {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                    ..
+                } => key_name_from_egui(*key),
+                _ => None,
+            })
+        });
+        if let Some(key_name) = pressed {
+            let mut st = self.shared.lock().unwrap();
+            st.custom_keys.insert(bit, key_name.to_string());
+            st.custom_keys_dirty = true;
+            save_host_config(&st);
+            st.push_log(format!(
+                "Remapped {} → {key_name}",
+                button_display_name(bit)
+            ));
+            self.selected_btn = None;
+        }
+    }
 }
 
 impl eframe::App for PokePadHostApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if !self.dark_titlebar_applied {
-            self.dark_titlebar_applied = true;
+        if !self.titlebar_applied {
+            self.titlebar_applied = true;
             apply_win_dark_titlebar();
         }
-        let snap = {
+        self.handle_tray_actions(ctx);
+        self.handle_key_remap(ctx);
+
+        let mut snap = {
             let st = self.shared.lock().unwrap();
             let recently_active = st
                 .last_seen
@@ -133,6 +244,7 @@ impl eframe::App for PokePadHostApp {
                 conn_status: st.connection_status(),
                 inj_enabled: st.injection_enabled,
                 keymap: st.keymap_profile,
+                custom_keys: st.custom_keys.clone(),
                 last_buttons: st.last_buttons,
                 last_gamepad: st.last_gamepad,
                 mouse_dx: st.last_mouse_dx,
@@ -144,12 +256,26 @@ impl eframe::App for PokePadHostApp {
                 uptime_secs,
                 recently_active,
                 launch_at_login: st.launch_at_login,
+                keep_awake: st.keep_awake,
                 trusted_devices: st.trusted_devices.clone(),
                 latest_clipboard: st.latest_clipboard.clone(),
                 clipboard_seq: st.clipboard_seq,
                 logs: st.logs.clone(),
             }
         };
+
+        let pps_elapsed = self.last_pps_sample.elapsed().as_secs_f64();
+        if pps_elapsed >= 1.0 {
+            let delta = snap.pkt_count.saturating_sub(self.last_pkt_count);
+            self.packets_per_sec = ((delta as f64) / pps_elapsed).round() as u64;
+            self.last_pkt_count = snap.pkt_count;
+            self.last_pps_sample = Instant::now();
+        }
+
+        if cfg!(target_os = "windows") && self.last_elev_check.elapsed() >= Duration::from_secs(1) {
+            self.fg_elevated = win_sys::is_foreground_elevated();
+            self.last_elev_check = Instant::now();
+        }
 
         if snap.clipboard_seq != self.last_clipboard_seq {
             self.last_clipboard_seq = snap.clipboard_seq;
@@ -172,124 +298,130 @@ impl eframe::App for PokePadHostApp {
             }
         }
 
-        // Battery-friendly adaptive redraw: event-driven wakeup via ui_ctx on Standby (0 Hz),
-        // slow 1.5s status tick when idle-connected, 200ms only during live input.
         if snap.recently_active {
             ctx.request_repaint_after(Duration::from_millis(200));
         } else if snap.conn_status != ConnectionStatus::Waiting {
-            ctx.request_repaint_after(Duration::from_millis(1500));
+            ctx.request_repaint_after(Duration::from_millis(1200));
         }
 
         self.ensure_qr_texture(ctx, &snap.uri);
 
+        let mut toggled_inj = false;
         egui::TopBottomPanel::top("top_header")
             .frame(
                 egui::Frame::NONE
                     .fill(HEADER_BG)
-                    .stroke(egui::Stroke::new(1.0_f32, CARD_BORDER))
-                    .inner_margin(egui::Margin::symmetric(20, 12)),
+                    .inner_margin(egui::Margin::symmetric(22, 12)),
             )
             .show(ctx, |ui| {
                 render_header(
                     ui,
-                    &mut self.always_on_top,
+                    &mut snap.inj_enabled,
+                    &mut self.show_settings,
                     snap.device_name.as_deref(),
                     snap.peer.as_deref(),
                     snap.conn_status,
+                    &mut toggled_inj,
                 );
             });
+        if toggled_inj {
+            if let Some(tray) = self.tray.as_ref() {
+                tray.set_paused_label(!snap.inj_enabled);
+            }
+            let mut st = self.shared.lock().unwrap();
+            st.injection_enabled = snap.inj_enabled;
+            save_host_config(&st);
+        }
 
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::central_panel(&ctx.style())
                     .fill(BG_DEEP)
-                    .inner_margin(egui::Margin::symmetric(20, 16)),
+                    .inner_margin(egui::Margin::symmetric(22, 10)),
             )
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
+                    self.show_update_banner(ui);
+                    if cfg!(target_os = "windows") && self.firewall_status == FirewallStatus::Blocked {
+                        self.show_firewall_banner(ui, snap.port);
+                    }
+                    if cfg!(target_os = "windows") && self.fg_elevated {
+                        self.show_elevated_banner(ui);
+                    }
                     if cfg!(target_os = "macos") && !self.ax_trusted {
                         self.show_accessibility_banner(ui);
-                        ui.add_space(16.0);
                     }
-                    self.show_update_banner(ui);
 
-                    // Responsive breakpoint: wide >= 700px uses asymmetric 34%/66% split; narrow stacks cleanly
                     let avail_w = ui.available_width();
                     let wide = avail_w >= 700.0;
                     let gutter = 16.0;
-                    let left_w = if wide {
-                        (avail_w * 0.34).clamp(272.0, 324.0)
-                    } else {
-                        avail_w
-                    };
-                    let right_w = if wide {
-                        (avail_w - left_w - gutter).max(320.0)
-                    } else {
-                        avail_w
-                    };
 
                     if wide {
+                        let hero_w = ((avail_w - gutter) * 0.67).max(440.0);
+                        let phone_w = (avail_w - gutter - hero_w).max(210.0);
                         ui.horizontal_top(|ui| {
                             ui.allocate_ui_with_layout(
-                                egui::vec2(left_w, 0.0),
+                                egui::vec2(hero_w, 0.0),
                                 egui::Layout::top_down(egui::Align::Min),
                                 |ui| {
-                                    ui.set_width(left_w);
-                                    self.show_left_rail(ui, ctx, left_w, &snap);
+                                    ui.set_width(hero_w);
+                                    self.show_hero_card(ui, &snap);
                                 },
                             );
                             ui.add_space(gutter);
                             ui.allocate_ui_with_layout(
-                                egui::vec2(right_w, 0.0),
+                                egui::vec2(phone_w, 0.0),
                                 egui::Layout::top_down(egui::Align::Min),
                                 |ui| {
-                                    ui.set_width(right_w);
-                                    self.show_right_stage(ui, ctx, &snap);
+                                    ui.set_width(phone_w);
+                                    self.show_phone_card(ui, &snap);
                                 },
                             );
                         });
                     } else {
-                        ui.vertical(|ui| {
-                            self.show_left_rail(ui, ctx, left_w, &snap);
-                            ui.add_space(16.0);
-                            self.show_right_stage(ui, ctx, &snap);
+                        self.show_hero_card(ui, &snap);
+                        ui.add_space(14.0);
+                        self.show_phone_card(ui, &snap);
+                    }
+
+                    ui.add_space(16.0);
+
+                    if wide {
+                        let half_w = ((avail_w - gutter) / 2.0).max(260.0);
+                        ui.horizontal_top(|ui| {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(half_w, 0.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(half_w);
+                                    self.show_this_pc_card(ui, &snap);
+                                },
+                            );
+                            ui.add_space(gutter);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(half_w, 0.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(half_w);
+                                    self.show_controls_card(ui, &snap);
+                                },
+                            );
                         });
+                    } else {
+                        self.show_this_pc_card(ui, &snap);
+                        ui.add_space(14.0);
+                        self.show_controls_card(ui, &snap);
                     }
                 });
             });
 
-        if self.qr_zoom_open {
-            egui::Window::new("Pairing QR")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .show(ctx, |ui| {
-                    ui.vertical_centered(|ui| {
-                        let zoom_size = egui::vec2(320.0, 320.0);
-                        let (outer_rect, _) = ui.allocate_exact_size(zoom_size, egui::Sense::hover());
-                        let qr_rect = egui::Rect::from_center_size(
-                            outer_rect.center(),
-                            egui::vec2(248.0, 248.0),
-                        );
-                        qr_art::paint_outer_pokeball_frame(ui.painter(), qr_rect, snap.peer.is_some());
-                        if let Some(tex) = &self.qr_texture {
-                            ui.put(
-                                qr_rect,
-                                egui::Image::new((tex.id(), egui::vec2(248.0, 248.0))).corner_radius(10.0),
-                            );
-                        }
-                        ui.add_space(12.0);
-                        render_pin_tiles(ui, &snap.pin);
-                        ui.add_space(12.0);
-                        if ui.button("Close").clicked() {
-                            self.qr_zoom_open = false;
-                        }
-                    });
-                });
+        if self.show_settings {
+            self.show_settings_window(ctx, &snap);
         }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        win_sys::set_keep_awake(false);
         crate::network::send_disconnect_notice(&self.shared);
     }
 }
@@ -302,295 +434,16 @@ impl PokePadHostApp {
             updater::UpdateState::Installing => ("Downloading & installing update...".to_string(), None),
             _ => return,
         };
-        egui::Frame::NONE
-            .fill(CARD_SURFACE)
-            .stroke(egui::Stroke::new(1.0_f32, AMBER))
-            .corner_radius(10.0)
-            .inner_margin(egui::Margin::symmetric(12, 8))
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(msg).size(12.5).color(AMBER));
-                    if let Some(url) = install_url {
-                        let btn = egui::Button::new(
-                            egui::RichText::new("Install update").color(egui::Color32::WHITE),
-                        )
-                        .fill(POKE_RED_BTN)
-                        .corner_radius(8.0);
-                        if ui.add(btn).clicked() {
-                            updater::install_update(
-                                url,
-                                Arc::clone(&self.update_state),
-                                Arc::clone(&self.shared),
-                            );
-                        }
-                    }
-                });
-            });
-        ui.add_space(16.0);
-    }
-
-    fn show_accessibility_banner(&self, ui: &mut egui::Ui) {
-        egui::Frame::NONE
-            .fill(CARD_SURFACE)
-            .stroke(egui::Stroke::new(1.0_f32, AMBER))
-            .corner_radius(10.0)
-            .inner_margin(egui::Margin::symmetric(12, 8))
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        egui::RichText::new("Accessibility permission required for input.")
-                            .size(12.5)
-                            .color(AMBER),
-                    );
-                    if ui.add(egui::Button::new("Grant access").corner_radius(8.0)).clicked() {
-                        crate::input::request_accessibility_prompt();
-                    }
-                    if ui.add(egui::Button::new("Refresh").corner_radius(8.0)).clicked() {
-                        let granted = crate::input::is_accessibility_trusted();
-                        let mut st = self.shared.lock().unwrap();
-                        st.reinit_injector = true;
-                        st.wake_udp();
-                        st.push_log(if granted {
-                            "Accessibility granted".to_string()
-                        } else {
-                            "Accessibility not granted".to_string()
-                        });
-                    }
-                    if ui.add(egui::Button::new("Reset entries").corner_radius(8.0)).clicked() {
-                        let ok = crate::input::reset_old_accessibility_entries();
-                        let mut st = self.shared.lock().unwrap();
-                        st.reinit_injector = true;
-                        st.wake_udp();
-                        st.push_log(if ok {
-                            "Reset Accessibility TCC entries".to_string()
-                        } else {
-                            "tccutil reset failed".to_string()
-                        });
-                    }
-                });
-            });
-    }
-
-    fn show_left_rail(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, left_w: f32, snap: &FrameSnapshot) {
         card_frame().show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                section_heading(ui, "Pairing");
-                ui.add_space(12.0);
-
-                let outer_side = (left_w - 48.0).clamp(164.0, 212.0);
-                let (outer_rect, _) = ui.allocate_exact_size(egui::vec2(outer_side, outer_side), egui::Sense::hover());
-                let qr_side = outer_side * 0.74;
-                let qr_rect = egui::Rect::from_center_size(
-                    outer_rect.center(),
-                    egui::vec2(qr_side, qr_side),
-                );
-                qr_art::paint_outer_pokeball_frame(ui.painter(), qr_rect, snap.peer.is_some());
-                if let Some(tex) = &self.qr_texture {
-                    ui.put(
-                        qr_rect,
-                        egui::Image::new((tex.id(), egui::vec2(qr_side, qr_side))).corner_radius(8.0),
-                    );
-                    if ui
-                        .interact(qr_rect, ui.id().with("qr_zoom_click"), egui::Sense::click())
-                        .on_hover_text("Click to enlarge")
-                        .clicked()
-                    {
-                        self.qr_zoom_open = true;
-                    }
-                }
-
-                ui.add_space(12.0);
-                render_pin_tiles(ui, &snap.pin);
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new(format!("{}:{}", snap.lan_ip, snap.port))
-                        .monospace()
-                        .size(12.0)
-                        .color(TEXT_SECONDARY),
-                );
-                ui.add_space(12.0);
-
-                ui.horizontal_wrapped(|ui| {
-                    if ui.add(egui::Button::new("Refresh IP").corner_radius(8.0)).clicked() {
-                        self.shared.lock().unwrap().refresh_lan_ip();
-                    }
-                    let copied_active = self
-                        .copied_until
-                        .is_some_and(|t| t > std::time::Instant::now());
-                    let copy_label = if copied_active { "Copied" } else { "Copy URI" };
-                    if ui.add(egui::Button::new(copy_label).corner_radius(8.0)).clicked() {
-                        ctx.copy_text(snap.uri.clone());
-                        self.copied_until = Some(
-                            std::time::Instant::now() + Duration::from_secs(2),
-                        );
-                    }
-                    let regen_btn = egui::Button::new(
-                        egui::RichText::new("New PIN").color(egui::Color32::WHITE),
-                    )
-                    .fill(POKE_RED_BTN)
-                    .corner_radius(8.0);
-                    if ui.add(regen_btn).clicked() {
-                        let mut st = self.shared.lock().unwrap();
-                        st.pin = format!("{:06}", rand::thread_rng().gen_range(0..1_000_000));
-                        st.push_log("Regenerated pairing PIN".to_string());
-                    }
-                });
-            });
-        });
-
-        ui.add_space(16.0);
-
-        card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                section_heading(ui, "Connection");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (lbl, col) = match snap.conn_status {
-                        ConnectionStatus::Connected => ("Connected", STATUS_GREEN),
-                        ConnectionStatus::Stale => ("Idle", AMBER),
-                        ConnectionStatus::Disconnected => ("Disconnected", POKE_RED),
-                        ConnectionStatus::Waiting => ("Standby", TEXT_MUTED),
-                    };
-                    status_dot_label(ui, lbl, col);
-                });
-            });
-            ui.add_space(8.0);
-
-            let display_name = snap
-                .device_name
-                .as_deref()
-                .or(snap.peer.as_deref())
-                .unwrap_or("No device");
-            ui.label(
-                egui::RichText::new(display_name)
-                    .size(15.0)
-                    .strong()
-                    .color(if snap.peer.is_some() { TEXT_PRIMARY } else { TEXT_MUTED }),
-            );
-            ui.add_space(10.0);
-
-            let endpoint = match (&snap.peer, snap.peer_port) {
-                (Some(ip), Some(pt)) => format!("{ip}:{pt}"),
-                (Some(ip), None) => format!("{ip}:{}", snap.port),
-                _ => "—".to_string(),
-            };
-            let up_str = if snap.peer.is_some() {
-                format!("{:02}:{:02}", snap.uptime_secs / 60, snap.uptime_secs % 60)
-            } else {
-                "00:00".to_string()
-            };
-            let kb = snap.bytes_rx as f64 / 1024.0;
-            let traffic = if kb >= 1024.0 {
-                format!("{} ({:.1} MB)", snap.pkt_count, kb / 1024.0)
-            } else {
-                format!("{} ({kb:.0} KB)", snap.pkt_count)
-            };
-
-            egui::Frame::NONE
-                .fill(CARD_INSET)
-                .stroke(egui::Stroke::new(1.0_f32, CARD_BORDER))
-                .corner_radius(8.0)
-                .inner_margin(12.0)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    render_kv_row(ui, "Endpoint", &endpoint);
-                    render_kv_row(ui, "Transport", "Wi-Fi UDP");
-                    render_kv_row(ui, "Uptime", &up_str);
-                    render_kv_row(ui, "Packets", &traffic);
-                });
-
-            ui.add_space(12.0);
-            if ui
-                .add_enabled(
-                    snap.peer.is_some(),
-                    egui::Button::new("Disconnect")
-                        .min_size(egui::vec2(ui.available_width(), 32.0))
-                        .corner_radius(8.0),
-                )
-                .clicked()
-            {
-                crate::network::send_disconnect_notice(&self.shared);
-                let mut st = self.shared.lock().unwrap();
-                st.disconnect_session("Session disconnected");
-            }
-        });
-
-        ui.add_space(16.0);
-        self.show_updates_card(ui);
-    }
-
-    fn show_updates_card(&self, ui: &mut egui::Ui) {
-        let state_snapshot = self.update_state.lock().unwrap().clone();
-        card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                section_heading(ui, "Updates");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(format!("{} ({})", env!("CARGO_PKG_VERSION"), updater::current_short_sha()))
-                            .monospace()
-                            .size(11.5)
-                            .color(TEXT_MUTED),
-                    );
-                });
-            });
-            ui.add_space(8.0);
-
-            match &state_snapshot {
-                updater::UpdateState::Idle => {
-                    ui.label(
-                        egui::RichText::new("Check GitHub Releases for newer builds.")
-                            .size(12.0)
-                            .color(TEXT_SECONDARY),
-                    );
-                }
-                updater::UpdateState::Checking => {
-                    status_dot_label(ui, "Checking for updates...", AMBER);
-                }
-                updater::UpdateState::UpToDate(msg) => {
-                    status_dot_label(ui, msg, STATUS_GREEN);
-                }
-                updater::UpdateState::Available { label, .. } => {
-                    status_dot_label(ui, &format!("Available: {label}"), AMBER);
-                }
-                updater::UpdateState::Installing => {
-                    status_dot_label(ui, "Downloading & installing...", AMBER);
-                }
-                updater::UpdateState::Done(msg) => {
-                    status_dot_label(ui, msg, STATUS_GREEN);
-                }
-                updater::UpdateState::Error(msg) => {
-                    ui.label(
-                        egui::RichText::new(msg)
-                            .size(12.0)
-                            .color(POKE_RED),
-                    );
-                }
-            }
-
-            ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
-                let busy = matches!(
-                    state_snapshot,
-                    updater::UpdateState::Checking | updater::UpdateState::Installing
-                );
-                if ui
-                    .add_enabled(
-                        !busy,
-                        egui::Button::new("Check updates").corner_radius(8.0),
-                    )
-                    .clicked()
-                {
-                    updater::check_for_updates(
-                        Arc::clone(&self.update_state),
-                        Arc::clone(&self.shared),
-                    );
-                }
-                if let updater::UpdateState::Available { url, .. } = state_snapshot {
-                    let install_btn = egui::Button::new(
+                status_dot_label(ui, &msg, AMBER);
+                if let Some(url) = install_url {
+                    let btn = egui::Button::new(
                         egui::RichText::new("Install update").color(egui::Color32::WHITE),
                     )
-                    .fill(POKE_RED_BTN)
+                    .fill(POKE_RED)
                     .corner_radius(8.0);
-                    if ui.add(install_btn).clicked() {
+                    if ui.add(btn).clicked() {
                         updater::install_update(
                             url,
                             Arc::clone(&self.update_state),
@@ -600,324 +453,636 @@ impl PokePadHostApp {
                 }
             });
         });
+        ui.add_space(12.0);
     }
 
-    fn show_right_stage(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, snap: &FrameSnapshot) {
-        // 1. Session controls
+    fn show_firewall_banner(&mut self, ui: &mut egui::Ui, port: u16) {
         card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                section_heading(ui, "Session");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (tag, col) = if snap.inj_enabled {
-                        ("Enabled", STATUS_GREEN)
-                    } else {
-                        ("Paused", POKE_RED)
-                    };
-                    status_dot_label(ui, tag, col);
-                });
-            });
-            ui.add_space(10.0);
-
             ui.horizontal_wrapped(|ui| {
-                let mut inj = snap.inj_enabled;
-                if ui.checkbox(&mut inj, "Enable input").changed() {
+                status_dot_label(
+                    ui,
+                    &format!("Windows Firewall is blocking UDP {port} on private network"),
+                    POKE_RED,
+                );
+                let fix_btn = egui::Button::new(egui::RichText::new("Fix").color(egui::Color32::WHITE))
+                    .fill(POKE_RED)
+                    .corner_radius(8.0);
+                if ui.add(fix_btn).clicked() {
+                    match win_sys::fix_firewall(port) {
+                        Ok(()) => {
+                            self.firewall_status = win_sys::check_firewall();
+                            self.shared.lock().unwrap().push_log("Added Windows Firewall rule".to_string());
+                        }
+                        Err(err) => {
+                            self.shared.lock().unwrap().push_log(format!("Firewall fix failed: {err}"));
+                        }
+                    }
+                }
+            });
+        });
+        ui.add_space(12.0);
+    }
+
+    fn show_elevated_banner(&self, ui: &mut egui::Ui) {
+        card_frame().show(ui, |ui| {
+            status_dot_label(
+                ui,
+                "Foreground app runs as Administrator — input may not reach it",
+                AMBER,
+            );
+        });
+        ui.add_space(12.0);
+    }
+
+    fn show_accessibility_banner(&self, ui: &mut egui::Ui) {
+        card_frame().show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                status_dot_label(ui, "Accessibility permission required for input", AMBER);
+                if ui
+                    .add(
+                        egui::Button::new(egui::RichText::new("Grant access").color(egui::Color32::WHITE))
+                            .fill(POKE_RED)
+                            .corner_radius(8.0),
+                    )
+                    .clicked()
+                {
+                    crate::input::request_accessibility_prompt();
+                }
+                if ui.add(outlined_button("Reset")).clicked() {
+                    let _ = crate::input::reset_old_accessibility_entries();
+                }
+                if ui.add(outlined_button("Refresh")).clicked() {
                     let mut st = self.shared.lock().unwrap();
-                    st.injection_enabled = inj;
-                    save_host_config(&st);
+                    st.reinit_injector = true;
+                    st.wake_udp();
+                }
+            });
+        });
+        ui.add_space(12.0);
+    }
+
+    fn show_hero_card(&mut self, ui: &mut egui::Ui, snap: &FrameSnapshot) {
+        if snap.peer.is_none() || self.force_pair_hero {
+            self.show_qr_hero(ui, snap);
+        } else {
+            self.show_controller_hero(ui, snap);
+        }
+    }
+
+    fn show_qr_hero(&mut self, ui: &mut egui::Ui, snap: &FrameSnapshot) {
+        card_frame().show(ui, |ui| {
+            ui.set_min_height(282.0);
+            ui.vertical_centered(|ui| {
+                ui.add_space(6.0);
+                if let Some(tex) = &self.qr_texture {
+                    ui.image((tex.id(), egui::vec2(178.0, 178.0)));
+                }
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new("Pair your phone")
+                        .size(18.0)
+                        .strong()
+                        .color(TEXT_PRIMARY),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Scan QR in PokePad on Android · {}:{}",
+                        snap.lan_ip, snap.port
+                    ))
+                    .size(12.5)
+                    .color(TEXT_SECONDARY),
+                );
+                if snap.peer.is_some() {
+                    ui.add_space(8.0);
+                    if ui.add(outlined_button("Back to controller")).clicked() {
+                        self.force_pair_hero = false;
+                    }
+                }
+            });
+        });
+    }
+
+    fn show_controller_hero(&mut self, ui: &mut egui::Ui, snap: &FrameSnapshot) {
+        card_frame().show(ui, |ui| {
+            ui.set_min_height(282.0);
+            ui.vertical_centered(|ui| {
+                ui.add_space(6.0);
+                if let Some(clicked_bit) = draw_visual_controller(
+                    ui,
+                    snap.last_buttons,
+                    snap.last_gamepad,
+                    self.selected_btn,
+                    snap.keymap,
+                    &snap.custom_keys,
+                ) {
+                    self.selected_btn = if self.selected_btn == Some(clicked_bit) {
+                        None
+                    } else {
+                        Some(clicked_bit)
+                    };
+                }
+                ui.add_space(10.0);
+
+                let up_str = format!("{:02}:{:02}", snap.uptime_secs / 60, snap.uptime_secs % 60);
+                let live_lbl = match snap.conn_status {
+                    ConnectionStatus::Connected => "Live",
+                    ConnectionStatus::Stale => "Quiet",
+                    ConnectionStatus::Disconnected => "Lost",
+                    ConnectionStatus::Waiting => "Waiting",
+                };
+                let status_line = if snap.mouse_active {
+                    format!(
+                        "{live_lbl} · {} packets/s · Touch {:+},{:+} · {up_str}",
+                        self.packets_per_sec, snap.mouse_dx, snap.mouse_dy
+                    )
+                } else {
+                    format!("{live_lbl} · {} packets/s · {up_str}", self.packets_per_sec)
+                };
+                ui.label(egui::RichText::new(status_line).size(12.5).color(TEXT_SECONDARY));
+                ui.add_space(4.0);
+
+                if let Some(bit) = self.selected_btn {
+                    let b_name = button_display_name(bit);
+                    let cur = display_key_for_bit(bit, snap.keymap, &snap.custom_keys);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Press any key for {b_name} (now {cur}) · Esc to cancel"
+                        ))
+                        .size(12.5)
+                        .strong()
+                        .color(POKE_RED),
+                    );
+                } else {
+                    ui.label(
+                        egui::RichText::new("Click any button to change its key")
+                            .size(12.5)
+                            .color(TEXT_SECONDARY),
+                    );
+                }
+            });
+        });
+    }
+
+    fn show_phone_card(&mut self, ui: &mut egui::Ui, snap: &FrameSnapshot) {
+        card_frame().show(ui, |ui| {
+            ui.set_min_height(282.0);
+            section_heading(ui, "Phone");
+            ui.add_space(10.0);
+            ui.vertical_centered(|ui| {
+                if let Some(tex) = &self.qr_texture {
+                    ui.image((tex.id(), egui::vec2(138.0, 138.0)));
                 }
                 ui.add_space(12.0);
-                egui::ComboBox::from_id_salt("keymap_profile")
-                    .selected_text(snap.keymap.label())
-                    .show_ui(ui, |ui| {
-                        for &p in KeymapProfile::ALL {
-                            if ui.selectable_label(snap.keymap == p, p.label()).clicked() {
-                                let mut st = self.shared.lock().unwrap();
-                                st.keymap_profile = p;
-                                save_host_config(&st);
-                                st.push_log(format!("Keymap: {}", p.label()));
-                            }
+                ui.label(
+                    egui::RichText::new(spaced_pin(&snap.pin))
+                        .size(20.0)
+                        .monospace()
+                        .color(TEXT_PRIMARY),
+                );
+                ui.add_space(12.0);
+                ui.columns(2, |cols| {
+                    cols[0].vertical_centered(|ui| {
+                        if ui.add(outlined_button("New PIN").min_size(egui::vec2(92.0, 30.0))).clicked() {
+                            let mut st = self.shared.lock().unwrap();
+                            st.pin = format!("{:06}", rand::thread_rng().gen_range(0..1_000_000));
+                            st.push_log("Regenerated pairing PIN".to_string());
                         }
                     });
-                if ui.add(egui::Button::new("Test key").corner_radius(8.0)).clicked() {
-                    let s = Arc::clone(&self.shared);
-                    std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_secs(2));
-                        let mut st = s.lock().unwrap();
-                        st.test_key_requested = true;
-                        st.wake_udp();
-                    });
-                    self.shared.lock().unwrap().push_log(
-                        "Test key in 2s (focus game window)".to_string(),
-                    );
-                }
-            });
-
-            if cfg!(target_os = "windows") {
-                ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    let mut autostart = snap.launch_at_login;
-                    if ui.checkbox(&mut autostart, "Launch at Windows startup").changed() {
-                        match HostConfig::set_windows_autostart(autostart) {
-                            Ok(()) => {
-                                let mut st = self.shared.lock().unwrap();
-                                st.launch_at_login = autostart;
-                                save_host_config(&st);
-                                st.push_log(format!("Windows startup: {autostart}"));
-                            }
-                            Err(err) => {
-                                self.shared.lock().unwrap().push_log(format!("Startup toggle error: {err}"));
-                            }
-                        }
-                    }
-                });
-            }
-
-            if !snap.trusted_devices.is_empty() {
-                ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new("Trusted devices").size(12.0).color(TEXT_MUTED));
-                    for dev in &snap.trusted_devices {
-                        keycap(ui, dev);
-                        if ui.small_button("Revoke").clicked() {
+                    cols[1].vertical_centered(|ui| {
+                        let disc_btn = outlined_button("Disconnect").min_size(egui::vec2(92.0, 30.0));
+                        if ui.add_enabled(snap.peer.is_some(), disc_btn).clicked() {
                             crate::network::send_disconnect_notice(&self.shared);
                             let mut st = self.shared.lock().unwrap();
-                            st.trusted_devices.retain(|d| d != dev);
-                            st.saved_peer_ip.clear();
-                            st.saved_device_name.clear();
-                            st.disconnect_session("Revoked paired device");
-                            save_host_config(&st);
-                        }
-                    }
-                });
-            }
-
-            if cfg!(target_os = "macos") {
-                ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    let granted = crate::input::is_accessibility_trusted();
-                    status_dot_label(
-                        ui,
-                        if granted { "Accessibility ready" } else { "Accessibility off" },
-                        if granted { STATUS_GREEN } else { POKE_RED },
-                    );
-                    if ui.add(egui::Button::new("Refresh").corner_radius(8.0)).clicked() {
-                        let ok = crate::input::is_accessibility_trusted();
-                        let mut st = self.shared.lock().unwrap();
-                        st.reinit_injector = true;
-                        st.wake_udp();
-                        st.push_log(if ok {
-                            "Accessibility granted".to_string()
-                        } else {
-                            "Accessibility not granted".to_string()
-                        });
-                    }
-                    if ui.add(egui::Button::new("Reset entries").corner_radius(8.0)).clicked() {
-                        let ok = crate::input::reset_old_accessibility_entries();
-                        let mut st = self.shared.lock().unwrap();
-                        st.reinit_injector = true;
-                        st.wake_udp();
-                        st.push_log(if ok {
-                            "Reset Accessibility entries".to_string()
-                        } else {
-                            "Reset entries failed".to_string()
-                        });
-                    }
-                });
-            }
-        });
-
-        ui.add_space(16.0);
-
-        // 2. Dedicated key bindings & rejected packets section
-        card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                section_heading(ui, "Key bindings");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(snap.keymap.label())
-                            .size(12.0)
-                            .color(TEXT_MUTED),
-                    );
-                });
-            });
-            ui.add_space(10.0);
-
-            egui::Frame::NONE
-                .fill(CARD_INSET)
-                .stroke(egui::Stroke::new(1.0_f32, CARD_BORDER))
-                .corner_radius(8.0)
-                .inner_margin(12.0)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal_wrapped(|ui| {
-                        for token in snap.keymap.hint().split_whitespace() {
-                            if token == "+" {
-                                continue;
-                            }
-                            keycap(ui, token);
+                            st.disconnect_session("Session disconnected");
+                            self.force_pair_hero = false;
                         }
                     });
                 });
+            });
+        });
+    }
 
-            if snap.decrypt_errs > 0 {
-                ui.add_space(10.0);
-                egui::Frame::NONE
-                    .fill(egui::Color32::from_rgb(36, 18, 21))
-                    .stroke(egui::Stroke::new(1.0_f32, POKE_RED))
-                    .corner_radius(8.0)
-                    .inner_margin(egui::Margin::symmetric(12, 8))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal_wrapped(|ui| {
+    fn show_this_pc_card(&mut self, ui: &mut egui::Ui, snap: &FrameSnapshot) {
+        card_frame().show(ui, |ui| {
+            section_heading(ui, "This PC");
+            ui.add_space(10.0);
+
+            // Row 1: Firewall
+            ui.horizontal(|ui| {
+                let fw_text = match self.firewall_status {
+                    FirewallStatus::Allowed => "Firewall: allowed on private network",
+                    FirewallStatus::Blocked => "Firewall: blocked on UDP port",
+                    FirewallStatus::Unknown => "Firewall: check private network",
+                };
+                ui.label(egui::RichText::new(fw_text).size(12.5).color(TEXT_PRIMARY));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.firewall_status == FirewallStatus::Blocked {
+                        let fix_btn = egui::Button::new(egui::RichText::new("Fix").size(12.5).color(egui::Color32::WHITE))
+                            .fill(POKE_RED)
+                            .corner_radius(8.0)
+                            .min_size(egui::vec2(64.0, 28.0));
+                        if ui.add(fix_btn).clicked() {
+                            match win_sys::fix_firewall(snap.port) {
+                                Ok(()) => {
+                                    self.firewall_status = win_sys::check_firewall();
+                                    self.shared.lock().unwrap().push_log("Added Windows Firewall rule".to_string());
+                                }
+                                Err(err) => {
+                                    self.shared.lock().unwrap().push_log(format!("Firewall fix failed: {err}"));
+                                }
+                            }
+                        }
+                    } else if ui.add(outlined_button("Check")).clicked() {
+                        self.firewall_status = win_sys::check_firewall();
+                        self.shared.lock().unwrap().push_log(format!(
+                            "Firewall status: {}",
+                            self.firewall_status.label()
+                        ));
+                    }
+                });
+            });
+
+            ui.add_space(8.0);
+            hairline_separator(ui);
+            ui.add_space(8.0);
+
+            // Row 2: Input status + Test key
+            ui.horizontal(|ui| {
+                let input_text = if !snap.inj_enabled {
+                    "Input: paused"
+                } else if cfg!(target_os = "macos") && !self.ax_trusted {
+                    "Input: Accessibility required"
+                } else if cfg!(target_os = "windows") && self.fg_elevated {
+                    "Input: admin window focused"
+                } else {
+                    "Input: ready"
+                };
+                ui.label(egui::RichText::new(input_text).size(12.5).color(TEXT_PRIMARY));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(outlined_button("Test key").min_size(egui::vec2(78.0, 28.0))).clicked() {
+                        let s = Arc::clone(&self.shared);
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_secs(2));
+                            let mut st = s.lock().unwrap();
+                            st.test_key_requested = true;
+                            st.wake_udp();
+                        });
+                        self.shared
+                            .lock()
+                            .unwrap()
+                            .push_log("Test key in 2s (focus game window)".to_string());
+                    }
+                });
+            });
+
+            ui.add_space(8.0);
+            hairline_separator(ui);
+            ui.add_space(8.0);
+
+            // Row 3: Keep PC awake
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Keep PC awake").size(12.5).color(TEXT_PRIMARY));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let lbl = if snap.keep_awake { "On" } else { "Off" };
+                    if ui.add(outlined_button(lbl).min_size(egui::vec2(52.0, 28.0))).clicked() {
+                        let next = !snap.keep_awake;
+                        win_sys::set_keep_awake(next);
+                        let mut st = self.shared.lock().unwrap();
+                        st.keep_awake = next;
+                        save_host_config(&st);
+                    }
+                });
+            });
+        });
+    }
+
+    fn show_controls_card(&mut self, ui: &mut egui::Ui, snap: &FrameSnapshot) {
+        card_frame().show(ui, |ui| {
+            section_heading(ui, "Controls");
+            ui.add_space(10.0);
+
+            // Row 1: Keymap dropdown
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Keymap").size(12.5).color(TEXT_PRIMARY));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    egui::ComboBox::from_id_salt("keymap_profile")
+                        .selected_text(snap.keymap.label())
+                        .show_ui(ui, |ui| {
+                            for &p in KeymapProfile::ALL {
+                                if ui.selectable_label(snap.keymap == p, p.label()).clicked() {
+                                    let mut st = self.shared.lock().unwrap();
+                                    st.keymap_profile = p;
+                                    save_host_config(&st);
+                                    st.push_log(format!("Keymap: {}", p.label()));
+                                }
+                            }
+                        });
+                });
+            });
+
+            ui.add_space(8.0);
+            hairline_separator(ui);
+            ui.add_space(8.0);
+
+            // Row 2: Start with Windows
+            ui.horizontal(|ui| {
+                let label = if cfg!(target_os = "windows") {
+                    "Start with Windows"
+                } else {
+                    "Launch at login"
+                };
+                ui.label(egui::RichText::new(label).size(12.5).color(TEXT_PRIMARY));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let lbl = if snap.launch_at_login { "On" } else { "Off" };
+                    if ui.add(outlined_button(lbl).min_size(egui::vec2(52.0, 28.0))).clicked() {
+                        let next = !snap.launch_at_login;
+                        match HostConfig::set_windows_autostart(next) {
+                            Ok(()) => {
+                                let mut st = self.shared.lock().unwrap();
+                                st.launch_at_login = next;
+                                save_host_config(&st);
+                            }
+                            Err(err) => {
+                                self.shared
+                                    .lock()
+                                    .unwrap()
+                                    .push_log(format!("Startup toggle error: {err}"));
+                            }
+                        }
+                    }
+                });
+            });
+
+            ui.add_space(8.0);
+            hairline_separator(ui);
+            ui.add_space(8.0);
+
+            // Row 3: All buttons Reset defaults
+            ui.horizontal(|ui| {
+                let label = if snap.custom_keys.is_empty() {
+                    "All buttons".to_string()
+                } else {
+                    format!("All buttons ({} custom)", snap.custom_keys.len())
+                };
+                ui.label(egui::RichText::new(label).size(12.5).color(TEXT_PRIMARY));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(outlined_button("Reset defaults").min_size(egui::vec2(108.0, 28.0)))
+                        .clicked()
+                    {
+                        self.selected_btn = None;
+                        let mut st = self.shared.lock().unwrap();
+                        st.custom_keys.clear();
+                        st.custom_keys_dirty = true;
+                        save_host_config(&st);
+                        st.push_log("Reset button keymap overrides".to_string());
+                    }
+                });
+            });
+        });
+    }
+
+    fn show_settings_window(&mut self, ctx: &egui::Context, snap: &FrameSnapshot) {
+        let mut open = self.show_settings;
+        egui::Window::new("Settings")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_width(520.0)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let update_snap = self.update_state.lock().unwrap().clone();
+                    ui.horizontal(|ui| {
+                        section_heading(ui, "Updates");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(
                                 egui::RichText::new(format!(
-                                    "{} rejected packets — re-scan QR if host restarted",
-                                    snap.decrypt_errs
+                                    "{} ({})",
+                                    env!("CARGO_PKG_VERSION"),
+                                    updater::current_short_sha()
                                 ))
-                                .size(12.0)
-                                .color(POKE_RED),
+                                .monospace()
+                                .size(11.0)
+                                .color(TEXT_SECONDARY),
                             );
-                            if ui.add(egui::Button::new("Dismiss").corner_radius(6.0)).clicked() {
+                        });
+                    });
+                    ui.add_space(6.0);
+                    match &update_snap {
+                        updater::UpdateState::Idle => {
+                            ui.label(egui::RichText::new("Ready to check GitHub releases").size(12.0).color(TEXT_SECONDARY));
+                        }
+                        updater::UpdateState::Checking => status_dot_label(ui, "Checking updates...", AMBER),
+                        updater::UpdateState::UpToDate(msg) => status_dot_label(ui, msg, STATUS_GREEN),
+                        updater::UpdateState::Available { label, .. } => {
+                            status_dot_label(ui, &format!("Available: {label}"), AMBER);
+                        }
+                        updater::UpdateState::Installing => status_dot_label(ui, "Installing...", AMBER),
+                        updater::UpdateState::Done(msg) => status_dot_label(ui, msg, STATUS_GREEN),
+                        updater::UpdateState::Error(msg) => {
+                            ui.label(egui::RichText::new(msg).size(12.0).color(POKE_RED));
+                        }
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let busy = matches!(
+                            update_snap,
+                            updater::UpdateState::Checking | updater::UpdateState::Installing
+                        );
+                        if ui.add_enabled(!busy, outlined_button("Check updates")).clicked() {
+                            updater::check_for_updates(
+                                Arc::clone(&self.update_state),
+                                Arc::clone(&self.shared),
+                            );
+                        }
+                        if let updater::UpdateState::Available { url, .. } = update_snap {
+                            let install_btn = egui::Button::new(
+                                egui::RichText::new("Install").color(egui::Color32::WHITE),
+                            )
+                            .fill(POKE_RED)
+                            .corner_radius(8.0);
+                            if ui.add(install_btn).clicked() {
+                                updater::install_update(
+                                    url,
+                                    Arc::clone(&self.update_state),
+                                    Arc::clone(&self.shared),
+                                );
+                            }
+                        }
+                    });
+
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.add_space(8.0);
+
+                    section_heading(ui, "Window & Network");
+                    ui.add_space(6.0);
+                    if ui.checkbox(&mut self.always_on_top, "Keep window on top").changed() {
+                        let lvl = if self.always_on_top {
+                            egui::WindowLevel::AlwaysOnTop
+                        } else {
+                            egui::WindowLevel::Normal
+                        };
+                        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(lvl));
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let copied_active = self.copied_until.is_some_and(|t| t > Instant::now());
+                        if ui
+                            .add(outlined_button(if copied_active { "Copied" } else { "Copy URI" }))
+                            .clicked()
+                        {
+                            ctx.copy_text(snap.uri.clone());
+                            self.copied_until = Some(Instant::now() + Duration::from_secs(2));
+                        }
+                        if ui.add(outlined_button("Refresh IP")).clicked() {
+                            self.shared.lock().unwrap().refresh_lan_ip();
+                        }
+                        if snap.peer.is_some()
+                            && ui
+                                .add(outlined_button(if self.force_pair_hero {
+                                    "Show controller"
+                                } else {
+                                    "Show large QR"
+                                }))
+                                .clicked()
+                        {
+                            self.force_pair_hero = !self.force_pair_hero;
+                        }
+                    });
+                    ui.add_space(6.0);
+                    let kb = snap.bytes_rx as f64 / 1024.0;
+                    render_kv_row(ui, "Network", &format!("{}:{}", snap.lan_ip, snap.port));
+                    if let Some(peer) = snap.peer.as_deref() {
+                        let peer_txt = match snap.peer_port {
+                            Some(p) => format!("{peer}:{p}"),
+                            None => peer.to_string(),
+                        };
+                        render_kv_row(ui, "Peer", &peer_txt);
+                    }
+                    render_kv_row(ui, "Traffic", &format!("{} pkts ({kb:.0} KB)", snap.pkt_count));
+                    if snap.last_buttons != 0 {
+                        ui.add_space(6.0);
+                        render_button_pills(ui, snap.last_buttons);
+                    }
+
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.add_space(8.0);
+
+                    section_heading(ui, "Trusted devices");
+                    ui.add_space(6.0);
+                    if snap.trusted_devices.is_empty() {
+                        ui.label(egui::RichText::new("No paired devices saved.").size(12.0).color(TEXT_SECONDARY));
+                    } else {
+                        for dev in &snap.trusted_devices {
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(dev).monospace().size(12.0).color(TEXT_PRIMARY));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.button("Revoke").clicked() {
+                                        crate::network::send_disconnect_notice(&self.shared);
+                                        let mut st = self.shared.lock().unwrap();
+                                        st.trusted_devices.retain(|d| d != dev);
+                                        st.saved_peer_ip.clear();
+                                        st.saved_device_name.clear();
+                                        st.disconnect_session("Revoked paired device");
+                                        save_host_config(&st);
+                                    }
+                                });
+                            });
+                        }
+                    }
+
+                    if snap.decrypt_errs > 0 {
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!("{} rejected packets", snap.decrypt_errs))
+                                    .color(POKE_RED),
+                            );
+                            if ui.button("Dismiss").clicked() {
                                 let mut st = self.shared.lock().unwrap();
                                 st.decrypt_errors = 0;
                                 st.unpaired_warned = false;
                             }
                         });
-                    });
-            }
-        });
-
-        ui.add_space(16.0);
-
-        // 3. Live input telemetry
-        card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                section_heading(ui, "Live input");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(format!("0x{:08X}", snap.last_buttons))
-                            .monospace()
-                            .size(11.5)
-                            .color(TEXT_MUTED),
-                    );
-                });
-            });
-            ui.add_space(10.0);
-            draw_visual_controller(ui, snap.last_buttons, snap.last_gamepad);
-            ui.add_space(8.0);
-            render_button_pills(ui, snap.last_buttons);
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                let ls = format!(
-                    "L {:.0}%, {:.0}%",
-                    snap.last_gamepad.left_stick_x as f32 / 327.67,
-                    snap.last_gamepad.left_stick_y as f32 / 327.67
-                );
-                let touch = if snap.mouse_active {
-                    format!("Touch {:+},{:+}", snap.mouse_dx, snap.mouse_dy)
-                } else {
-                    "Touch idle".to_string()
-                };
-                keycap(ui, &ls);
-                keycap(ui, &touch);
-            });
-        });
-
-        ui.add_space(16.0);
-
-        // 4. Dedicated logs section
-        card_frame().show(ui, |ui| {
-            let filtered: Vec<&String> = snap
-                .logs
-                .iter()
-                .rev()
-                .filter(|l| {
-                    if !self.log_errors_only {
-                        return true;
                     }
-                    let low = l.to_ascii_lowercase();
-                    low.contains("err")
-                        || low.contains("fail")
-                        || low.contains("warn")
-                        || low.contains("disconnect")
-                        || low.contains("timeout")
-                        || low.contains("unpaired")
-                })
-                .collect();
-            ui.horizontal(|ui| {
-                section_heading(ui, "Activity log");
-                ui.label(
-                    egui::RichText::new(format!("({})", filtered.len()))
-                        .monospace()
-                        .size(12.0)
-                        .color(TEXT_MUTED),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new("Clear").corner_radius(6.0)).clicked() {
-                        self.shared.lock().unwrap().logs.clear();
-                    }
-                    let copied_logs = self
-                        .logs_copied_until
-                        .is_some_and(|t| t > std::time::Instant::now());
-                    if ui
-                        .add(egui::Button::new(if copied_logs { "Copied" } else { "Copy" }).corner_radius(6.0))
-                        .clicked()
-                    {
-                        ctx.copy_text(snap.logs.join("\n"));
-                        self.logs_copied_until = Some(
-                            std::time::Instant::now() + Duration::from_secs(2),
-                        );
-                    }
-                    let flt_lbl = if self.log_errors_only { "Errors" } else { "All" };
-                    if ui.selectable_label(self.log_errors_only, flt_lbl).clicked() {
-                        self.log_errors_only = !self.log_errors_only;
-                    }
-                });
-            });
-            ui.add_space(10.0);
-            egui::Frame::NONE
-                .fill(CARD_INSET)
-                .stroke(egui::Stroke::new(1.0_f32, CARD_BORDER))
-                .corner_radius(8.0)
-                .inner_margin(12.0)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    egui::ScrollArea::vertical()
-                        .min_scrolled_height(112.0)
-                        .max_height(152.0)
-                        .show(ui, |ui| {
-                            if filtered.is_empty() {
-                                ui.label(
-                                    egui::RichText::new("Empty")
-                                        .monospace()
-                                        .size(11.5)
-                                        .color(TEXT_MUTED),
-                                );
-                            } else {
-                                for line in filtered {
-                                    let col = log_line_color(line);
-                                    ui.label(
-                                        egui::RichText::new(line)
-                                            .monospace()
-                                            .size(11.5)
-                                            .color(col),
-                                    );
-                                }
+
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.add_space(8.0);
+
+                    let filtered: Vec<&String> = snap
+                        .logs
+                        .iter()
+                        .rev()
+                        .filter(|l| {
+                            if !self.log_errors_only {
+                                return true;
+                            }
+                            let low = l.to_ascii_lowercase();
+                            low.contains("err")
+                                || low.contains("fail")
+                                || low.contains("warn")
+                                || low.contains("disconnect")
+                                || low.contains("timeout")
+                                || low.contains("unpaired")
+                        })
+                        .collect();
+                    ui.horizontal(|ui| {
+                        section_heading(ui, &format!("Logs ({})", filtered.len()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Clear").clicked() {
+                                self.shared.lock().unwrap().logs.clear();
+                            }
+                            let copied_logs = self.logs_copied_until.is_some_and(|t| t > Instant::now());
+                            if ui.button(if copied_logs { "Copied" } else { "Copy" }).clicked() {
+                                ctx.copy_text(snap.logs.join("\n"));
+                                self.logs_copied_until = Some(Instant::now() + Duration::from_secs(2));
+                            }
+                            let flt_lbl = if self.log_errors_only { "Errors" } else { "All" };
+                            if ui.selectable_label(self.log_errors_only, flt_lbl).clicked() {
+                                self.log_errors_only = !self.log_errors_only;
                             }
                         });
+                    });
+                    ui.add_space(6.0);
+                    egui::Frame::NONE
+                        .fill(CARD_INSET)
+                        .corner_radius(8.0)
+                        .inner_margin(10.0)
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
+                                if filtered.is_empty() {
+                                    ui.label(egui::RichText::new("Empty").monospace().size(11.5).color(TEXT_SECONDARY));
+                                } else {
+                                    for line in filtered {
+                                        let col = log_line_color(line);
+                                        ui.label(egui::RichText::new(line).monospace().size(11.5).color(col));
+                                    }
+                                }
+                            });
+                        });
                 });
-        });
+            });
+        self.show_settings = open;
     }
 }
 
 fn main() -> eframe::Result<()> {
     updater::cleanup_old_exe();
     let shared = Arc::new(Mutex::new(SharedHostState::new(47890)));
+    let keep_awake_init;
     {
         let cfg = HostConfig::load();
+        keep_awake_init = cfg.keep_awake;
         let mut st = shared.lock().unwrap();
         st.injection_enabled = cfg.injection_enabled;
         st.launch_at_login = cfg.launch_at_login;
+        st.keep_awake = cfg.keep_awake;
+        st.custom_keys = parse_custom_keys(&cfg.custom_keys);
+        st.custom_keys_dirty = !st.custom_keys.is_empty();
         st.trusted_devices = cfg.trusted_devices;
         st.saved_peer_ip = cfg.last_peer_ip.clone();
         st.saved_device_name = cfg.last_device_name.clone();
@@ -931,11 +1096,12 @@ fn main() -> eframe::Result<()> {
             st.keymap_profile = prof;
         }
     }
+    win_sys::set_keep_awake(keep_awake_init);
     start_servers(Arc::clone(&shared));
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([920.0, 620.0])
-        .with_min_inner_size([380.0, 480.0])
+        .with_min_inner_size([440.0, 520.0])
         .with_resizable(true);
     if let Some(icon) = load_app_icon() {
         viewport = viewport.with_icon(Arc::new(icon));
@@ -949,7 +1115,7 @@ fn main() -> eframe::Result<()> {
         "PokePad Host",
         options,
         Box::new(move |cc| {
-            let mut visuals = egui::Visuals::dark();
+            let mut visuals = egui::Visuals::light();
             visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(8);
             visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(8);
             visuals.widgets.active.corner_radius = egui::CornerRadius::same(8);

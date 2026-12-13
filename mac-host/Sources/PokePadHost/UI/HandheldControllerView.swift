@@ -30,74 +30,60 @@ enum MapperTarget: Equatable {
 }
 
 struct HandheldControllerView: View {
-    enum Mode {
-        case live(mask: UInt32, gamepad: GamepadState)
-        case mapper(keyMap: KeyMapProfile, selected: MapperTarget?, onSelect: (MapperTarget) -> Void)
-    }
+    let mask: UInt32
+    let gamepad: GamepadState
+    var keyMap: KeyMapProfile? = nil
+    var selected: MapperTarget? = nil
+    var onSelect: ((MapperTarget) -> Void)? = nil
 
-    let mode: Mode
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private func isButtonActive(_ btn: GamepadButton, effectiveMask: UInt32) -> Bool {
-        switch mode {
-        case .live:
-            return (effectiveMask & btn.bitMask) != 0
-        case .mapper(_, let selected, _):
-            return selected == .button(btn)
-        }
+    private var effectiveMask: UInt32 {
+        var eff = mask
+        if gamepad.leftTrigger > 64 { eff |= GamepadButton.zl.bitMask }
+        if gamepad.rightTrigger > 64 { eff |= GamepadButton.zr.bitMask }
+        return eff
     }
 
-    private func glyph(for btn: GamepadButton, defaultText: String, keyMap: KeyMapProfile?) -> String {
-        guard let keyMap, let code = keyMap.bindings[btn.rawValue] else { return defaultText }
-        return KeyMapProfile.keyGlyph(for: code).short
+    private func isButtonHighlighted(_ btn: GamepadButton) -> Bool {
+        (effectiveMask & btn.bitMask) != 0 || selected == .button(btn)
     }
 
-    private func selectTarget(_ target: MapperTarget) {
-        if case .mapper(_, _, let onSelect) = mode {
-            onSelect(target)
+    private func displayText(for btn: GamepadButton, defaultText: String) -> String {
+        if selected != nil, let keyMap, let code = keyMap.bindings[btn.rawValue] {
+            return KeyMapProfile.keyGlyph(for: code).short
         }
+        return defaultText
+    }
+
+    private func tap(_ target: MapperTarget) {
+        onSelect?(target)
     }
 
     var body: some View {
-        let (effMask, gp, keyMap, selected): (UInt32, GamepadState, KeyMapProfile?, MapperTarget?) = {
-            switch mode {
-            case .live(let m, let g):
-                var eff = m
-                if g.leftTrigger > 64 { eff |= GamepadButton.zl.bitMask }
-                if g.rightTrigger > 64 { eff |= GamepadButton.zr.bitMask }
-                return (eff, g, nil, nil)
-            case .mapper(let km, let sel, _):
-                return (0, GamepadState(), km, sel)
-            }
-        }()
-
-        let interactive: Bool = {
-            if case .mapper = mode { return true }
-            return false
-        }()
+        let interactive = onSelect != nil
+        let eff = effectiveMask
 
         VStack(spacing: 12) {
-            // Shoulder row: ZL, L ... R, ZR
             HStack {
-                shoulderPill(.zl, label: glyph(for: .zl, defaultText: "ZL", keyMap: keyMap), active: isButtonActive(.zl, effectiveMask: effMask), interactive: interactive)
+                shoulderPill(.zl, label: displayText(for: .zl, defaultText: "ZL"), active: isButtonHighlighted(.zl), interactive: interactive)
                     .offset(y: -4)
-                shoulderPill(.l, label: glyph(for: .l, defaultText: "L", keyMap: keyMap), active: isButtonActive(.l, effectiveMask: effMask), interactive: interactive)
+                shoulderPill(.l, label: displayText(for: .l, defaultText: "L"), active: isButtonHighlighted(.l), interactive: interactive)
                     .offset(y: 4)
                 Spacer().frame(width: 48)
-                shoulderPill(.r, label: glyph(for: .r, defaultText: "R", keyMap: keyMap), active: isButtonActive(.r, effectiveMask: effMask), interactive: interactive)
+                shoulderPill(.r, label: displayText(for: .r, defaultText: "R"), active: isButtonHighlighted(.r), interactive: interactive)
                     .offset(y: 4)
-                shoulderPill(.zr, label: glyph(for: .zr, defaultText: "ZR", keyMap: keyMap), active: isButtonActive(.zr, effectiveMask: effMask), interactive: interactive)
+                shoulderPill(.zr, label: displayText(for: .zr, defaultText: "ZR"), active: isButtonHighlighted(.zr), interactive: interactive)
                     .offset(y: -4)
             }
             .frame(maxWidth: 380)
 
-            // Main indigo handheld shell
             ZStack {
                 RoundedRectangle(cornerRadius: 96, style: .continuous)
                     .fill(PokeTheme.shell)
 
                 HStack(spacing: 0) {
-                    dpadView(effMask: effMask, interactive: interactive)
+                    dpadView(interactive: interactive)
                         .frame(width: 96, height: 96)
                         .padding(.leading, 32)
 
@@ -105,26 +91,26 @@ struct HandheldControllerView: View {
 
                     VStack(spacing: 22) {
                         HStack(spacing: 10) {
-                            centerPill(.select, label: glyph(for: .select, defaultText: "SELECT", keyMap: keyMap), active: isButtonActive(.select, effectiveMask: effMask), interactive: interactive)
-                            centerPill(.start, label: glyph(for: .start, defaultText: "START", keyMap: keyMap), active: isButtonActive(.start, effectiveMask: effMask), interactive: interactive)
+                            centerPill(.select, label: displayText(for: .select, defaultText: "SELECT"), active: isButtonHighlighted(.select), interactive: interactive)
+                            centerPill(.start, label: displayText(for: .start, defaultText: "START"), active: isButtonHighlighted(.start), interactive: interactive)
                         }
 
                         HStack(spacing: 38) {
                             stickWell(
                                 title: "Left Stick",
-                                sx: gp.leftStickX,
-                                sy: gp.leftStickY,
-                                pressed: isButtonActive(.l3, effectiveMask: effMask) || isLeftStickDirSelected(selected),
+                                sx: gamepad.leftStickX,
+                                sy: gamepad.leftStickY,
+                                pressed: isButtonHighlighted(.l3) || isLeftStickDirSelected,
                                 interactive: interactive,
-                                onTap: { selectTarget(.button(.l3)) }
+                                onTap: { tap(.button(.l3)) }
                             )
                             stickWell(
                                 title: "Right Stick",
-                                sx: gp.rightStickX,
-                                sy: gp.rightStickY,
-                                pressed: isButtonActive(.r3, effectiveMask: effMask) || isRightStickDirSelected(selected),
+                                sx: gamepad.rightStickX,
+                                sy: gamepad.rightStickY,
+                                pressed: isButtonHighlighted(.r3) || isRightStickDirSelected,
                                 interactive: interactive,
-                                onTap: { selectTarget(.button(.r3)) }
+                                onTap: { tap(.button(.r3)) }
                             )
                         }
                     }
@@ -132,24 +118,24 @@ struct HandheldControllerView: View {
 
                     Spacer()
 
-                    faceDiamond(effMask: effMask, keyMap: keyMap, interactive: interactive)
+                    faceDiamond(interactive: interactive)
                         .frame(width: 108, height: 108)
                         .padding(.trailing, 32)
                 }
             }
             .frame(maxWidth: 454, minHeight: 196, maxHeight: 196)
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: effMask)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: eff)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: selected)
     }
 
-    private func isLeftStickDirSelected(_ sel: MapperTarget?) -> Bool {
-        if case .leftStickDirection = sel { return true }
+    private var isLeftStickDirSelected: Bool {
+        if case .leftStickDirection = selected { return true }
         return false
     }
 
-    private func isRightStickDirSelected(_ sel: MapperTarget?) -> Bool {
-        if case .rightStickDirection = sel { return true }
+    private var isRightStickDirSelected: Bool {
+        if case .rightStickDirection = selected { return true }
         return false
     }
 
@@ -164,7 +150,7 @@ struct HandheldControllerView: View {
             .accessibilityLabel("\(btn.label) button")
 
         if interactive {
-            Button { selectTarget(.button(btn)) } label: { view }
+            Button { tap(.button(btn)) } label: { view }
                 .buttonStyle(.plain)
         } else {
             view
@@ -182,7 +168,7 @@ struct HandheldControllerView: View {
             .accessibilityLabel("\(btn.label) button")
 
         if interactive {
-            Button { selectTarget(.button(btn)) } label: { view }
+            Button { tap(.button(btn)) } label: { view }
                 .buttonStyle(.plain)
         } else {
             view
@@ -190,28 +176,22 @@ struct HandheldControllerView: View {
     }
 
     @ViewBuilder
-    private func dpadView(effMask: UInt32, interactive: Bool) -> some View {
-        let upOn = isButtonActive(.dpadUp, effectiveMask: effMask)
-        let downOn = isButtonActive(.dpadDown, effectiveMask: effMask)
-        let leftOn = isButtonActive(.dpadLeft, effectiveMask: effMask)
-        let rightOn = isButtonActive(.dpadRight, effectiveMask: effMask)
-
+    private func dpadView(interactive: Bool) -> some View {
         ZStack {
-            // Core cross block
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(Color.white)
                 .frame(width: 28, height: 28)
 
-            dpadArm(btn: .dpadUp, active: upOn, interactive: interactive)
+            dpadArm(btn: .dpadUp, active: isButtonHighlighted(.dpadUp), interactive: interactive)
                 .frame(width: 28, height: 30)
                 .offset(y: -26)
-            dpadArm(btn: .dpadDown, active: downOn, interactive: interactive)
+            dpadArm(btn: .dpadDown, active: isButtonHighlighted(.dpadDown), interactive: interactive)
                 .frame(width: 28, height: 30)
                 .offset(y: 26)
-            dpadArm(btn: .dpadLeft, active: leftOn, interactive: interactive)
+            dpadArm(btn: .dpadLeft, active: isButtonHighlighted(.dpadLeft), interactive: interactive)
                 .frame(width: 30, height: 28)
                 .offset(x: -26)
-            dpadArm(btn: .dpadRight, active: rightOn, interactive: interactive)
+            dpadArm(btn: .dpadRight, active: isButtonHighlighted(.dpadRight), interactive: interactive)
                 .frame(width: 30, height: 28)
                 .offset(x: 26)
         }
@@ -223,7 +203,7 @@ struct HandheldControllerView: View {
             .fill(active ? PokeTheme.action : Color.white)
             .accessibilityLabel(btn.label)
         if interactive {
-            Button { selectTarget(.button(btn)) } label: { shape }
+            Button { tap(.button(btn)) } label: { shape }
                 .buttonStyle(.plain)
         } else {
             shape
@@ -264,15 +244,15 @@ struct HandheldControllerView: View {
     }
 
     @ViewBuilder
-    private func faceDiamond(effMask: UInt32, keyMap: KeyMapProfile?, interactive: Bool) -> some View {
+    private func faceDiamond(interactive: Bool) -> some View {
         ZStack {
-            faceCircle(.x, label: glyph(for: .x, defaultText: "X", keyMap: keyMap), active: isButtonActive(.x, effectiveMask: effMask), interactive: interactive)
+            faceCircle(.x, label: displayText(for: .x, defaultText: "X"), active: isButtonHighlighted(.x), interactive: interactive)
                 .offset(y: -31)
-            faceCircle(.y, label: glyph(for: .y, defaultText: "Y", keyMap: keyMap), active: isButtonActive(.y, effectiveMask: effMask), interactive: interactive)
+            faceCircle(.y, label: displayText(for: .y, defaultText: "Y"), active: isButtonHighlighted(.y), interactive: interactive)
                 .offset(x: -31)
-            faceCircle(.b, label: glyph(for: .b, defaultText: "B", keyMap: keyMap), active: isButtonActive(.b, effectiveMask: effMask), interactive: interactive)
+            faceCircle(.b, label: displayText(for: .b, defaultText: "B"), active: isButtonHighlighted(.b), interactive: interactive)
                 .offset(y: 31)
-            faceCircle(.a, label: glyph(for: .a, defaultText: "A", keyMap: keyMap), active: isButtonActive(.a, effectiveMask: effMask), interactive: interactive)
+            faceCircle(.a, label: displayText(for: .a, defaultText: "A"), active: isButtonHighlighted(.a), interactive: interactive)
                 .offset(x: 31)
         }
     }
@@ -290,7 +270,7 @@ struct HandheldControllerView: View {
         .accessibilityLabel("\(btn.label) button")
 
         if interactive {
-            Button { selectTarget(.button(btn)) } label: { view }
+            Button { tap(.button(btn)) } label: { view }
                 .buttonStyle(.plain)
         } else {
             view

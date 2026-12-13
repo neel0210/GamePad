@@ -8,25 +8,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.rounded.SportsEsports
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -34,10 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -50,7 +31,6 @@ import com.pokepad.remote.discovery.QrScannerScreen
 import com.pokepad.remote.discovery.TransportType
 import com.pokepad.remote.service.ConnectionState
 import com.pokepad.remote.ui.AboutScreen
-import com.pokepad.remote.update.UpdateState
 import com.pokepad.remote.ui.HomeScreen
 import com.pokepad.remote.ui.MainViewModel
 import com.pokepad.remote.ui.NavRoute
@@ -97,18 +77,11 @@ fun PokePadApp(viewModel: MainViewModel = hiltViewModel()) {
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
     val connState by viewModel.connectionState.collectAsState()
-    val updateState by viewModel.updateState.collectAsState()
     var pendingOpenRemote by remember { mutableStateOf(false) }
     var sawConnecting by remember { mutableStateOf(false) }
 
     LaunchedEffect(connState, currentRoute, pendingOpenRemote) {
-        if (currentRoute == NavRoute.Remote.route && connState != ConnectionState.CONNECTED) {
-            pendingOpenRemote = false
-            sawConnecting = false
-            if (!navController.popBackStack(NavRoute.Home.route, inclusive = false)) {
-                navController.navigate(NavRoute.Home.route) { launchSingleTop = true }
-            }
-        } else if (pendingOpenRemote) {
+        if (pendingOpenRemote) {
             when (connState) {
                 ConnectionState.CONNECTED -> {
                     pendingOpenRemote = false
@@ -132,63 +105,8 @@ fun PokePadApp(viewModel: MainViewModel = hiltViewModel()) {
         }
     }
 
-    val topTabs = buildList {
-        add(NavRoute.Home to Icons.Default.Home)
-        if (connState == ConnectionState.CONNECTED) {
-            add(NavRoute.Remote to Icons.Rounded.SportsEsports)
-        }
-        add(NavRoute.Settings to Icons.Default.Settings)
-        add(NavRoute.About to Icons.Default.Info)
-    }
-
-    val showBottomBar = currentRoute != NavRoute.Remote.route &&
-        currentRoute != NavRoute.QrScanner.route &&
-        currentRoute?.startsWith("pairing") != true
-
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            if (showBottomBar) {
-                Column {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                        topTabs.forEach { (tab, icon) ->
-                            NavigationBarItem(
-                                selected = currentRoute == tab.route,
-                                onClick = {
-                                    navController.navigate(tab.route) {
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    selectedTextColor = MaterialTheme.colorScheme.secondary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                icon = {
-                                    Box {
-                                        Icon(icon, contentDescription = tab.label)
-                                        if (tab == NavRoute.About && updateState is UpdateState.Available) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(8.dp)
-                                                    .align(Alignment.TopEnd)
-                                                    .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.error)
-                                            )
-                                        }
-                                    }
-                                },
-                                label = { Text(tab.label, maxLines = 1) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         NavHost(
             navController = navController,
@@ -208,7 +126,7 @@ fun PokePadApp(viewModel: MainViewModel = hiltViewModel()) {
                             sawConnecting = false
                         }
                     },
-                    onOpenHelp = { navController.navigate(NavRoute.Troubleshooting.route) }
+                    onOpenHelp = { navController.navigate(NavRoute.About.route) }
                 )
             }
             composable(NavRoute.QrScanner.route) {
@@ -249,19 +167,17 @@ fun PokePadApp(viewModel: MainViewModel = hiltViewModel()) {
             ) { entry ->
                 PairingScreen(
                     viewModel = viewModel,
-                    hostName = entry.arguments?.getString("hostName") ?: "Mac",
+                    hostName = entry.arguments?.getString("hostName") ?: "Host",
                     address = entry.arguments?.getString("address") ?: "",
                     port = entry.arguments?.getInt("port") ?: 47890,
                     onDone = { navController.popBackStack() }
                 )
             }
             composable(NavRoute.Remote.route) {
-                if (connState == ConnectionState.CONNECTED) {
-                    RemoteViewScreen(
-                        viewModel = viewModel,
-                        onExit = { navController.popBackStack() }
-                    )
-                }
+                RemoteViewScreen(
+                    viewModel = viewModel,
+                    onExit = { navController.popBackStack() }
+                )
             }
             composable(NavRoute.Settings.route) { SettingsScreen(viewModel) }
             composable(NavRoute.About.route) {

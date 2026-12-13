@@ -1,359 +1,278 @@
 package com.pokepad.remote.ui
 
-import android.os.Build
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.pokepad.remote.data.RemoteTheme
-import com.pokepad.remote.gamepad.ConsoleLayoutType
-import com.pokepad.remote.gamepad.ControlElementId
-import com.pokepad.remote.gamepad.GamepadOverlay
-import com.pokepad.remote.gamepad.PokemonProfileCatalog
 import com.pokepad.remote.ui.theme.PokePalette
-import com.pokepad.remote.ui.theme.RayquazaPalette
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import com.pokepad.remote.update.UpdateState
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(viewModel: MainViewModel) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(vertical = 8.dp)
+    ) {
+        SettingsBottomSheetContent(viewModel = viewModel)
+    }
+}
+
+@Composable
+fun SettingsBottomSheetContent(
+    viewModel: MainViewModel,
+    onDone: (() -> Unit)? = null,
+    onOpenHelpAndAbout: (() -> Unit)? = null
+) {
     val settings by viewModel.settings.collectAsState()
     val profile by viewModel.controllerProfile.collectAsState()
-    val activeProfile by viewModel.activePokemonProfile.collectAsState()
-    val savedPresets by viewModel.savedPresets.collectAsState()
-    var selectedControl by remember { mutableStateOf<ControlElementId?>(null) }
-    var showSavePresetDialog by remember { mutableStateOf(false) }
-    var presetNameInput by remember { mutableStateOf("") }
-    var confirmResetLayout by remember { mutableStateOf(false) }
+    val updateState by viewModel.updateState.collectAsState()
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val wide = maxWidth >= 640.dp
-        val scroll = rememberScrollState()
+    var expandedSection by remember { mutableStateOf<String?>(null) }
+    var showClipboardDialog by remember { mutableStateOf(false) }
+    var clipboardInput by remember { mutableStateOf("") }
 
-        @Composable
-        fun displayAndBehaviorCard() {
-            SectionCard {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Behavior", style = MaterialTheme.typography.titleSmall)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Disable vibration")
-                        Switch(checked = settings.vibrationDisabled, onCheckedChange = viewModel::setVibrationDisabled)
-                    }
-                    if (!settings.vibrationDisabled) {
-                        Text("Vibration strength: ${(settings.hapticStrength * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
-                        Slider(
-                            value = settings.hapticStrength,
-                            onValueChange = { viewModel.setHapticStrength(it) },
-                            valueRange = 0f..1f
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Keep screen on")
-                        Switch(checked = settings.keepScreenOn, onCheckedChange = viewModel::setKeepScreenOn)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Fullscreen")
-                        Switch(checked = settings.immersiveFullscreen, onCheckedChange = viewModel::setImmersiveFullscreen)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Show FPS")
-                        Switch(checked = settings.showFpsBadge, onCheckedChange = viewModel::setShowFpsBadge)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Auto-reconnect")
-                        Switch(checked = settings.autoReconnect, onCheckedChange = viewModel::setAutoReconnect)
-                    }
-                    Text("Theme", style = MaterialTheme.typography.titleSmall)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        RemoteTheme.entries.forEach { t ->
-                            FilterChip(
-                                selected = settings.remoteTheme == t,
-                                onClick = { viewModel.setRemoteTheme(t) },
-                                label = { Text(t.label, maxLines = 1) }
-                            )
-                        }
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Dynamic color")
-                            Switch(checked = settings.dynamicColor, onCheckedChange = viewModel::setDynamicColor)
-                        }
-                    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "Settings",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (onDone != null) {
+                TextButton(onClick = onDone) {
+                    Text(
+                        "Done",
+                        color = PokePalette.PokeRed,
+                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleSmall
+                    )
                 }
             }
         }
 
-        @Composable
-        fun layoutAndProfileCard() {
-            SectionCard {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Layout", style = MaterialTheme.typography.titleSmall)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        val shortNames = mapOf(
-                            ConsoleLayoutType.GB_GBC to "GB / GBC",
-                            ConsoleLayoutType.GBA to "GBA",
-                            ConsoleLayoutType.NDS to "NDS / 3DS",
-                            ConsoleLayoutType.SWITCH to "Switch"
-                        )
-                        ConsoleLayoutType.entries.forEach { layout ->
-                            FilterChip(
-                                selected = profile.consoleType == layout,
-                                onClick = { viewModel.setConsoleLayout(layout) },
-                                label = { Text(shortNames[layout] ?: layout.name, maxLines = 1) }
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Left-handed")
-                        Switch(checked = profile.leftHanded, onCheckedChange = viewModel::setLeftHanded)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Mirrored")
-                        Switch(checked = profile.mirrored, onCheckedChange = viewModel::setMirrored)
-                    }
-
-                    Text("Dead zone: ${(profile.deadZone * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
-                    Slider(
-                        value = profile.deadZone,
-                        onValueChange = viewModel::setDeadZone,
-                        valueRange = 0.05f..0.40f
-                    )
-                    Text("Stick sensitivity: ${"%.2f".format(settings.stickSensitivity)}x", style = MaterialTheme.typography.bodySmall)
-                    Slider(
-                        value = settings.stickSensitivity,
-                        onValueChange = viewModel::setStickSensitivity,
-                        valueRange = 0.5f..2.0f
-                    )
-
-                    Text("Game profile", style = MaterialTheme.typography.titleSmall)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        PokemonProfileCatalog.allProfiles.forEach { gp ->
-                            FilterChip(
-                                selected = activeProfile?.id == gp.id,
-                                onClick = { viewModel.selectPokemonGame(gp.title) },
-                                label = { Text(gp.title, maxLines = 1) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        @Composable
-        fun layoutEditorBlock() {
-            Text("Button positions", style = MaterialTheme.typography.titleSmall)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(220.dp)
-                    .background(
-                        if (settings.remoteTheme == RemoteTheme.RAYQUAZA) RayquazaPalette.BgDeep else PokePalette.BgDeep,
-                        RoundedCornerShape(12.dp)
-                    )
-                    .border(
-                        1.dp,
-                        if (settings.remoteTheme == RemoteTheme.RAYQUAZA) RayquazaPalette.CardBorder else PokePalette.CardBorder,
-                        RoundedCornerShape(12.dp)
-                    )
+        Spacer(Modifier.height(10.dp))
+        SheetSectionTitle("Feel")
+        SheetValueRow(
+            label = "Vibration",
+            value = if (settings.vibrationDisabled) "Off" else "${(settings.hapticStrength * 100).roundToInt()}%",
+            onClick = { expandedSection = if (expandedSection == "vib") null else "vib" }
+        )
+        if (expandedSection == "vib") {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                GamepadOverlay(
-                    profile = profile,
-                    macroEngine = viewModel.macroEngine,
-                    activeGameProfile = activeProfile,
-                    remoteTheme = settings.remoteTheme,
-                    editMode = true,
-                    onPlacementMoved = viewModel::moveControlPlacement,
-                    onControlSelected = { selectedControl = it }
+                Switch(
+                    checked = !settings.vibrationDisabled,
+                    onCheckedChange = { viewModel.setVibrationDisabled(!it) }
+                )
+                Slider(
+                    value = settings.hapticStrength,
+                    onValueChange = viewModel::setHapticStrength,
+                    enabled = !settings.vibrationDisabled,
+                    valueRange = 0f..1f,
+                    modifier = Modifier.weight(1f)
                 )
             }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-            selectedControl?.let { id ->
-                val current = profile.placements.firstOrNull { it.id == id }
-                if (current != null) {
-                    Text(
-                        "${id.label} · Scale ${"%.1f".format(current.scale)} · Opacity ${(current.opacity * 100).toInt()}%",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Slider(
-                        value = current.scale,
-                        onValueChange = { viewModel.updateControlScaleAndOpacity(id, it, current.opacity) },
-                        valueRange = 0.6f..1.6f
-                    )
-                    Slider(
-                        value = current.opacity,
-                        onValueChange = { viewModel.updateControlScaleAndOpacity(id, current.scale, it) },
-                        valueRange = 0.2f..1.0f
-                    )
+        SheetValueRow(
+            label = "Stick dead zone",
+            value = "${(settings.stickDeadzone * 100).roundToInt()}%",
+            onClick = { expandedSection = if (expandedSection == "dz") null else "dz" }
+        )
+        if (expandedSection == "dz") {
+            Slider(
+                value = settings.stickDeadzone,
+                onValueChange = {
+                    viewModel.setStickDeadzone(it)
+                    viewModel.setDeadZone(it)
+                },
+                valueRange = 0.05f..0.35f,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+
+        SheetValueRow(
+            label = "Stick sensitivity",
+            value = "${"%.1f".format(settings.stickSensitivity)}×",
+            onClick = { expandedSection = if (expandedSection == "sens") null else "sens" }
+        )
+        if (expandedSection == "sens") {
+            Slider(
+                value = settings.stickSensitivity,
+                onValueChange = viewModel::setStickSensitivity,
+                valueRange = 0.5f..2.0f,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+        SheetSectionTitle("Screen")
+        SheetValueRow(
+            label = "Keep screen on",
+            value = if (settings.keepScreenOn) "On" else "Off",
+            onClick = { viewModel.setKeepScreenOn(!settings.keepScreenOn) }
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        SheetValueRow(
+            label = "Show FPS",
+            value = if (settings.showFpsBadge) "On" else "Off",
+            onClick = { viewModel.setShowFpsBadge(!settings.showFpsBadge) }
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        SheetValueRow(
+            label = "Left-handed layout",
+            value = if (profile.leftHanded) "On" else "Off",
+            onClick = { viewModel.setLeftHanded(!profile.leftHanded) }
+        )
+
+        Spacer(Modifier.height(14.dp))
+        SheetSectionTitle("Connection")
+        SheetValueRow(
+            label = "Auto-reconnect",
+            value = if (settings.autoReconnect) "On" else "Off",
+            onClick = { viewModel.setAutoReconnect(!settings.autoReconnect) }
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        SheetValueRow(
+            label = "Sync clipboard",
+            value = "›",
+            onClick = { showClipboardDialog = true }
+        )
+
+        Spacer(Modifier.height(14.dp))
+        SheetSectionTitle("App")
+        val updateLabel = when (val st = updateState) {
+            is UpdateState.Checking -> "Checking…"
+            is UpdateState.Available -> "Install ${st.label} ›"
+            is UpdateState.Downloading -> "${(st.progress * 100).roundToInt()}%"
+            is UpdateState.UpToDate -> "Up to date ›"
+            else -> "›"
+        }
+        SheetValueRow(
+            label = "Check updates",
+            value = updateLabel,
+            onClick = {
+                val st = updateState
+                if (st is UpdateState.Available) {
+                    viewModel.installUpdate(st.downloadUrl)
+                } else {
+                    viewModel.checkForUpdates()
                 }
             }
-            LayoutPresetControls(
-                savedPresets = savedPresets,
-                onSaveClick = { showSavePresetDialog = true },
-                onResetClick = { confirmResetLayout = true },
-                onApplyPreset = viewModel::applyPreset,
-                onDeletePreset = viewModel::deletePreset
-            )
-        }
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        SheetValueRow(
+            label = "Help and about",
+            value = "›",
+            onClick = { onOpenHelpAndAbout?.invoke() }
+        )
 
-        if (showSavePresetDialog) {
-            AlertDialog(
-                onDismissRequest = { showSavePresetDialog = false },
-                title = { Text("Save preset") },
-                text = {
-                    OutlinedTextField(
-                        value = presetNameInput,
-                        onValueChange = { presetNameInput = it },
-                        label = { Text("Preset name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                },
-                confirmButton = {
-                    Button(onClick = {
-                        viewModel.savePreset(presetNameInput)
-                        presetNameInput = ""
-                        showSavePresetDialog = false
-                    }) { Text("Save", maxLines = 1) }
-                },
-                dismissButton = {
-                    OutlinedButton(onClick = { showSavePresetDialog = false }) { Text("Cancel", maxLines = 1) }
-                }
-            )
-        }
+        Spacer(Modifier.height(16.dp))
+    }
 
-        if (confirmResetLayout) {
-            AlertDialog(
-                onDismissRequest = { confirmResetLayout = false },
-                title = { Text("Reset Button Layout?") },
-                text = { Text("Restore default control positions and sizes for the active layout.") },
-                confirmButton = {
-                    Button(onClick = {
-                        viewModel.resetLayout()
-                        confirmResetLayout = false
-                    }) { Text("Reset", maxLines = 1) }
-                },
-                dismissButton = {
-                    OutlinedButton(onClick = { confirmResetLayout = false }) { Text("Cancel", maxLines = 1) }
-                }
-            )
-        }
-
-        if (wide) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 960.dp)
-                    .fillMaxSize()
-                    .verticalScroll(scroll)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                PokePadHeader(title = "Settings", statusText = activeProfile?.title)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Column(
-                        modifier = Modifier.weight(0.48f),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        displayAndBehaviorCard()
+    if (showClipboardDialog) {
+        AlertDialog(
+            onDismissRequest = { showClipboardDialog = false },
+            title = { Text("Send clipboard to computer") },
+            text = {
+                OutlinedTextField(
+                    value = clipboardInput,
+                    onValueChange = { clipboardInput = it },
+                    label = { Text("Text") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = clipboardInput.isNotBlank(),
+                    onClick = {
+                        viewModel.sendClipboard(clipboardInput)
+                        clipboardInput = ""
+                        showClipboardDialog = false
                     }
-                    Column(
-                        modifier = Modifier.weight(0.52f),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        layoutAndProfileCard()
-                        layoutEditorBlock()
-                    }
-                }
+                ) { Text("Send") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClipboardDialog = false }) { Text("Cancel") }
             }
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(scroll)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                PokePadHeader(title = "Settings", statusText = activeProfile?.title)
-                displayAndBehaviorCard()
-                layoutAndProfileCard()
-                layoutEditorBlock()
-            }
-        }
+        )
+    }
+}
+
+@Composable
+private fun SheetSectionTitle(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.padding(vertical = 6.dp)
+    )
+}
+
+@Composable
+private fun SheetValueRow(
+    label: String,
+    value: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .clickable(onClick = onClick),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = PokePalette.IndigoShell
+        )
     }
 }

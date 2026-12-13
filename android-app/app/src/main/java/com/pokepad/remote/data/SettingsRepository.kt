@@ -10,23 +10,23 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 enum class RemoteTheme(val label: String) {
-    RAYQUAZA("Rayquaza"),
-    CLASSIC("Classic")
+    CLASSIC("Indigo"),
+    RAYQUAZA("Rayquaza")
 }
 
 data class AppSettings(
     val vibrationDisabled: Boolean = false,
-    val hapticStrength: Float = 0.6f,
+    val hapticStrength: Float = 0.7f,
     val keepScreenOn: Boolean = true,
     val immersiveFullscreen: Boolean = true,
-    val showFpsBadge: Boolean = true,
+    val showFpsBadge: Boolean = false,
     val scalingMode: ScalingMode = ScalingMode.FIT,
     val aspectPreset: ConsoleAspectPreset = ConsoleAspectPreset.AUTO,
     val autoReconnect: Boolean = true,
     val target720p: Boolean = true,
     val dynamicColor: Boolean = false,
-    val remoteTheme: RemoteTheme = RemoteTheme.RAYQUAZA,
-    val stickDeadzone: Float = 0.08f,
+    val remoteTheme: RemoteTheme = RemoteTheme.CLASSIC,
+    val stickDeadzone: Float = 0.10f,
     val stickSensitivity: Float = 1.0f
 )
 
@@ -45,14 +45,14 @@ class SettingsRepository @Inject constructor(context: Context) {
             ConsoleAspectPreset.valueOf(prefs.getString("aspectPreset", ConsoleAspectPreset.AUTO.name)!!)
         }.getOrDefault(ConsoleAspectPreset.AUTO)
         val remoteTheme = runCatching {
-            RemoteTheme.valueOf(prefs.getString("remoteTheme", RemoteTheme.RAYQUAZA.name)!!)
-        }.getOrDefault(RemoteTheme.RAYQUAZA)
+            RemoteTheme.valueOf(prefs.getString("remoteTheme", RemoteTheme.CLASSIC.name)!!)
+        }.getOrDefault(RemoteTheme.CLASSIC)
         return AppSettings(
             vibrationDisabled = prefs.getBoolean("vibrationDisabled", false),
-            hapticStrength = prefs.getFloat("hapticStrength", 0.6f),
+            hapticStrength = prefs.getFloat("hapticStrength", 0.7f),
             keepScreenOn = prefs.getBoolean("keepScreenOn", true),
             immersiveFullscreen = prefs.getBoolean("immersiveFullscreen", true),
-            showFpsBadge = prefs.getBoolean("showFpsBadge", true),
+            showFpsBadge = prefs.getBoolean("showFpsBadge", false),
             scalingMode = scaling,
             aspectPreset = preset,
             autoReconnect = prefs.getBoolean("autoReconnect", true),

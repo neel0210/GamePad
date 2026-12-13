@@ -1,15 +1,6 @@
 import AppKit
 import SwiftUI
 
-enum HostTab: String, CaseIterable, Identifiable {
-    case play = "Play"
-    case controls = "Controls"
-    case library = "Library"
-    case devices = "Devices"
-
-    var id: String { rawValue }
-}
-
 private extension NSColor {
     static func dynamicHex(_ lightHex: UInt32, dark darkHex: UInt32) -> Color {
         let provider = NSColor(name: nil) { appearance in
@@ -42,13 +33,12 @@ enum PokeTheme {
     static let shell = NSColor.hex(0x3D348B)
     static let shellWell = NSColor.hex(0x2B246D)
     static let shellAccent = NSColor.hex(0x5B52B0)
-    static let shellCard = NSColor.hex(0x312978)
 
     static let action = NSColor.dynamicHex(0xE5484D, dark: 0xFF6369)
     static let statusGreen = NSColor.dynamicHex(0x1C9C64, dark: 0x4CC38A)
     static let pokeAmber = NSColor.hex(0xD99B26)
 
-    // Aliases kept for shared views
+    // Backwards-compatible aliases used in shared views
     static let bgDeep = canvas
     static let cardSurface = surface
     static let cardInset = surfaceInset
@@ -58,7 +48,7 @@ enum PokeTheme {
 }
 
 struct SurfacePanel<Content: View>: View {
-    var padding: CGFloat = 24
+    var padding: CGFloat = 20
     @ViewBuilder var content: () -> Content
 
     var body: some View {
@@ -81,7 +71,7 @@ struct CleanSecondaryButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(size: compact ? 12 : 13, weight: .medium))
             .foregroundColor(PokeTheme.textPrimary)
-            .padding(.horizontal, compact ? 12 : 14)
+            .padding(.horizontal, compact ? 10 : 14)
             .padding(.vertical, compact ? 6 : 8)
             .background(PokeTheme.surface.opacity(configuration.isPressed ? 0.75 : 1.0))
             .overlay(
@@ -106,86 +96,6 @@ struct CleanActionButtonStyle: ButtonStyle {
     }
 }
 
-struct SidebarNavView: View {
-    @ObservedObject var controller: HostController
-    @Binding var selectedTab: HostTab
-
-    private var statusTitle: String {
-        if let name = controller.connectedDeviceName { return name }
-        return "No phone yet"
-    }
-
-    private var statusSubtitle: String {
-        if controller.connectedDeviceName != nil {
-            return controller.injectionEnabled ? "Input on" : "Input paused"
-        }
-        return controller.isRunning ? "Waiting to pair" : "Host stopped"
-    }
-
-    private var dotColor: Color {
-        if controller.connectedDeviceName != nil {
-            switch controller.connectionHealth {
-            case .connected: return .white
-            case .stale: return PokeTheme.pokeAmber
-            case .disconnected: return PokeTheme.action
-            case .standby: return .white.opacity(0.7)
-            }
-        }
-        return .white.opacity(0.9)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Spacer().frame(height: 28)
-
-            ForEach(HostTab.allCases) { tab in
-                let isSelected = selectedTab == tab
-                Button {
-                    selectedTab = tab
-                } label: {
-                    HStack {
-                        Text(tab.rawValue)
-                            .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
-                            .foregroundColor(isSelected ? PokeTheme.shell : .white.opacity(0.92))
-                        Spacer()
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(isSelected ? Color.white : Color.clear)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            }
-
-            Spacer()
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 7) {
-                    Circle()
-                        .fill(dotColor)
-                        .frame(width: 8, height: 8)
-                    Text(statusTitle)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                }
-                Text(statusSubtitle)
-                    .font(.system(size: 12))
-                    .foregroundColor(.white.opacity(0.82))
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PokeTheme.shellCard)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 14)
-        .frame(width: 196)
-        .frame(maxHeight: .infinity)
-        .background(PokeTheme.shell.ignoresSafeArea())
-    }
-}
-
 struct StatusDotLabel: View {
     let text: String
     let dotColor: Color
@@ -194,9 +104,9 @@ struct StatusDotLabel: View {
         HStack(spacing: 6) {
             Circle()
                 .fill(dotColor)
-                .frame(width: 7, height: 7)
+                .frame(width: 8, height: 8)
             Text(text)
-                .font(.system(size: 12))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundColor(PokeTheme.textSecondary)
                 .lineLimit(1)
         }
@@ -205,14 +115,15 @@ struct StatusDotLabel: View {
 
 struct PinTilesView: View {
     let pin: String
+    var compact: Bool = false
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: compact ? 5 : 8) {
             ForEach(Array(pin.enumerated()), id: \.offset) { _, ch in
                 Text(String(ch))
-                    .font(.system(size: 20, weight: .bold, design: .monospaced))
+                    .font(.system(size: compact ? 15 : 20, weight: .bold, design: .monospaced))
                     .foregroundColor(PokeTheme.textPrimary)
-                    .frame(width: 34, height: 42)
+                    .frame(width: compact ? 26 : 34, height: compact ? 32 : 42)
                     .background(PokeTheme.surfaceInset)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
@@ -232,7 +143,7 @@ struct MenuBarQuickView: View {
     private var statusDot: Color {
         if controller.connectedDeviceName == nil { return PokeTheme.textSecondary }
         switch controller.connectionHealth {
-        case .connected: return PokeTheme.textPrimary
+        case .connected: return PokeTheme.statusGreen
         case .stale: return PokeTheme.pokeAmber
         case .disconnected: return PokeTheme.action
         case .standby: return PokeTheme.textSecondary
