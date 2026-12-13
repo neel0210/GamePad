@@ -61,7 +61,7 @@ struct SettingsSheetView: View {
                     name: controller.connectedDeviceName ?? activeId,
                     publicKeyBase64: "",
                     pairedAt: controller.sessionStartedAt ?? Date(),
-                    lastIp: activeId
+                    lastIp: controller.connectedPeerEndpoint
                 ),
                 at: 0
             )
@@ -99,7 +99,7 @@ struct SettingsSheetView: View {
                 .background(HostTheme.canvas)
             }
         }
-        .frame(width: 680, height: 540)
+        .frame(minWidth: 640, idealWidth: 700, minHeight: 500, idealHeight: 560)
         .confirmationDialog(
             "Revoke \(deviceToRevoke?.name ?? "device")?",
             isPresented: Binding(
@@ -544,19 +544,6 @@ struct SettingsSheetView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
-    }
-
-    private func statusBadge(text: String, color: Color) -> some View {
-        HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(text)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundColor(color)
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
-        .background(color.opacity(0.14))
-        .clipShape(Capsule())
     }
 
     private var updateStatusLabel: String {

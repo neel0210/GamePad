@@ -148,7 +148,7 @@ fun QrScannerScreen(
                     )
                 }
             }
-            var handled by remember { mutableStateOf(false) }
+            val handled = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
             var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
             DisposableEffect(Unit) {
@@ -199,11 +199,10 @@ fun QrScannerScreen(
                             .build()
                             .also { imgAnalysis ->
                                 imgAnalysis.setAnalyzer(analyzerExecutor) { image ->
-                                    if (!handled) {
+                                    if (!handled.get()) {
                                         decodeQr(image, qrReader)?.let { raw ->
                                             val parsed = QrPairingParser.parse(raw)
-                                            if (parsed != null) {
-                                                handled = true
+                                            if (parsed != null && handled.compareAndSet(false, true)) {
                                                 ContextCompat.getMainExecutor(ctx).execute {
                                                     captured = true
                                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)

@@ -226,8 +226,11 @@ fun GamepadOverlay(
                             val currentPlacements = latestPlacements
                             val isEditing = latestEditMode
                             val deadZone = latestDeadZone
-                            lastTouchMs = System.currentTimeMillis()
-                            isDimmed = false
+                            val nowMs = System.currentTimeMillis()
+                            if (isDimmed || nowMs - lastTouchMs > 1000L) {
+                                lastTouchMs = nowMs
+                                isDimmed = false
+                            }
                             var nextDpad = 0
                             var nextButtons = 0
                             var nextLx = 0
@@ -301,13 +304,13 @@ fun GamepadOverlay(
                                     }
                                 } else {
                                     val prev = pointerAssignments.remove(change.id)
-                                    if (!editMode && prev == ControlElementId.NDS_TOUCH) {
+                                    if (!isEditing && prev == ControlElementId.NDS_TOUCH) {
                                         onNdsTouch(TouchEventPayload(TouchEventPayload.ACTION_UP, change.id.value.toByte(), 0, 0))
                                     }
                                 }
                             }
 
-                            if (!editMode) {
+                            if (!isEditing) {
                                 dpadMask = nextDpad
                                 buttonsMask = nextButtons
                                 if (nextLx != leftStickX || nextLy != leftStickY || nextRx != rightStickX || nextRy != rightStickY) {

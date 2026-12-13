@@ -65,29 +65,3 @@ struct UpdateBannerView: View {
         }
     }
 }
-
-struct PermissionsBannerView: View {
-    @ObservedObject var permissions: PermissionsManager
-
-    var body: some View {
-        if !permissions.hardCheckReport.allPassed {
-            HStack(spacing: 10) {
-                Text(permissions.summaryText)
-                    .font(.caption)
-                    .foregroundColor(HostTheme.accentAmber)
-                Button("Fix Missing") { permissions.fixFirstMissing() }
-                    .font(.caption)
-                Spacer()
-                Button("Reset TCC") { permissions.resetOldAccessibilityEntries() }
-                    .font(.caption)
-                Button("Hard Check") { permissions.runHardCheck(interactive: true) }
-                    .font(.caption)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(HostTheme.cardSurface)
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(HostTheme.accentAmber.opacity(0.6), lineWidth: 1))
-            .cornerRadius(8)
-        }
-    }
-}

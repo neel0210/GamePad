@@ -549,11 +549,22 @@ pub fn save_trusted_devices(list: &[TrustedDeviceRecord]) -> Result<(), String> 
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        fs::write(&path, data).map_err(|e| e.to_string())?;
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&path)
+                .map_err(|e| e.to_string())?;
+            file.write_all(data).map_err(|e| e.to_string())?;
+        }
+        #[cfg(not(unix))]
+        {
+            fs::write(&path, data).map_err(|e| e.to_string())?;
         }
         Ok(())
     }

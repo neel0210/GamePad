@@ -322,7 +322,8 @@ class RemoteSessionClient @Inject constructor(
 
         txJob = scope.launch {
             while (isActive && generation.get() == gen) {
-                val item = runCatching { txQueue.take() }.getOrNull() ?: break
+                val item = runCatching { txQueue.poll(150L, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull()
+                    ?: continue
                 val frame = item.first
                 val addr = peerAddress ?: continue
                 runCatching { sock.send(DatagramPacket(frame, frame.size, addr, peerPort)) }
@@ -379,8 +380,6 @@ class RemoteSessionClient @Inject constructor(
         txQueue.clear()
         runCatching { udpSocket?.close() }
         udpSocket = null
-        c2hKey?.fill(0)
-        h2cKey?.fill(0)
         c2hKey = null
         h2cKey = null
         peerAddress = null

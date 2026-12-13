@@ -10,9 +10,21 @@ public final class PowerAndLoginManager: ObservableObject {
             }
         }
     }
-    @Published public var keepAwakeWhileConnected: Bool = true
+    @Published public var keepAwakeWhileConnected: Bool = true {
+        didSet {
+            lock.withLock {
+                if isConnected && keepAwakeWhileConnected {
+                    enableKeepAwakeLocked()
+                } else {
+                    disableKeepAwakeLocked()
+                }
+            }
+        }
+    }
 
+    private let lock = NSLock()
     private var isInitializing = true
+    private var isConnected = false
     private var sleepAssertionID: IOPMAssertionID = 0
     private var isAssertionActive = false
 
@@ -48,14 +60,17 @@ public final class PowerAndLoginManager: ObservableObject {
     }
 
     public func setConnected(_ connected: Bool) {
-        if connected && keepAwakeWhileConnected {
-            enableKeepAwake()
-        } else {
-            disableKeepAwake()
+        lock.withLock {
+            isConnected = connected
+            if connected && keepAwakeWhileConnected {
+                enableKeepAwakeLocked()
+            } else {
+                disableKeepAwakeLocked()
+            }
         }
     }
 
-    private func enableKeepAwake() {
+    private func enableKeepAwakeLocked() {
         guard !isAssertionActive else { return }
         let reason = "GamePad Remote active streaming session" as CFString
         let res = IOPMAssertionCreateWithName(
@@ -70,7 +85,7 @@ public final class PowerAndLoginManager: ObservableObject {
         }
     }
 
-    private func disableKeepAwake() {
+    private func disableKeepAwakeLocked() {
         guard isAssertionActive else { return }
         IOPMAssertionRelease(sleepAssertionID)
         isAssertionActive = false
@@ -78,6 +93,8 @@ public final class PowerAndLoginManager: ObservableObject {
     }
 
     deinit {
-        disableKeepAwake()
+        lock.withLock {
+            disableKeepAwakeLocked()
+        }
     }
 }

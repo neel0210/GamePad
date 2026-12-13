@@ -46,12 +46,6 @@ if [ ! -w "${TARGET_DIR}" ]; then
 fi
 TARGET_APP="${TARGET_DIR}/${APP_NAME}.app"
 
-if pgrep -x "${PROC_NAME}" &>/dev/null; then
-    echo -e "${CYAN}▸${RESET} Closing running ${APP_NAME}..."
-    pkill -x "${PROC_NAME}" 2>/dev/null || true
-    sleep 0.5
-fi
-
 echo -e "${CYAN}▸${RESET} Checking latest release from GitHub..."
 RELEASE_JSON=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null || curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=1" 2>/dev/null || true)
 TAG_NAME=$(echo "${RELEASE_JSON}" | grep -m1 '"tag_name":' | sed -E 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/' || true)
@@ -86,6 +80,31 @@ if ! curl -# -fSL -o "${TMP_FILE}" "${DOWNLOAD_URL}" 2>/dev/null; then
     fi
 fi
 
+echo -e "${CYAN}▸${RESET} Verifying Ed25519 release signature..."
+SIG_URL=$(echo "${RELEASE_JSON}" | grep '"browser_download_url":' | grep -F "${ARCHIVE_NAME}.sig" | head -n 1 | sed -E 's/.*"browser_download_url":[[:space:]]*"([^"]+)".*/\1/' || true)
+if [ -n "${SIG_URL}" ]; then
+    SIG_FILE="${TMP_DIR}/${ARCHIVE_NAME}.sig"
+    curl -fsSL -o "${SIG_FILE}" "${SIG_URL}"
+    swift - "${TMP_FILE}" "${SIG_FILE}" <<'SWIFT'
+import CryptoKit
+import Foundation
+let args = CommandLine.arguments
+let payload = try Data(contentsOf: URL(fileURLWithPath: args[1]))
+let sig = try Data(contentsOf: URL(fileURLWithPath: args[2]))
+let pub = try Curve25519.Signing.PublicKey(rawRepresentation: Data([
+    0xc6, 0xaa, 0x41, 0xcc, 0x6a, 0x77, 0x37, 0x22, 0xf9, 0xff, 0x19, 0xfb, 0x5c, 0xdd, 0x4a, 0xa9,
+    0xf1, 0x02, 0x4f, 0x27, 0xbd, 0x8e, 0xd8, 0x88, 0x91, 0x10, 0x24, 0x65, 0x6a, 0x8e, 0x32, 0x07
+]))
+guard pub.isValidSignature(sig, for: payload) else {
+    fputs("Ed25519 release signature verification failed!\n", stderr)
+    exit(1)
+}
+SWIFT
+else
+    echo -e "${RED}Error: missing ${ARCHIVE_NAME}.sig in release.${RESET}"
+    exit 1
+fi
+
 echo -e "${CYAN}▸${RESET} Extracting into ${TARGET_DIR}..."
 EXTRACTED_APP=""
 
@@ -113,31 +132,7 @@ if [ -z "${EXTRACTED_APP}" ] || [ ! -d "${EXTRACTED_APP}" ]; then
     exit 1
 fi
 
-echo -e "${CYAN}▸${RESET} Verifying Ed25519 release signature & code signature..."
-SIG_URL=$(echo "${RELEASE_JSON}" | grep '"browser_download_url":' | grep -F "${ARCHIVE_NAME}.sig" | head -n 1 | sed -E 's/.*"browser_download_url":[[:space:]]*"([^"]+)".*/\1/' || true)
-if [ -n "${SIG_URL}" ]; then
-    SIG_FILE="${TMP_DIR}/${ARCHIVE_NAME}.sig"
-    curl -fsSL -o "${SIG_FILE}" "${SIG_URL}"
-    swift - "${TMP_FILE}" "${SIG_FILE}" <<'SWIFT'
-import CryptoKit
-import Foundation
-let args = CommandLine.arguments
-let payload = try Data(contentsOf: URL(fileURLWithPath: args[1]))
-let sig = try Data(contentsOf: URL(fileURLWithPath: args[2]))
-let pub = try Curve25519.Signing.PublicKey(rawRepresentation: Data([
-    0xc6, 0xaa, 0x41, 0xcc, 0x6a, 0x77, 0x37, 0x22, 0xf9, 0xff, 0x19, 0xfb, 0x5c, 0xdd, 0x4a, 0xa9,
-    0xf1, 0x02, 0x4f, 0x27, 0xbd, 0x8e, 0xd8, 0x88, 0x91, 0x10, 0x24, 0x65, 0x6a, 0x8e, 0x32, 0x07
-]))
-guard pub.isValidSignature(sig, for: payload) else {
-    fputs("Ed25519 release signature verification failed!\n", stderr)
-    exit(1)
-}
-SWIFT
-else
-    echo -e "${RED}Error: missing ${ARCHIVE_NAME}.sig in release.${RESET}"
-    exit 1
-fi
-
+echo -e "${CYAN}▸${RESET} Verifying macOS code signature..."
 if ! codesign --verify --deep --strict "${EXTRACTED_APP}" 2>/dev/null; then
     echo -e "${RED}Error: macOS code signature verification failed.${RESET}"
     exit 1

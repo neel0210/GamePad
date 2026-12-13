@@ -154,9 +154,9 @@ fun HomeScreen(
                     if (updateState is UpdateState.Available) {
                         Box(
                             modifier = Modifier
-                                .size(9.dp)
                                 .align(Alignment.TopEnd)
                                 .padding(top = 8.dp, end = 8.dp)
+                                .size(9.dp)
                                 .clip(CircleShape)
                                 .background(AppPalette.AccentRed)
                         )
@@ -591,7 +591,7 @@ fun HomeScreen(
                 Button(
                     enabled = QrPairingParser.isValidIpOrHost(manualIp),
                     onClick = {
-                        val port = manualPort.toIntOrNull() ?: 47890
+                        val port = (manualPort.toIntOrNull() ?: 47890).coerceIn(1, 65535)
                         showPinChooser = false
                         onPairHost(
                             DiscoveredHost(

@@ -45,6 +45,7 @@ jobs:
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
           GAMEPAD_VERSION_CODE: ${{ github.run_number }}
+          GAMEPAD_VERSION_NAME: ${{ startsWith(github.ref_name, 'v') && format('{0}', github.ref_name) || '0.21' }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -121,6 +122,9 @@ jobs:
           RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=.
         run: |
           SHA_SHORT="${GITHUB_SHA:0:7}"
+          APP_VERSION="${GITHUB_REF_NAME#v}"
+          if [ -z "$APP_VERSION" ] || [ "$APP_VERSION" = "main" ]; then APP_VERSION="0.21"; fi
+          export GAMEPAD_APP_VERSION="$APP_VERSION"
           cargo test
           cargo build --release --target aarch64-apple-darwin
           cargo build --release --target x86_64-apple-darwin
@@ -150,7 +154,7 @@ jobs:
             <key>CFBundleName</key><string>GamePad Host RS</string>
             <key>CFBundleIconFile</key><string>AppIcon</string>
             <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>0.10</string>
+            <key>CFBundleShortVersionString</key><string>${APP_VERSION}</string>
             <key>GamePadBuildSHA</key><string>${SHA_SHORT}</string>
             <key>LSMinimumSystemVersion</key><string>13.0</string>
             <key>NSHighResolutionCapable</key><true/>

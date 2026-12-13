@@ -17,14 +17,38 @@ public struct KeyTransition: Equatable, Sendable {
 
 public final class InputInjector {
     private let queue = DispatchQueue(label: "com.gamepad.host.input", qos: .userInteractive)
+    private let stateLock = NSLock()
     private var eventSource = CGEventSource(stateID: .hidSystemState)
     private var previousButtons: UInt32 = 0
     private var warnedAccessibility = false
+    private var cachedDisplayUnion: CGRect = .null
+    private var cachedDisplayUnionAt: CFAbsoluteTime = 0
 
-    public var isAuthenticatedSessionActive = false
-    public var isInjectionEnabled = true
-    public var activeProfile: KeyMapProfile = .defaultProfile(for: .nxplay)
-    public var onInjectionBlocked: ((String) -> Void)?
+    private var _isAuthenticatedSessionActive = false
+    private var _isInjectionEnabled = true
+    private var _activeProfile: KeyMapProfile = .defaultProfile(for: .nxplay)
+    private var _onInjectionBlocked: ((String) -> Void)?
+
+    public var isAuthenticatedSessionActive: Bool {
+        get { stateLock.withLock { _isAuthenticatedSessionActive } }
+        set { stateLock.withLock { _isAuthenticatedSessionActive = newValue } }
+    }
+    public var isInjectionEnabled: Bool {
+        get { stateLock.withLock { _isInjectionEnabled } }
+        set { stateLock.withLock { _isInjectionEnabled = newValue } }
+    }
+    public var activeProfile: KeyMapProfile {
+        get { stateLock.withLock { _activeProfile } }
+        set { stateLock.withLock { _activeProfile = newValue } }
+    }
+    public var onInjectionBlocked: ((String) -> Void)? {
+        get { stateLock.withLock { _onInjectionBlocked } }
+        set { stateLock.withLock { _onInjectionBlocked = newValue } }
+    }
+
+    private static let noPromptOptions: CFDictionary = [
+        kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false
+    ] as CFDictionary
 
     public init() {}
 
@@ -145,13 +169,11 @@ public final class InputInjector {
     }
 
     private static func canPostEventsNow() -> Bool {
-        let noPrompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false] as CFDictionary
-        return AXIsProcessTrustedWithOptions(noPrompt) && AXIsProcessTrusted() && CGPreflightPostEventAccess()
+        return AXIsProcessTrustedWithOptions(noPromptOptions) && AXIsProcessTrusted() && CGPreflightPostEventAccess()
     }
 
     private static func missingPostEventReason() -> String {
-        let noPrompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false] as CFDictionary
-        let ax = AXIsProcessTrustedWithOptions(noPrompt) && AXIsProcessTrusted()
+        let ax = AXIsProcessTrustedWithOptions(noPromptOptions) && AXIsProcessTrusted()
         let post = CGPreflightPostEventAccess()
         if !ax {
             return "Accessibility permission required for key injection"
@@ -249,20 +271,22 @@ public final class InputInjector {
     }
 
     private func clampToDisplays(_ pt: CGPoint) -> CGPoint {
-        var displayCount: UInt32 = 0
-        CGGetActiveDisplayList(0, nil, &displayCount)
-        guard displayCount > 0 else {
-            let bounds = CGDisplayBounds(CGMainDisplayID())
-            return CGPoint(
-                x: min(max(pt.x, bounds.minX), bounds.maxX - 1),
-                y: min(max(pt.y, bounds.minY), bounds.maxY - 1)
-            )
+        let now = CFAbsoluteTimeGetCurrent()
+        if cachedDisplayUnion.isNull || now - cachedDisplayUnionAt > 2.0 {
+            var displayCount: UInt32 = 0
+            CGGetActiveDisplayList(0, nil, &displayCount)
+            if displayCount > 0 {
+                var displays = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
+                CGGetActiveDisplayList(displayCount, &displays, &displayCount)
+                cachedDisplayUnion = displays.prefix(Int(displayCount)).reduce(CGRect.null) { acc, id in
+                    acc.union(CGDisplayBounds(id))
+                }
+            } else {
+                cachedDisplayUnion = CGDisplayBounds(CGMainDisplayID())
+            }
+            cachedDisplayUnionAt = now
         }
-        var displays = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
-        CGGetActiveDisplayList(displayCount, &displays, &displayCount)
-        let union = displays.prefix(Int(displayCount)).reduce(CGRect.null) { acc, id in
-            acc.union(CGDisplayBounds(id))
-        }
+        let union = cachedDisplayUnion
         guard !union.isNull else { return pt }
         return CGPoint(
             x: min(max(pt.x, union.minX), union.maxX - 1),
@@ -283,26 +307,31 @@ public final class InputInjector {
     }
 
     public func postMouseEvent(action: UInt8, button: UInt8, dx: Int16, dy: Int16, scrollX: Int16 = 0, scrollY: Int16 = 0) {
-        guard isAuthenticatedSessionActive, isInjectionEnabled, Self.canPostEventsNow(), let src = ensureEventSource() else { return }
-        if dx != 0 || dy != 0 {
-            postMouseMove(dx: dx, dy: dy)
-        }
-        switch action {
-        case 1:
-            postMouseButton(button: button, isDown: true)
-        case 2:
-            postMouseButton(button: button, isDown: false)
-        case 3:
-            postMouseButton(button: button, isDown: true)
-            usleep(12_000)
-            postMouseButton(button: button, isDown: false)
-        case 4:
-            if scrollX != 0 || scrollY != 0 {
-                CGEvent(scrollWheelEvent2Source: src, units: .pixel, wheelCount: 2, wheel1: Int32(scrollY), wheel2: Int32(scrollX), wheel3: 0)?
-                    .post(tap: .cghidEventTap)
+        guard isAuthenticatedSessionActive, isInjectionEnabled else { return }
+        queue.async { [weak self] in
+            guard let self, self.isAuthenticatedSessionActive, self.isInjectionEnabled,
+                  Self.canPostEventsNow(), let src = self.ensureEventSource() else { return }
+            if dx != 0 || dy != 0 {
+                self.postMouseMove(dx: dx, dy: dy)
             }
-        default:
-            break
+            switch action {
+            case 1:
+                self.postMouseButton(button: button, isDown: true)
+            case 2:
+                self.postMouseButton(button: button, isDown: false)
+            case 3:
+                self.postMouseButton(button: button, isDown: true)
+                self.queue.asyncAfter(deadline: .now() + .milliseconds(12)) { [weak self] in
+                    self?.postMouseButton(button: button, isDown: false)
+                }
+            case 4:
+                if scrollX != 0 || scrollY != 0 {
+                    CGEvent(scrollWheelEvent2Source: src, units: .pixel, wheelCount: 2, wheel1: Int32(scrollY), wheel2: Int32(scrollX), wheel3: 0)?
+                        .post(tap: .cghidEventTap)
+                }
+            default:
+                break
+            }
         }
     }
 }

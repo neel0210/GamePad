@@ -60,13 +60,13 @@ public final class TrustedDeviceStore {
     }
 
     public func saveDevice(_ device: TrustedDevice) throws {
-        var devices = loadDevices().filter { $0.id != device.id }
+        var devices = try loadDevicesChecked().filter { $0.id != device.id }
         devices.append(device)
         try persist(devices)
     }
 
     public func revokeDevice(id: String) throws {
-        let remaining = loadDevices().filter { $0.id != id }
+        let remaining = try loadDevicesChecked().filter { $0.id != id }
         try persist(remaining)
     }
 
@@ -88,7 +88,7 @@ public final class TrustedDeviceStore {
         if status == errSecItemNotFound {
             var addQuery = query
             addQuery[kSecValueData as String] = data
-            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             status = SecItemAdd(addQuery as CFDictionary, nil)
         }
         guard status == errSecSuccess else {
