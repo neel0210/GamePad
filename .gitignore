@@ -1,0 +1,55 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Android / Gradle / Kotlin
+android-app/.gradle/
+android-app/.kotlin/
+android-app/build/
+android-app/app/build/
+android-app/app/.cxx/
+android-app/local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.jks
+*.keystore
+keystore.properties
+
+# macOS / Swift / Xcode
+mac-host/.build/
+mac-host/.swiftpm/
+mac-host/DerivedData/
+mac-host/dist/
+*.xcworkspace
+!*.xcworkspace/contents.xcworkspacedata
+*.xcuserstate
+*.dmg
+*.app
+*.dSYM.zip
+*.dSYM
+
+# Python / Logs & Temp
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+*.log
+tmp/
+
+# Secrets & signing material
+*.pem
+*.p12
+*.mobileprovision
+.env
+.env.*
+
+# Rust Host build
+host-rs/target/
+host-rs/dist/

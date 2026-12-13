@@ -1,0 +1,880 @@
+import AppKit
+import CoreImage
+import CryptoKit
+import Darwin
+import Foundation
+import Network
+
+public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
+    public static let bonjourServiceType = "_gamepad._tcp"
+    private static let pairingTtlSeconds: TimeInterval = 300
+    private static let maxPairAttempts = 5
+    private static let pairWindowSeconds: TimeInterval = 120
+    private static let pairLockoutSeconds: TimeInterval = 30
+    private static let maxConcurrentTcp = 4
+    private static let maxClipboardBytes = 4096
+
+    @Published public private(set) var isBonjourAdvertising = false
+    @Published public private(set) var currentPin: String = ""
+    @Published public private(set) var qrImage: NSImage?
+    @Published public private(set) var qrPayload: String = ""
+    @Published public private(set) var lanIp: String = "127.0.0.1"
+    @Published public private(set) var listeningPort: UInt16 = 47890
+
+    public var trustedDeviceLookup: ((String) -> TrustedDevice?)?
+    public var onPaired: ((_ deviceId: String, _ deviceName: String, _ peerIp: String, _ rootPsk: Data?) -> Void)?
+    public var onGamepadInput: ((GamepadState, UInt64, String, UInt16) -> Void)?
+    public var onMouseInput: ((UInt8, UInt8, Int16, Int16, Int16, Int16, String, UInt16) -> Void)?
+    public var onClockPing: ((String, UInt16) -> Void)?
+    public var onClipboardSync: ((String) -> Void)?
+    public var onPeerDisconnected: (() -> Void)?
+    public var onDecryptError: ((String) -> Void)?
+
+    public override init() {
+        super.init()
+        let hostIdKey = "gamepad.host.id.v2"
+        if let existing = UserDefaults.standard.data(forKey: hostIdKey), existing.count == 16 {
+            hostId = existing
+        } else {
+            let fresh = CryptoEngine.randomBytes(16)
+            UserDefaults.standard.set(fresh, forKey: hostIdKey)
+            hostId = fresh
+        }
+        regeneratePairingCode(openPairing: true)
+    }
+
+    private var tcpListener: NWListener?
+    private let netQueue = DispatchQueue(label: "com.gamepad.host.net", qos: .userInitiated)
+    private let udpQueue = DispatchQueue(label: "com.gamepad.host.udp", qos: .userInteractive)
+    private let stateLock = NSLock()
+    private var hostId = Data(count: 16)
+    private var activePin: String = ""
+    private var activeQrSecret = Data(count: 16)
+    private var pairingOpen: Bool = true
+    private var pairingIssuedAt = Date()
+    private var globalAttempts: [Date] = []
+    private var globalLockedUntil: Date?
+    private var concurrentTcpCount: Int = 0
+
+    private var activeKc2h: SymmetricKey?
+    private var activeKh2c: SymmetricKey?
+    private var pairedDeviceId: String?
+    private var pairedPeerIp: String?
+    private var replayWindow = ReplayWindow()
+    private var h2cTxSeq: UInt64 = 0
+    private var udpSocketFd: Int32 = -1
+    private var udpRunning = false
+    private var lastPeerAddrData: Data?
+    private var lastHostName: String = Host.current().localizedName ?? "Mac"
+    private let startTimeNs = DispatchTime.now().uptimeNanoseconds
+
+    public func setPairingOpen(_ open: Bool) {
+        stateLock.lock()
+        pairingOpen = open
+        stateLock.unlock()
+    }
+
+    public func start(port: UInt16 = 47890, hostName: String = Host.current().localizedName ?? "Mac") {
+        stop()
+        lastHostName = hostName
+        regeneratePairingCode(hostName: hostName, openPairing: true)
+        startBonjour(port: port, hostName: hostName)
+        startUdpServer(port: port)
+    }
+
+    public func stop() {
+        tcpListener?.cancel()
+        tcpListener = nil
+        DispatchQueue.main.async {
+            self.isBonjourAdvertising = false
+        }
+        stopUdpServer()
+        clearSessionKey()
+    }
+
+    public func clearSessionKey() {
+        stateLock.lock()
+        activeKc2h = nil
+        activeKh2c = nil
+        pairedDeviceId = nil
+        pairedPeerIp = nil
+        lastPeerAddrData = nil
+        replayWindow = ReplayWindow()
+        h2cTxSeq = 0
+        stateLock.unlock()
+    }
+
+    public func activeSessionMatches(deviceId: String) -> Bool {
+        stateLock.lock()
+        let matches = pairedDeviceId == deviceId && activeKc2h != nil
+        stateLock.unlock()
+        return matches
+    }
+
+    public func sendDisconnectNotice() {
+        stateLock.lock()
+        let fd = udpSocketFd
+        let key = activeKh2c
+        let peerData = lastPeerAddrData
+        guard key != nil else {
+            stateLock.unlock()
+            return
+        }
+        h2cTxSeq &+= 1
+        let seq = h2cTxSeq
+        stateLock.unlock()
+
+        guard let key, fd >= 0, let peerData, peerData.count == MemoryLayout<sockaddr_storage>.size else { return }
+        let ts = (DispatchTime.now().uptimeNanoseconds - startTimeNs) / 1000
+        let hdr = PacketHeader(
+            channel: .control,
+            msgType: ControlMsg.disconnect,
+            flags: ProtocolConstants.flagEncrypted,
+            sequence: seq,
+            timestampUs: ts,
+            payloadLen: 0
+        ).encode()
+        var wire = Data(capacity: 48)
+        wire.append(hdr)
+        guard let nonce = try? CryptoEngine.buildNonce(direction: .macToPhone, sequence: seq),
+              let sealed = try? CryptoEngine.encrypt(key: key, nonce: nonce, plaintext: Data(), aad: hdr) else {
+            return
+        }
+        wire.append(sealed)
+        let addrLen = peerData.withUnsafeBytes { raw -> socklen_t in
+            guard let ss = raw.bindMemory(to: sockaddr_storage.self).baseAddress else { return 0 }
+            return socklen_t(ss.pointee.ss_len)
+        }
+        guard addrLen > 0 else { return }
+        for _ in 0..<3 {
+            _ = wire.withUnsafeBytes { rawWire in
+                peerData.withUnsafeBytes { rawAddr in
+                    guard let sa = rawAddr.bindMemory(to: sockaddr.self).baseAddress else { return -1 }
+                    return sendto(fd, rawWire.baseAddress, wire.count, 0, sa, addrLen)
+                }
+            }
+        }
+    }
+
+    public func regeneratePairingCode(
+        hostName: String = Host.current().localizedName ?? "Mac",
+        openPairing: Bool = true
+    ) {
+        let pin = String(format: "%06d", Int.random(in: 0...999_999))
+        let qrSecret = CryptoEngine.randomBytes(16)
+        let secretHex = qrSecret.map { String(format: "%02x", $0) }.joined()
+        let localIp = Self.localWifiIpv4() ?? "127.0.0.1"
+        stateLock.lock()
+        lastHostName = hostName
+        activePin = pin
+        activeQrSecret = qrSecret
+        pairingIssuedAt = Date()
+        pairingOpen = openPairing
+        stateLock.unlock()
+        DispatchQueue.main.async {
+            self.currentPin = pin
+            self.lanIp = localIp
+            let encodedName = hostName.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "Mac"
+            let port = self.listeningPort == 0 ? 47890 : self.listeningPort
+            let payload = "gamepad://pair?v=2&name=\(encodedName)&host=\(localIp)&port=\(port)&secret=\(secretHex)"
+            self.qrPayload = payload
+            self.qrImage = Self.generateQRCode(from: payload)
+        }
+    }
+
+    public static func localWifiIpv4() -> String? {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+        var fallback: String?
+        for ptr in sequence(first: firstAddr, next: { $0.pointee.ifa_next }) {
+            let iface = ptr.pointee
+            guard let sa = iface.ifa_addr else { continue }
+            if sa.pointee.sa_family == UInt8(AF_INET) {
+                let name = String(cString: iface.ifa_name)
+                if name == "lo0" { continue }
+                var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                getnameinfo(sa, socklen_t(sa.pointee.sa_len), &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST)
+                let ip = String(cString: hostname)
+                if name == "en0" || name == "en1" {
+                    return ip
+                }
+                if fallback == nil && !ip.hasPrefix("169.254.") {
+                    fallback = ip
+                }
+            }
+        }
+        return fallback
+    }
+
+    private func startBonjour(port: UInt16, hostName: String) {
+        do {
+            let nwPort = NWEndpoint.Port(rawValue: port) ?? .any
+            let listener = try NWListener(using: .tcp, on: nwPort)
+            listener.service = NWListener.Service(name: hostName, type: Self.bonjourServiceType)
+            listener.stateUpdateHandler = { [weak self] state in
+                DispatchQueue.main.async {
+                    switch state {
+                    case .ready:
+                        self?.isBonjourAdvertising = true
+                        self?.listeningPort = listener.port?.rawValue ?? port
+                    case .failed, .cancelled:
+                        self?.isBonjourAdvertising = false
+                    default:
+                        break
+                    }
+                }
+            }
+            listener.newConnectionHandler = { [weak self] connection in
+                self?.handleTcpConnection(connection)
+            }
+            listener.start(queue: netQueue)
+            tcpListener = listener
+        } catch {
+            HostLogger.shared.log("Bonjour start failed: \(error.localizedDescription)", level: .error)
+            DispatchQueue.main.async {
+                self.isBonjourAdvertising = false
+            }
+        }
+    }
+
+    private func handleTcpConnection(_ connection: NWConnection) {
+        stateLock.lock()
+        if concurrentTcpCount >= Self.maxConcurrentTcp {
+            stateLock.unlock()
+            connection.cancel()
+            return
+        }
+        concurrentTcpCount += 1
+        stateLock.unlock()
+
+        let peerIp: String = {
+            if case let .hostPort(host, _) = connection.endpoint {
+                return "\(host)".split(separator: "%").first.map(String.init) ?? "peer"
+            }
+            return "peer"
+        }()
+
+        let releaseSlot = { [weak self] in
+            guard let self else { return }
+            self.stateLock.lock()
+            if self.concurrentTcpCount > 0 {
+                self.concurrentTcpCount -= 1
+            }
+            self.stateLock.unlock()
+        }
+
+        let timeoutWork = DispatchWorkItem { [weak connection] in
+            connection?.cancel()
+        }
+        netQueue.asyncAfter(deadline: .now() + 5.0, execute: timeoutWork)
+
+        let finishConn = {
+            timeoutWork.cancel()
+            connection.cancel()
+            releaseSlot()
+        }
+
+        connection.start(queue: netQueue)
+        readTcpFrame(connection) { [weak self] req in
+            guard let self, let req, let hdr = try? PacketHeader.decode(from: req),
+                  hdr.channel == .control else {
+                finishConn()
+                return
+            }
+            switch hdr.msgType {
+            case ControlMsg.pairRequest:
+                self.handlePakePairing(connection, req: req, peerIp: peerIp, finish: finishConn)
+            case ControlMsg.sessionHello:
+                self.handleSessionHello(connection, req: req, peerIp: peerIp, finish: finishConn)
+            default:
+                finishConn()
+            }
+        }
+    }
+
+    private func sendPairResult(_ conn: NWConnection, status: UInt8, extra: Data = Data(), completion: @escaping () -> Void) {
+        var payload = Data([status])
+        payload.append(extra)
+        let hdr = PacketHeader(
+            channel: .control,
+            msgType: ControlMsg.pairResult,
+            flags: 0,
+            sequence: 2,
+            timestampUs: 0,
+            payloadLen: UInt16(payload.count)
+        ).encode()
+        writeTcpFrame(conn, header: hdr, payload: payload) { _ in
+            completion()
+        }
+    }
+
+    private func handlePakePairing(_ conn: NWConnection, req: Data, peerIp: String, finish: @escaping () -> Void) {
+        let base = ProtocolConstants.headerSize
+        // Payload: auth_mode(1) || client_nonce(16) || pA(65) || name_len(2) || name
+        guard req.count >= base + 84 else {
+            finish()
+            return
+        }
+        let authMode = req[base]
+        guard authMode == 0x00 || authMode == 0x01 else {
+            sendPairResult(conn, status: 1, completion: finish)
+            return
+        }
+        let clientNonce = req.subdata(in: (base + 1)..<(base + 17))
+        let pA = req.subdata(in: (base + 17)..<(base + 82))
+        let deviceName = Self.parseDeviceName(from: req, offset: base + 82)
+
+        stateLock.lock()
+        let isOpen = pairingOpen
+        let expired = Date().timeIntervalSince(pairingIssuedAt) > Self.pairingTtlSeconds
+        if !isOpen {
+            stateLock.unlock()
+            sendPairResult(conn, status: 1, completion: finish)
+            HostLogger.shared.log("Rejected pairing from \(peerIp) (pairing closed)", level: .warn)
+            return
+        }
+        if expired {
+            stateLock.unlock()
+            regeneratePairingCode(hostName: lastHostName, openPairing: true)
+            sendPairResult(conn, status: 1, completion: finish)
+            HostLogger.shared.log("Pairing code expired — rotated PIN/QR", level: .warn)
+            return
+        }
+
+        let now = Date()
+        if let until = globalLockedUntil {
+            if now < until {
+                stateLock.unlock()
+                sendPairResult(conn, status: 1, completion: finish)
+                HostLogger.shared.log("Pairing globally rate-limited", level: .warn)
+                return
+            }
+            globalLockedUntil = nil
+            globalAttempts.removeAll()
+        }
+        globalAttempts.removeAll { now.timeIntervalSince($0) >= Self.pairWindowSeconds }
+        globalAttempts.append(now)
+        if globalAttempts.count > Self.maxPairAttempts {
+            globalLockedUntil = now.addingTimeInterval(Self.pairLockoutSeconds)
+            globalAttempts.removeAll()
+            stateLock.unlock()
+            regeneratePairingCode(hostName: lastHostName, openPairing: true)
+            sendPairResult(conn, status: 1, completion: finish)
+            HostLogger.shared.log("Global pairing limit reached — rotated PIN/QR", level: .warn)
+            return
+        }
+
+        let secretData = authMode == 0x01 ? activeQrSecret : Data(activePin.utf8)
+        let hId = hostId
+        stateLock.unlock()
+
+        let w = CryptoEngine.deriveSpake2W(secret: secretData, authMode: authMode)
+        guard let spakeOut = try? CryptoEngine.spake2HostRespond(w: w, pA: pA) else {
+            sendPairResult(conn, status: 1, completion: finish)
+            return
+        }
+        let hostNonce = CryptoEngine.randomBytes(16)
+        var chPayload = Data(capacity: 16 + spakeOut.pB.count)
+        chPayload.append(hostNonce)
+        chPayload.append(spakeOut.pB)
+        let chHdr = PacketHeader(
+            channel: .control,
+            msgType: ControlMsg.pairChallenge,
+            flags: 0,
+            sequence: 1,
+            timestampUs: 0,
+            payloadLen: UInt16(chPayload.count)
+        ).encode()
+
+        writeTcpFrame(conn, header: chHdr, payload: chPayload) { [weak self] okSend in
+            guard let self, okSend else {
+                finish()
+                return
+            }
+            self.readTcpFrame(conn) { ver in
+                guard let ver,
+                      let verHdr = try? PacketHeader.decode(from: ver),
+                      verHdr.msgType == ControlMsg.pairVerify,
+                      ver.count >= ProtocolConstants.headerSize + 48 else {
+                    finish()
+                    return
+                }
+                let vBase = ProtocolConstants.headerSize
+                let devIdData = ver.subdata(in: vBase..<(vBase + 16))
+                let clientMac = ver.subdata(in: (vBase + 16)..<(vBase + 48))
+
+                guard CryptoEngine.constantTimeEqual(clientMac, spakeOut.expectedClientMac) else {
+                    self.stateLock.lock()
+                    let shouldRotate = self.globalAttempts.count >= Self.maxPairAttempts
+                    if shouldRotate {
+                        self.globalLockedUntil = Date().addingTimeInterval(Self.pairLockoutSeconds)
+                        self.globalAttempts.removeAll()
+                    }
+                    self.stateLock.unlock()
+                    if shouldRotate {
+                        self.regeneratePairingCode(hostName: self.lastHostName, openPairing: true)
+                        HostLogger.shared.log("Too many wrong pairing attempts — rotated PIN/QR", level: .warn)
+                    } else {
+                        HostLogger.shared.log("Pairing rejected (bad code) from \(peerIp)", level: .warn)
+                    }
+                    self.sendPairResult(conn, status: 1, completion: finish)
+                    return
+                }
+
+                let rootPsk = CryptoEngine.deriveRootPsk(
+                    ke: spakeOut.ke,
+                    clientNonce: clientNonce,
+                    hostNonce: hostNonce,
+                    deviceId: devIdData
+                )
+                let (kC2H, kH2C) = CryptoEngine.deriveDirectionalKeys(
+                    rootPsk: rootPsk,
+                    clientNonce: clientNonce,
+                    hostNonce: hostNonce
+                )
+                let devIdHex = devIdData.map { String(format: "%02x", $0) }.joined()
+                let resolvedName = deviceName ?? "Android (\(peerIp))"
+
+                self.stateLock.lock()
+                self.globalAttempts.removeAll()
+                self.globalLockedUntil = nil
+                self.activeKc2h = kC2H
+                self.activeKh2c = kH2C
+                self.pairedDeviceId = devIdHex
+                self.pairedPeerIp = peerIp
+                self.replayWindow = ReplayWindow()
+                self.h2cTxSeq = 0
+                self.lastPeerAddrData = nil
+                self.stateLock.unlock()
+
+                self.regeneratePairingCode(hostName: self.lastHostName, openPairing: false)
+                let rootData = rootPsk.withUnsafeBytes { Data($0) }
+                self.onPaired?(devIdHex, resolvedName, peerIp, rootData)
+
+                var extra = Data(capacity: 16 + spakeOut.hostMac.count)
+                extra.append(hId)
+                extra.append(spakeOut.hostMac)
+                self.sendPairResult(conn, status: 0, extra: extra, completion: finish)
+            }
+        }
+    }
+
+    private func handleSessionHello(_ conn: NWConnection, req: Data, peerIp: String, finish: @escaping () -> Void) {
+        let base = ProtocolConstants.headerSize
+        guard req.count >= base + 34 else {
+            finish()
+            return
+        }
+        let devIdData = req.subdata(in: base..<(base + 16))
+        let clientNonce = req.subdata(in: (base + 16)..<(base + 32))
+        let deviceName = Self.parseDeviceName(from: req, offset: base + 32)
+        let devIdHex = devIdData.map { String(format: "%02x", $0) }.joined()
+
+        guard let trusted = trustedDeviceLookup?(devIdHex),
+              let pskB64 = trusted.sessionKeyBase64,
+              let pskData = Data(base64Encoded: pskB64),
+              pskData.count == 32 else {
+            sendPairResult(conn, status: 2, completion: finish)
+            return
+        }
+        let rootPsk = SymmetricKey(data: pskData)
+        let hostNonce = CryptoEngine.randomBytes(16)
+        let hostAuth = CryptoEngine.hmacSha256(
+            key: rootPsk,
+            label: "gamepad-v2-reauth-host",
+            parts: [devIdData, clientNonce, hostNonce]
+        )
+
+        var chPayload = Data(capacity: 48)
+        chPayload.append(hostNonce)
+        chPayload.append(hostAuth)
+        let chHdr = PacketHeader(
+            channel: .control,
+            msgType: ControlMsg.sessionChallenge,
+            flags: 0,
+            sequence: 1,
+            timestampUs: 0,
+            payloadLen: UInt16(chPayload.count)
+        ).encode()
+
+        writeTcpFrame(conn, header: chHdr, payload: chPayload) { [weak self] okSend in
+            guard let self, okSend else {
+                finish()
+                return
+            }
+            self.readTcpFrame(conn) { fin in
+                guard let fin,
+                      let finHdr = try? PacketHeader.decode(from: fin),
+                      finHdr.msgType == ControlMsg.sessionFinish,
+                      fin.count >= ProtocolConstants.headerSize + 32 else {
+                    finish()
+                    return
+                }
+                let clientAuth = fin.subdata(in: ProtocolConstants.headerSize..<(ProtocolConstants.headerSize + 32))
+                let expectedClient = CryptoEngine.hmacSha256(
+                    key: rootPsk,
+                    label: "gamepad-v2-reauth-client",
+                    parts: [devIdData, clientNonce, hostNonce]
+                )
+                guard CryptoEngine.constantTimeEqual(clientAuth, expectedClient) else {
+                    self.sendPairResult(conn, status: 2, completion: finish)
+                    return
+                }
+
+                let (kC2H, kH2C) = CryptoEngine.deriveDirectionalKeys(
+                    rootPsk: rootPsk,
+                    clientNonce: clientNonce,
+                    hostNonce: hostNonce
+                )
+                self.stateLock.lock()
+                self.activeKc2h = kC2H
+                self.activeKh2c = kH2C
+                self.pairedDeviceId = devIdHex
+                self.pairedPeerIp = peerIp
+                self.replayWindow = ReplayWindow()
+                self.h2cTxSeq = 0
+                self.lastPeerAddrData = nil
+                self.pairingOpen = false
+                let hId = self.hostId
+                self.stateLock.unlock()
+
+                let resolvedName = deviceName ?? trusted.name
+                self.onPaired?(devIdHex, resolvedName, peerIp, nil)
+
+                let ack = CryptoEngine.hmacSha256(
+                    key: rootPsk,
+                    label: "gamepad-v2-reauth-ack",
+                    parts: [clientNonce, hostNonce]
+                )
+                var extra = Data(capacity: 48)
+                extra.append(hId)
+                extra.append(ack)
+                self.sendPairResult(conn, status: 0, extra: extra, completion: finish)
+            }
+        }
+    }
+
+    private func readTcpFrame(_ conn: NWConnection, completion: @escaping (Data?) -> Void) {
+        conn.receive(minimumIncompleteLength: 4, maximumLength: 4) { lenData, _, _, err in
+            guard err == nil, let lenData, lenData.count == 4 else {
+                completion(nil)
+                return
+            }
+            let frameLen = Int(lenData.readBigEndian(at: 0) as UInt32)
+            guard (ProtocolConstants.headerSize...65536).contains(frameLen) else {
+                completion(nil)
+                return
+            }
+            conn.receive(minimumIncompleteLength: frameLen, maximumLength: frameLen) { body, _, _, err2 in
+                guard err2 == nil, let body, body.count == frameLen else {
+                    completion(nil)
+                    return
+                }
+                completion(body)
+            }
+        }
+    }
+
+    private func writeTcpFrame(_ conn: NWConnection, header: Data, payload: Data, completion: @escaping (Bool) -> Void) {
+        var frame = Data(capacity: 4 + header.count + payload.count)
+        frame.appendBigEndian(UInt32(header.count + payload.count))
+        frame.append(header)
+        frame.append(payload)
+        conn.send(content: frame, completion: .contentProcessed { err in
+            completion(err == nil)
+        })
+    }
+
+    private func startUdpServer(port: UInt16) {
+        let fd = socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else {
+            HostLogger.shared.log("UDP socket creation failed", level: .error)
+            return
+        }
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var tv = timeval(tv_sec: 2, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr = in_addr(s_addr: INADDR_ANY)
+
+        let bindRes = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bindRes == 0 else {
+            close(fd)
+            HostLogger.shared.log("UDP bind error on port \(port)", level: .error)
+            return
+        }
+
+        stateLock.lock()
+        udpSocketFd = fd
+        udpRunning = true
+        stateLock.unlock()
+
+        udpQueue.async { [weak self] in
+            self?.udpReceiveLoop(fd: fd)
+        }
+    }
+
+    private func stopUdpServer() {
+        stateLock.lock()
+        udpRunning = false
+        let fd = udpSocketFd
+        udpSocketFd = -1
+        stateLock.unlock()
+        if fd >= 0 {
+            close(fd)
+        }
+    }
+
+    private func udpReceiveLoop(fd: Int32) {
+        var buf = [UInt8](repeating: 0, count: 2048)
+        while true {
+            stateLock.lock()
+            let running = udpRunning
+            let kIn = activeKc2h
+            let kOut = activeKh2c
+            let expectedIp = pairedPeerIp
+            stateLock.unlock()
+            if !running { break }
+
+            var srcAddr = sockaddr_storage()
+            var srcLen = socklen_t(MemoryLayout<sockaddr_storage>.size)
+            let n = withUnsafeMutablePointer(to: &srcAddr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
+                    recvfrom(fd, &buf, buf.count, 0, saPtr, &srcLen)
+                }
+            }
+            if n < ProtocolConstants.headerSize + ProtocolConstants.aeadTagSize { continue }
+
+            let pktData = Data(buf[0..<n])
+            guard let hdr = try? PacketHeader.decode(from: pktData) else { continue }
+            let (peerIp, peerPort) = Self.extractEndpoint(from: &srcAddr, len: srcLen)
+
+            let isEnc = (hdr.flags & ProtocolConstants.flagEncrypted) != 0
+            guard isEnc, let kIn, let expectedIp, peerIp == expectedIp else {
+                onDecryptError?(peerIp)
+                continue
+            }
+            let aad = pktData.prefix(ProtocolConstants.headerSize)
+            let ct = pktData.dropFirst(ProtocolConstants.headerSize)
+            guard let nonce = try? CryptoEngine.buildNonce(direction: .phoneToMac, sequence: hdr.sequence),
+                  let payload = try? CryptoEngine.decrypt(key: kIn, nonce: nonce, ciphertextWithTag: Data(ct), aad: aad) else {
+                onDecryptError?(peerIp)
+                continue
+            }
+
+            let peerStorageData = withUnsafeBytes(of: srcAddr) { Data($0) }
+            stateLock.lock()
+            let accepted = activeKc2h != nil && replayWindow.checkAndAccept(hdr.sequence)
+            if accepted {
+                lastPeerAddrData = peerStorageData
+            }
+            stateLock.unlock()
+            guard accepted else {
+                onDecryptError?(peerIp)
+                continue
+            }
+
+            if hdr.channel == .input {
+                if hdr.msgType == InputMsg.gamepadState, let gp = try? GamepadState.decode(from: payload) {
+                    onGamepadInput?(gp, hdr.sequence, peerIp, peerPort)
+                } else if hdr.msgType == InputMsg.mouseEvent, payload.count >= 10 {
+                    let action = payload[0]
+                    let button = payload[1]
+                    let dx = Int16(bitPattern: payload.readBigEndian(at: 2))
+                    let dy = Int16(bitPattern: payload.readBigEndian(at: 4))
+                    let sx = Int16(bitPattern: payload.readBigEndian(at: 6))
+                    let sy = Int16(bitPattern: payload.readBigEndian(at: 8))
+                    onMouseInput?(action, button, dx, dy, sx, sy, peerIp, peerPort)
+                }
+            } else if hdr.channel == .control && hdr.msgType == ControlMsg.disconnect {
+                onPeerDisconnected?()
+            } else if hdr.channel == .control && hdr.msgType == ControlMsg.clipboardSync && !payload.isEmpty {
+                if payload.count <= Self.maxClipboardBytes, let text = String(data: payload, encoding: .utf8) {
+                    onClipboardSync?(text)
+                }
+            } else if hdr.channel == .control && hdr.msgType == ControlMsg.clockSyncPing && payload.count >= 8 {
+                onClockPing?(peerIp, peerPort)
+                guard let kOut else { continue }
+                let t1: UInt64 = payload.readBigEndian(at: 0)
+                let t2 = (DispatchTime.now().uptimeNanoseconds - startTimeNs) / 1000
+                let t3 = (DispatchTime.now().uptimeNanoseconds - startTimeNs) / 1000
+                stateLock.lock()
+                h2cTxSeq &+= 1
+                let seq = h2cTxSeq
+                stateLock.unlock()
+
+                let pong = ClockSyncPong(t1: t1, t2: t2, t3: t3).encode()
+                let pongHdr = PacketHeader(
+                    channel: .control,
+                    msgType: ControlMsg.clockSyncPong,
+                    flags: ProtocolConstants.flagEncrypted,
+                    sequence: seq,
+                    timestampUs: t3,
+                    payloadLen: UInt16(pong.count)
+                ).encode()
+                var wire = Data(capacity: 64)
+                wire.append(pongHdr)
+                if let txNonce = try? CryptoEngine.buildNonce(direction: .macToPhone, sequence: seq),
+                   let sealed = try? CryptoEngine.encrypt(key: kOut, nonce: txNonce, plaintext: pong, aad: pongHdr) {
+                    wire.append(sealed)
+                    _ = wire.withUnsafeBytes { raw in
+                        withUnsafePointer(to: &srcAddr) { saPtr in
+                            saPtr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                                sendto(fd, raw.baseAddress, wire.count, 0, sa, srcLen)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static func parseDeviceName(from req: Data, offset: Int) -> String? {
+        guard req.count >= offset + 2 else { return nil }
+        let nameLen = Int(req.readBigEndian(at: offset) as UInt16)
+        guard nameLen > 0, req.count >= offset + 2 + nameLen else { return nil }
+        let slice = req.subdata(in: (offset + 2)..<(offset + 2 + nameLen))
+        guard let str = String(data: slice, encoding: .utf8) else { return nil }
+        let clean = str.trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? nil : String(clean.prefix(48))
+    }
+
+    private static func extractEndpoint(from storage: inout sockaddr_storage, len: socklen_t) -> (String, UInt16) {
+        var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        var serv = [CChar](repeating: 0, count: Int(NI_MAXSERV))
+        let res = withUnsafePointer(to: &storage) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                getnameinfo(sa, len, &host, socklen_t(host.count), &serv, socklen_t(serv.count), NI_NUMERICHOST | NI_NUMERICSERV)
+            }
+        }
+        let ip = res == 0 ? String(cString: host) : "peer"
+        let port = res == 0 ? (UInt16(String(cString: serv)) ?? 0) : 0
+        return (ip, port)
+    }
+
+    public static func generateQRCode(from string: String) -> NSImage? {
+        guard let data = string.data(using: .utf8),
+              let filter = CIFilter(name: "CIQRCodeGenerator") else {
+            return nil
+        }
+        filter.setValue(data, forKey: "inputMessage")
+        filter.setValue("H", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else { return nil }
+
+        let ciContext = CIContext()
+        let extent = output.extent.integral
+        let w = Int(extent.width)
+        guard w > 0, let cgMatrix = ciContext.createCGImage(output, from: extent) else { return nil }
+
+        let bytesPerRow = w * 4
+        var raw = [UInt8](repeating: 255, count: w * bytesPerRow)
+        guard let sampleCtx = CGContext(
+            data: &raw,
+            width: w,
+            height: w,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        sampleCtx.interpolationQuality = .none
+        sampleCtx.draw(cgMatrix, in: CGRect(x: 0, y: 0, width: w, height: w))
+
+        let quiet = 3
+        let total = w + quiet * 2
+        let scale: CGFloat = 10.0
+        let pxW = Int(CGFloat(total) * scale)
+
+        guard let ctx = CGContext(
+            data: nil,
+            width: pxW,
+            height: pxW,
+            bitsPerComponent: 8,
+            bytesPerRow: pxW * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+
+        ctx.translateBy(x: 0, y: CGFloat(pxW))
+        ctx.scaleBy(x: 1, y: -1)
+
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: pxW, height: pxW))
+
+        let center = CGFloat(pxW) * 0.5
+        let rBall = CGFloat(w) * 0.115 * scale
+        let rHalo = rBall + scale * 0.55
+
+        let obsidian = CGColor(red: 20/255, green: 22/255, blue: 29/255, alpha: 1)
+        let redTop = CGColor(red: 183/255, green: 28/255, blue: 28/255, alpha: 1)
+        let redEye = CGColor(red: 211/255, green: 47/255, blue: 47/255, alpha: 1)
+        let redBright = CGColor(red: 229/255, green: 57/255, blue: 53/255, alpha: 1)
+        let pearlWhite = CGColor(red: 248/255, green: 250/255, blue: 252/255, alpha: 1)
+        let accentGold = CGColor(red: 1, green: 202/255, blue: 40/255, alpha: 1)
+
+        for my in 0..<w {
+            for mx in 0..<w {
+                let lum = raw[(my * w + mx) * 4]
+                if lum >= 128 { continue }
+                let cx = (CGFloat(mx + quiet) + 0.5) * scale
+                let cy = (CGFloat(my + quiet) + 0.5) * scale
+                if hypot(cx - center, cy - center) < rHalo + scale * 0.45 { continue }
+
+                let isFinder = (mx < 7 && my < 7) || (mx >= w - 7 && my < 7) || (mx < 7 && my >= w - 7)
+                if isFinder {
+                    let isCore = ((2...4).contains(mx) && (2...4).contains(my))
+                        || ((w - 5...w - 3).contains(mx) && (2...4).contains(my))
+                        || ((2...4).contains(mx) && (w - 5...w - 3).contains(my))
+                    ctx.setFillColor(isCore ? redEye : obsidian)
+                    ctx.fill(CGRect(x: CGFloat(mx + quiet) * scale, y: CGFloat(my + quiet) * scale, width: scale, height: scale))
+                } else {
+                    ctx.setFillColor(my < w / 2 ? redTop : obsidian)
+                    let r = scale * 0.43
+                    ctx.fillEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
+                }
+            }
+        }
+
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fillEllipse(in: CGRect(x: center - rHalo, y: center - rHalo, width: rHalo * 2, height: rHalo * 2))
+
+        ctx.setFillColor(obsidian)
+        ctx.fillEllipse(in: CGRect(x: center - rBall, y: center - rBall, width: rBall * 2, height: rBall * 2))
+
+        let rInner = rBall * 0.85
+        ctx.saveGState()
+        ctx.addEllipse(in: CGRect(x: center - rInner, y: center - rInner, width: rInner * 2, height: rInner * 2))
+        ctx.clip()
+        ctx.setFillColor(redBright)
+        ctx.fill(CGRect(x: center - rInner, y: center - rInner, width: rInner * 2, height: rInner))
+        ctx.setFillColor(pearlWhite)
+        ctx.fill(CGRect(x: center - rInner, y: center, width: rInner * 2, height: rInner))
+        ctx.setFillColor(obsidian)
+        let beltH = rBall * 0.26
+        ctx.fill(CGRect(x: center - rInner, y: center - beltH * 0.5, width: rInner * 2, height: beltH))
+        ctx.restoreGState()
+
+        let btnOuter = rBall * 0.34
+        let btnMid = rBall * 0.22
+        let btnCore = rBall * 0.12
+        ctx.setFillColor(obsidian)
+        ctx.fillEllipse(in: CGRect(x: center - btnOuter, y: center - btnOuter, width: btnOuter * 2, height: btnOuter * 2))
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fillEllipse(in: CGRect(x: center - btnMid, y: center - btnMid, width: btnMid * 2, height: btnMid * 2))
+        ctx.setFillColor(accentGold)
+        ctx.fillEllipse(in: CGRect(x: center - btnCore, y: center - btnCore, width: btnCore * 2, height: btnCore * 2))
+
+        guard let finalCG = ctx.makeImage() else { return nil }
+        return NSImage(cgImage: finalCG, size: NSSize(width: pxW, height: pxW))
+    }
+}
