@@ -18,6 +18,9 @@ class MacroEngineTest {
         assertNotNull(sv)
         assertEquals(ConsoleLayoutType.SWITCH, sv?.consoleType)
 
+        val gen9 = GameProfileCatalog.detectForGameTitle("Gen 9 Violate")
+        assertEquals("gen9_sv", gen9?.id)
+
         val pla = GameProfileCatalog.detectForGameTitle("Game Legends Arceus.xci")
         assertNotNull(pla)
         assertEquals(ConsoleLayoutType.SWITCH, pla?.consoleType)
@@ -44,6 +47,9 @@ class MacroEngineTest {
 
         engine.toggleAutoRun()
         assertTrue((engine.composeEffectiveMask(0) and ButtonMask.B) != 0)
+
+        engine.toggleDashL3()
+        assertTrue((engine.composeEffectiveMask(0) and ButtonMask.L3) != 0)
 
         engine.toggleTurboA()
         engine.tickTurboPhase()

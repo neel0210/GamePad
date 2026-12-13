@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 
 data class AssistState(
     val autoRunHoldB: Boolean = false,
+    val autoDashHoldL3: Boolean = false,
     val turboA: Boolean = false,
     val fastForward: Boolean = false,
     val isRecordingMacro: Boolean = false,
@@ -34,6 +35,10 @@ class MacroEngine(
 
     fun toggleAutoRun() {
         _assistState.value = _assistState.value.copy(autoRunHoldB = !_assistState.value.autoRunHoldB)
+    }
+
+    fun toggleDashL3() {
+        _assistState.value = _assistState.value.copy(autoDashHoldL3 = !_assistState.value.autoDashHoldL3)
     }
 
     fun toggleTurboA() {
@@ -137,6 +142,9 @@ class MacroEngine(
         val s = _assistState.value
         if (s.autoRunHoldB) {
             mask = mask or ButtonMask.B
+        }
+        if (s.autoDashHoldL3) {
+            mask = mask or ButtonMask.L3
         }
         if (s.turboA && turboPhaseOn) {
             mask = mask or ButtonMask.A

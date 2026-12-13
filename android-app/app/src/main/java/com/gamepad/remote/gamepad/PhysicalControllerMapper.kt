@@ -72,14 +72,24 @@ class PhysicalControllerMapper {
         leftStickX = slx
         leftStickY = sly
 
-        val rx = event.getAxisValue(MotionEvent.AXIS_Z)
-        val ry = event.getAxisValue(MotionEvent.AXIS_RZ)
+        val rxRaw = event.getAxisValue(MotionEvent.AXIS_Z)
+        val ryRaw = event.getAxisValue(MotionEvent.AXIS_RZ)
+        val rx = if (rxRaw != 0f || ryRaw != 0f) rxRaw else event.getAxisValue(MotionEvent.AXIS_RX)
+        val ry = if (rxRaw != 0f || ryRaw != 0f) ryRaw else event.getAxisValue(MotionEvent.AXIS_RY)
         val (srx, sry) = ControllerLayoutEngine.applyRadialDeadZone(rx, ry, deadZone)
         rightStickX = srx
         rightStickY = sry
 
-        leftTrigger = (event.getAxisValue(MotionEvent.AXIS_LTRIGGER).coerceIn(0f, 1f) * 255f).toInt()
-        rightTrigger = (event.getAxisValue(MotionEvent.AXIS_RTRIGGER).coerceIn(0f, 1f) * 255f).toInt()
+        val lt = maxOf(
+            event.getAxisValue(MotionEvent.AXIS_LTRIGGER),
+            event.getAxisValue(MotionEvent.AXIS_BRAKE)
+        )
+        val rt = maxOf(
+            event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
+            event.getAxisValue(MotionEvent.AXIS_GAS)
+        )
+        leftTrigger = (lt.coerceIn(0f, 1f) * 255f).toInt()
+        rightTrigger = (rt.coerceIn(0f, 1f) * 255f).toInt()
 
         val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
         val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)

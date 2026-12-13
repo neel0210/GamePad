@@ -161,7 +161,7 @@ fun GamepadOverlay(
         }
     }
 
-    LaunchedEffect(assistState.autoRunHoldB, editMode) {
+    LaunchedEffect(assistState.autoRunHoldB, assistState.autoDashHoldL3, editMode) {
         if (editMode) return@LaunchedEffect
         val combined = macroEngine.composeEffectiveMask(dpadMask or buttonsMask)
         if (combined != lastSentMask) {
@@ -254,21 +254,25 @@ fun GamepadOverlay(
                                                 val dy = ((change.position.y - cy) / radius).coerceIn(-1f, 1f)
                                                 nextDpad = nextDpad or ControllerLayoutEngine.resolveDpadMask(dx, dy, profile.deadZone)
                                             } else if (assigned == ControlElementId.LEFT_STICK && placement != null) {
-                                                val cx = placement.xNorm * widthPx
-                                                val cy = placement.yNorm * heightPx
-                                                val radius = 44f * placement.scale * density.density
-                                                val dx = ((change.position.x - cx) / radius).coerceIn(-1f, 1f)
-                                                val dy = ((change.position.y - cy) / radius).coerceIn(-1f, 1f)
-                                                nextLx = (dx * 32767f).roundToInt().coerceIn(-32767, 32767)
-                                                nextLy = (dy * 32767f).roundToInt().coerceIn(-32767, 32767)
+                                                val (sx, sy) = resolveStickAxes(
+                                                    change.position.x,
+                                                    change.position.y,
+                                                    placement.xNorm * widthPx,
+                                                    placement.yNorm * heightPx,
+                                                    48f * placement.scale * density.density
+                                                )
+                                                nextLx = sx
+                                                nextLy = sy
                                             } else if (assigned == ControlElementId.RIGHT_STICK && placement != null) {
-                                                val cx = placement.xNorm * widthPx
-                                                val cy = placement.yNorm * heightPx
-                                                val radius = 44f * placement.scale * density.density
-                                                val dx = ((change.position.x - cx) / radius).coerceIn(-1f, 1f)
-                                                val dy = ((change.position.y - cy) / radius).coerceIn(-1f, 1f)
-                                                nextRx = (dx * 32767f).roundToInt().coerceIn(-32767, 32767)
-                                                nextRy = (dy * 32767f).roundToInt().coerceIn(-32767, 32767)
+                                                val (sx, sy) = resolveStickAxes(
+                                                    change.position.x,
+                                                    change.position.y,
+                                                    placement.xNorm * widthPx,
+                                                    placement.yNorm * heightPx,
+                                                    48f * placement.scale * density.density
+                                                )
+                                                nextRx = sx
+                                                nextRy = sy
                                             } else if (assigned == ControlElementId.NDS_TOUCH && placement != null) {
                                                 val boxW = 220f * placement.scale * density.density
                                                 val boxH = 165f * placement.scale * density.density
@@ -396,6 +400,23 @@ fun GamepadOverlay(
     }
 }
 
+private fun resolveStickAxes(
+    posX: Float,
+    posY: Float,
+    cx: Float,
+    cy: Float,
+    radius: Float
+): Pair<Int, Int> {
+    if (radius <= 0f) return 0 to 0
+    val rawDx = (posX - cx) / radius
+    val rawDy = (posY - cy) / radius
+    val mag = hypot(rawDx, rawDy)
+    val dx = if (mag > 1f) rawDx / mag else rawDx
+    val dy = if (mag > 1f) rawDy / mag else rawDy
+    return (dx * 32767f).roundToInt().coerceIn(-32767, 32767) to
+        (dy * 32767f).roundToInt().coerceIn(-32767, 32767)
+}
+
 private fun findHitControl(
     pos: Offset,
     placements: List<ControlPlacement>,
@@ -435,8 +456,8 @@ private fun findHitControl(
             }
             else -> {
                 val radius = when {
-                    p.id == ControlElementId.DPAD -> 64f
-                    isStick -> 50f
+                    p.id == ControlElementId.DPAD -> 54f
+                    isStick -> 56f
                     else -> 40f
                 } * p.scale * density
                 val d = hypot(pos.x - cx, pos.y - cy)
@@ -445,8 +466,7 @@ private fun findHitControl(
         }
 
         if (normDist != null) {
-            // Face/action buttons & D-Pad take priority over analog stick visuals
-            val priorityPenalty = if (isStick) 2.0f else 0f
+            val priorityPenalty = if (isStick) 0.15f else 0f
             val score = normDist + priorityPenalty
             if (score < bestScore) {
                 bestScore = score
@@ -684,6 +704,12 @@ private fun GameAssistBar(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            HudPillButton(
+                label = "Dash(L3)",
+                active = assist.autoDashHoldL3,
+                activeColor = AppPalette.AppEmerald,
+                style = style
+            ) { macroEngine.toggleDashL3() }
             HudPillButton(
                 label = "Run(B)",
                 active = assist.autoRunHoldB,

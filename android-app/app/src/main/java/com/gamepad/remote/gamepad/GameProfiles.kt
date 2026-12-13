@@ -28,7 +28,7 @@ object GameProfileCatalog {
         GameProfile(
             id = "gen9_sv",
             title = "Scarlet / Violet",
-            matchKeywords = listOf("scarlet", "violet", "violate"),
+            matchKeywords = listOf("scarlet", "violet", "violate", "gen 9", "gen9", "paldea", "sv"),
             consoleType = ConsoleLayoutType.SWITCH,
             shortcuts = switchOpenWorldShortcuts()
         ),

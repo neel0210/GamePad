@@ -66,4 +66,14 @@ final class KeyMapTests: XCTestCase {
         XCTAssertEqual(launcher.emulatorChoice(for: gba), .mgba)
         XCTAssertEqual(launcher.emulatorChoice(for: nsp), .nxplay)
     }
+
+    func testRyujinxMapsLeftStickToWasdSeparateFromDpad() {
+        let injector = InputInjector()
+        injector.activeProfile = .defaultProfile(for: .ryujinx)
+        XCTAssertTrue(EmulatorId.ryujinx.supportsAnalogSticks)
+        let stickTrans = injector.computeTransitions(from: 0, to: (UInt32(1) << 21) | (UInt32(1) << 24))
+        XCTAssertEqual(stickTrans.map(\.keyCode).sorted(), [2, 13]) // D=2, W=13
+        let dpadTrans = injector.computeTransitions(from: 0, to: GamepadButton.dpadUp.bitMask)
+        XCTAssertEqual(dpadTrans.map(\.keyCode), [126]) // UpArrow=126
+    }
 }

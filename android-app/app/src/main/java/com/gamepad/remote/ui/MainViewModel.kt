@@ -225,9 +225,7 @@ class MainViewModel @Inject constructor(
             leftHanded = preset.leftHanded,
             mirrored = preset.mirrored,
             deadZone = preset.deadZone,
-            placements = preset.placements.filterNot {
-                it.id == ControlElementId.LEFT_STICK || it.id == ControlElementId.RIGHT_STICK
-            }
+            placements = preset.placements
         )
         physicalMapper.deadZone = preset.deadZone
         _controllerProfile.value = nextCfg
@@ -348,19 +346,24 @@ class MainViewModel @Inject constructor(
         )
     }
 
-    private fun shapeAxis(raw: Short, deadzone: Float, sensitivity: Float): Short {
-        val norm = raw / 32767f
-        if (kotlin.math.abs(norm) < deadzone) return 0
-        val scaled = (norm * sensitivity).coerceIn(-1f, 1f)
-        return (scaled * 32767f).toInt().toShort()
-    }
-
     fun sendStickAxes(lx: Short, ly: Short, rx: Short, ry: Short) {
         val s = settings.value
-        latestLx = shapeAxis(lx, s.stickDeadzone, s.stickSensitivity)
-        latestLy = shapeAxis(ly, s.stickDeadzone, s.stickSensitivity)
-        latestRx = shapeAxis(rx, s.stickDeadzone, s.stickSensitivity)
-        latestRy = shapeAxis(ry, s.stickDeadzone, s.stickSensitivity)
+        val (slx, sly) = ControllerLayoutEngine.applyRadialDeadZone(
+            lx / 32767f,
+            ly / 32767f,
+            s.stickDeadzone,
+            s.stickSensitivity
+        )
+        val (srx, sry) = ControllerLayoutEngine.applyRadialDeadZone(
+            rx / 32767f,
+            ry / 32767f,
+            s.stickDeadzone,
+            s.stickSensitivity
+        )
+        latestLx = slx
+        latestLy = sly
+        latestRx = srx
+        latestRy = sry
         sessionClient.sendGamepad(
             GamepadState(
                 buttons = latestButtonsMask,
@@ -442,6 +445,14 @@ class MainViewModel @Inject constructor(
 
     private fun loadLayoutConfig(): ControllerProfileConfig {
         val defaults = ControllerLayoutEngine.defaultPlacements(ConsoleLayoutType.SWITCH)
+        val layoutVersion = layoutPrefs.getInt("layout_version", 1)
+        if (layoutVersion < 2) {
+            layoutPrefs.edit()
+                .putInt("layout_version", 2)
+                .remove("placements")
+                .apply()
+            return ControllerProfileConfig(consoleType = ConsoleLayoutType.SWITCH, placements = defaults)
+        }
         val raw = layoutPrefs.getString("placements", null)
             ?: return ControllerProfileConfig(consoleType = ConsoleLayoutType.SWITCH, placements = defaults)
         val parsed = runCatching {
@@ -473,7 +484,10 @@ class MainViewModel @Inject constructor(
     }
 
     private fun saveLayoutConfig(cfg: ControllerProfileConfig) {
-        layoutPrefs.edit().putString("placements", encodePlacements(cfg.placements).toString()).apply()
+        layoutPrefs.edit()
+            .putInt("layout_version", 2)
+            .putString("placements", encodePlacements(cfg.placements).toString())
+            .apply()
     }
 
     private fun encodePlacements(placements: List<ControlPlacement>): JSONArray {

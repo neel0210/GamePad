@@ -63,7 +63,7 @@ public final class InputInjector {
                 out.append(KeyTransition(keyCode: keyCode, isDown: isDown))
             }
         }
-        if activeProfile.emulator == .nxplay {
+        if activeProfile.emulator.supportsAnalogSticks {
             let stickMap: [(Int, UInt32, UInt16, Bool)] = [
                 (21, Self.lStickUpBit, UInt16(kVK_ANSI_W), false),
                 (22, Self.lStickDownBit, UInt16(kVK_ANSI_S), false),
@@ -91,8 +91,8 @@ public final class InputInjector {
         queue.async { [weak self] in
             guard let self else { return }
             var effectiveButtons = state.buttons
-            let stickThresh: Int16 = 8000
-            if self.activeProfile.emulator == .nxplay {
+            let stickThresh: Int16 = 4500
+            if self.activeProfile.emulator.supportsAnalogSticks {
                 if state.leftStickY < -stickThresh { effectiveButtons |= Self.lStickUpBit }
                 else if state.leftStickY > stickThresh { effectiveButtons |= Self.lStickDownBit }
                 if state.leftStickX < -stickThresh { effectiveButtons |= Self.lStickLeftBit }

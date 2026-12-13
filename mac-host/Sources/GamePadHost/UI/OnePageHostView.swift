@@ -278,7 +278,7 @@ struct OnePageHostView: View {
                 .buttonStyle(CleanSecondaryButtonStyle(compact: true))
             }
 
-            if controller.selectedEmulator == .nxplay {
+            if controller.selectedEmulator.supportsAnalogSticks {
                 let stickChoices = stickOptions(for: target)
                 if !stickChoices.isEmpty {
                     HStack(spacing: 8) {

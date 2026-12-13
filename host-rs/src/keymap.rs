@@ -40,6 +40,8 @@ pub const BUTTON_LABELS: &[(u32, &str)] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeymapProfile {
     NxPlay,
+    Ryujinx,
+    Citra,
     Mgba,
     OpenEmu,
     MelonDs,
@@ -49,6 +51,8 @@ pub enum KeymapProfile {
 impl KeymapProfile {
     pub const ALL: &'static [KeymapProfile] = &[
         KeymapProfile::NxPlay,
+        KeymapProfile::Ryujinx,
+        KeymapProfile::Citra,
         KeymapProfile::Mgba,
         KeymapProfile::OpenEmu,
         KeymapProfile::MelonDs,
@@ -66,10 +70,16 @@ impl KeymapProfile {
         }
     }
 
+    pub fn supports_analog_sticks(self) -> bool {
+        matches!(self, KeymapProfile::NxPlay | KeymapProfile::Ryujinx | KeymapProfile::Citra)
+    }
+
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn id(self) -> &'static str {
         match self {
             KeymapProfile::NxPlay => "nxplay",
+            KeymapProfile::Ryujinx => "ryujinx",
+            KeymapProfile::Citra => "citra",
             KeymapProfile::Mgba => "mgba",
             KeymapProfile::OpenEmu => "openemu",
             KeymapProfile::MelonDs => "melonds",
@@ -80,6 +90,8 @@ impl KeymapProfile {
     pub fn label(self) -> &'static str {
         match self {
             KeymapProfile::NxPlay => "Switch / NX Play",
+            KeymapProfile::Ryujinx => "Ryujinx",
+            KeymapProfile::Citra => "Citra / Azahar",
             KeymapProfile::Mgba => "mGBA / RetroArch",
             KeymapProfile::OpenEmu => "OpenEmu",
             KeymapProfile::MelonDs => "melonDS",
@@ -90,8 +102,8 @@ impl KeymapProfile {
 
 pub fn compose_effective_buttons_for_profile(gp: GamepadState, profile: KeymapProfile) -> u32 {
     let mut b = gp.buttons;
-    const STICK_THRESH: i16 = 8_000;
-    if profile == KeymapProfile::NxPlay {
+    const STICK_THRESH: i16 = 4_500;
+    if profile.supports_analog_sticks() {
         if gp.left_stick_y < -STICK_THRESH {
             b |= 1u32 << 21; // LSTICK_UP
         } else if gp.left_stick_y > STICK_THRESH {
@@ -169,7 +181,7 @@ pub fn map_button_to_mac_keycode(bit: u32, profile: KeymapProfile) -> Option<u16
     const KVK_UP: u16 = 0x7E;
 
     match profile {
-        KeymapProfile::NxPlay => match bit {
+        KeymapProfile::NxPlay | KeymapProfile::Ryujinx | KeymapProfile::Citra => match bit {
             0 => Some(KVK_J),      // A
             1 => Some(KVK_K),      // B
             2 => Some(KVK_U),      // X
@@ -336,7 +348,7 @@ pub fn map_button_to_enigo_key(bit: u32, profile: KeymapProfile) -> Option<Key> 
     let letter = |c: char| -> Key { Key::Unicode(c) };
 
     match profile {
-        KeymapProfile::NxPlay => match bit {
+        KeymapProfile::NxPlay | KeymapProfile::Ryujinx | KeymapProfile::Citra => match bit {
             0 => Some(letter('j')),
             1 => Some(letter('k')),
             2 => Some(letter('u')),
@@ -494,7 +506,7 @@ pub fn key_name_from_egui(key: egui::Key) -> Option<&'static str> {
 
 pub fn default_key_name(bit: u32, profile: KeymapProfile) -> &'static str {
     match profile {
-        KeymapProfile::NxPlay => match bit {
+        KeymapProfile::NxPlay | KeymapProfile::Ryujinx | KeymapProfile::Citra => match bit {
             0 => "J", 1 => "K", 2 => "U", 3 => "I",
             4 => "Q", 5 => "E", 6 => "Z", 7 => "C",
             8 => "Return", 9 => "Tab", 10 => "H",
@@ -667,6 +679,28 @@ mod tests {
         assert_ne!(eff & (1 << 13), 0); // D-Pad LEFT
         assert_eq!(eff & (1 << 23), 0);
         assert_eq!(eff & (1 << 25), 0);
+    }
+
+    #[test]
+    fn ryujinx_and_citra_keep_left_stick_separate_from_dpad() {
+        let gp = GamepadState {
+            buttons: 1 << 12, // D-Pad DOWN
+            left_stick_x: -6_000,
+            left_stick_y: 6_000,
+            right_stick_x: 0,
+            right_stick_y: -6_000,
+            left_trigger: 0,
+            right_trigger: 0,
+            special_flags: 0,
+        };
+        for prof in [KeymapProfile::Ryujinx, KeymapProfile::Citra] {
+            assert!(prof.supports_analog_sticks());
+            let eff = compose_effective_buttons_for_profile(gp, prof);
+            assert_ne!(eff & (1 << 12), 0);
+            assert_ne!(eff & (1 << 22), 0); // LS-DN
+            assert_ne!(eff & (1 << 23), 0); // LS-LT
+            assert_ne!(eff & (1 << 25), 0); // RS-UP
+        }
     }
 
     #[test]

@@ -33,20 +33,31 @@ class ControllerLayoutEngineTest {
     }
 
     @Test
-    fun switchLayout_includesL3R3AndTriggersWithoutOnScreenSticks() {
-        val ids = ControllerLayoutEngine.defaultPlacements(ConsoleLayoutType.SWITCH).map { it.id }.toSet()
+    fun switchLayout_includesNintendoDualSticksTriggersAndFaceDiamond() {
+        val placements = ControllerLayoutEngine.defaultPlacements(ConsoleLayoutType.SWITCH)
+        val ids = placements.map { it.id }.toSet()
         listOf(
+            ControlElementId.LEFT_STICK,
+            ControlElementId.RIGHT_STICK,
             ControlElementId.L,
             ControlElementId.R,
             ControlElementId.ZL,
             ControlElementId.ZR,
             ControlElementId.L3,
             ControlElementId.R3,
-            ControlElementId.DPAD
+            ControlElementId.DPAD,
+            ControlElementId.A,
+            ControlElementId.B,
+            ControlElementId.X,
+            ControlElementId.Y
         ).forEach { expected ->
             assertTrue("Missing $expected in SWITCH layout", expected in ids)
         }
-        assertTrue("LEFT_STICK should not be in default layout", ControlElementId.LEFT_STICK !in ids)
-        assertTrue("RIGHT_STICK should not be in default layout", ControlElementId.RIGHT_STICK !in ids)
+        val byId = placements.associateBy { it.id }
+        // Nintendo diamond: A right, B bottom, X top, Y left
+        assertTrue(byId.getValue(ControlElementId.A).xNorm > byId.getValue(ControlElementId.Y).xNorm)
+        assertTrue(byId.getValue(ControlElementId.B).yNorm > byId.getValue(ControlElementId.X).yNorm)
+        // Left stick ergonomic upper-left above D-Pad
+        assertTrue(byId.getValue(ControlElementId.LEFT_STICK).yNorm < byId.getValue(ControlElementId.DPAD).yNorm)
     }
 }
