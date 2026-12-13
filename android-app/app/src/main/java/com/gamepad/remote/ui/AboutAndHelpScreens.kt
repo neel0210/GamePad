@@ -176,7 +176,6 @@ fun TroubleshootingScreen(onBack: () -> Unit) {
                 OutlinedButton(onClick = onBack) { Text("Back", maxLines = 1) }
             }
             TroubleCard(stringResource(R.string.trouble_cant_find_mac_q), stringResource(R.string.trouble_cant_find_mac_a))
-            TroubleCard(stringResource(R.string.trouble_video_laggy_q), stringResource(R.string.trouble_video_laggy_a))
             TroubleCard(stringResource(R.string.trouble_buttons_q), stringResource(R.string.trouble_buttons_a))
         }
     }

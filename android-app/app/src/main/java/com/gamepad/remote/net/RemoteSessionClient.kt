@@ -6,6 +6,7 @@ import com.gamepad.remote.crypto.CryptoEngine
 import com.gamepad.remote.crypto.DirectionalKeys
 import com.gamepad.remote.crypto.ReplayGuard
 import com.gamepad.remote.discovery.DiscoveredHost
+import com.gamepad.remote.discovery.TransportType
 import com.gamepad.remote.protocol.Channel
 import com.gamepad.remote.protocol.ClockSyncPong
 import com.gamepad.remote.protocol.ControlMsg
@@ -481,7 +482,7 @@ class RemoteSessionClient @Inject constructor(
                     val t4 = System.nanoTime() / 1000L
                     val pong = ClockSyncPong.readFrom(ByteBuffer.wrap(payload))
                     val rttUs = pong.computeRttUs(t4).coerceAtLeast(0L)
-                    latencyTracker.recordClockSample(rttUs, pong.computeOffsetUs(t4))
+                    latencyTracker.recordRtt(TransportType.WIFI, rttUs / 1000f)
                 }
             }
             Channel.INPUT -> {}
