@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MAC_HOST_DIR="$(dirname "$SCRIPT_DIR")"
 DIST_DIR="$MAC_HOST_DIR/dist"
-APP_BUNDLE="$DIST_DIR/PokePadHost.app"
+APP_BUNDLE="$DIST_DIR/GamePadHost.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
@@ -12,13 +12,13 @@ RESOURCES_DIR="$CONTENTS_DIR/Resources"
 cd "$MAC_HOST_DIR"
 swift build -c release --arch arm64 --arch x86_64
 
-BIN_PATH="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/PokePadHost"
+BIN_PATH="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/GamePadHost"
 
 rm -rf "$DIST_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
-cp "$BIN_PATH" "$MACOS_DIR/PokePadHost"
-chmod +x "$MACOS_DIR/PokePadHost"
-strip -x "$MACOS_DIR/PokePadHost" 2>/dev/null || true
+cp "$BIN_PATH" "$MACOS_DIR/GamePadHost"
+chmod +x "$MACOS_DIR/GamePadHost"
+strip -x "$MACOS_DIR/GamePadHost" 2>/dev/null || true
 
 ICON_PNG="$(dirname "$MAC_HOST_DIR")/host-rs/assets/icon.png"
 if [[ -f "$ICON_PNG" ]] && command -v iconutil >/dev/null 2>&1; then
@@ -36,9 +36,9 @@ if [[ -f "$ICON_PNG" ]] && command -v iconutil >/dev/null 2>&1; then
   rm -rf "$ICONSET_DIR"
 fi
 
-BUILD_SHA="${POKEPAD_BUILD_SHA:-${GITHUB_SHA:-$(git -C "$MAC_HOST_DIR" rev-parse --short HEAD 2>/dev/null || echo dev)}}"
+BUILD_SHA="${GAMEPAD_BUILD_SHA:-${GITHUB_SHA:-$(git -C "$MAC_HOST_DIR" rev-parse --short HEAD 2>/dev/null || echo dev)}}"
 BUILD_SHA="${BUILD_SHA:0:7}"
-APP_VERSION="${POKEPAD_VERSION_NAME:-0.10}"
+APP_VERSION="${GAMEPAD_VERSION_NAME:-0.10}"
 
 cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -46,18 +46,18 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>PokePadHost</string>
+    <string>GamePadHost</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
-    <string>com.pokepad.host</string>
+    <string>com.gamepad.host</string>
     <key>CFBundleName</key>
-    <string>PokePad Host</string>
+    <string>GamePad Host</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
     <string>${APP_VERSION}</string>
-    <key>PokePadBuildSHA</key>
+    <key>GamePadBuildSHA</key>
     <string>${BUILD_SHA}</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
@@ -66,10 +66,10 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>PokePad Host advertises via Bonjour and streams low-latency video/input on your local WiFi network.</string>
+    <string>GamePad Host advertises via Bonjour and receives low-latency encrypted input on your local WiFi network.</string>
     <key>NSBonjourServices</key>
     <array>
-        <string>_pokepad._tcp</string>
+        <string>_gamepad._tcp</string>
     </array>
 </dict>
 </plist>
@@ -77,8 +77,8 @@ PLIST
 
 SIGN_IDENTITY="${SIGNING_IDENTITY:-${DEVELOPER_ID_APP:-}}"
 if [[ -z "$SIGN_IDENTITY" ]] && command -v security >/dev/null 2>&1; then
-  if security find-identity -v -p codesigning 2>/dev/null | grep -q "PokePad Local Sign"; then
-    SIGN_IDENTITY="PokePad Local Sign"
+  if security find-identity -v -p codesigning 2>/dev/null | grep -q "GamePad Local Sign"; then
+    SIGN_IDENTITY="GamePad Local Sign"
   else
     SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application|Apple Development/{print $2; exit}')"
   fi
@@ -94,7 +94,7 @@ fi
 
 echo "Built .app: $APP_BUNDLE"
 if [[ "${1:-}" == "--dmg" ]] && command -v hdiutil >/dev/null 2>&1; then
-  DMG_PATH="$DIST_DIR/PokePadHost.dmg"
-  hdiutil create -volname "PokePad Host" -srcfolder "$APP_BUNDLE" -ov -format UDZO "$DMG_PATH"
+  DMG_PATH="$DIST_DIR/GamePadHost.dmg"
+  hdiutil create -volname "GamePad Host" -srcfolder "$APP_BUNDLE" -ov -format UDZO "$DMG_PATH"
   echo "Built .dmg: $DMG_PATH"
 fi

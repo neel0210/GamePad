@@ -1,4 +1,4 @@
--keep class com.pokepad.remote.protocol.** { *; }
+-keep class com.gamepad.remote.protocol.** { *; }
 -keep class org.bouncycastle.** { *; }
 -dontwarn org.bouncycastle.**
 -dontwarn com.google.errorprone.annotations.**

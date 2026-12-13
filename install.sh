@@ -1,8 +1,8 @@
 #!/bin/bash
 # ==============================================================================
-# PokePad Host Installer & Updater for macOS
+# GamePad Host Installer & Updater for macOS
 #
-# One-liner to install / update (bypasses macOS Gatekeeper quarantine):
+# One-liner to install / update (verifies Ed25519 + macOS code signature):
 #   curl -fsSL https://raw.githubusercontent.com/neel0210/GamePad/main/install.sh | bash
 #
 # Pass --rs for the Rust macOS build instead of the native Swift app:
@@ -11,16 +11,16 @@
 set -euo pipefail
 
 REPO="neel0210/GamePad"
-APP_NAME="PokePadHost"
-ZIP_ASSET="PokePadHost-macOS.zip"
-DMG_ASSET="PokePadHost.dmg"
-PROC_NAME="PokePadHost"
+APP_NAME="GamePadHost"
+ZIP_ASSET="GamePadHost-macOS.zip"
+DMG_ASSET="GamePadHost.dmg"
+PROC_NAME="GamePadHost"
 
 if [[ "${1:-}" == "--rs" ]]; then
-    APP_NAME="PokePadHost-RS"
-    ZIP_ASSET="PokePadHost-RS-macOS.zip"
-    DMG_ASSET="PokePadHost-RS.dmg"
-    PROC_NAME="pokepad-host"
+    APP_NAME="GamePadHost-RS"
+    ZIP_ASSET="GamePadHost-RS-macOS.zip"
+    DMG_ASSET="GamePadHost-RS.dmg"
+    PROC_NAME="gamepad-host"
 fi
 
 TARGET_DIR="/Applications"
@@ -32,7 +32,7 @@ RED='\033[0;31m'
 RESET='\033[0m'
 
 echo ""
-echo -e "${CYAN}${BOLD}━━━ PokePad Host macOS Installer ━━━${RESET}"
+echo -e "${CYAN}${BOLD}━━━ GamePad Host macOS Installer ━━━${RESET}"
 echo ""
 
 if [ "$(uname -s)" != "Darwin" ]; then
@@ -116,8 +116,37 @@ fi
 rm -rf "${TARGET_APP}"
 cp -R "${EXTRACTED_APP}" "${TARGET_APP}"
 
-echo -e "${CYAN}▸${RESET} Clearing macOS Gatekeeper quarantine..."
-xattr -cr "${TARGET_APP}" 2>/dev/null || true
+echo -e "${CYAN}▸${RESET} Verifying Ed25519 release signature & code signature..."
+SIG_URL=$(echo "${RELEASE_JSON}" | grep '"browser_download_url":' | grep -F "${ARCHIVE_NAME}.sig" | head -n 1 | sed -E 's/.*"browser_download_url":[[:space:]]*"([^"]+)".*/\1/' || true)
+if [ -n "${SIG_URL}" ]; then
+    SIG_FILE="${TMP_DIR}/${ARCHIVE_NAME}.sig"
+    curl -fsSL -o "${SIG_FILE}" "${SIG_URL}"
+    swift - "${TMP_FILE}" "${SIG_FILE}" <<'SWIFT'
+import CryptoKit
+import Foundation
+let args = CommandLine.arguments
+let payload = try Data(contentsOf: URL(fileURLWithPath: args[1]))
+let sig = try Data(contentsOf: URL(fileURLWithPath: args[2]))
+let pub = try Curve25519.Signing.PublicKey(rawRepresentation: Data([
+    0xc6, 0xaa, 0x41, 0xcc, 0x6a, 0x77, 0x37, 0x22, 0xf9, 0xff, 0x19, 0xfb, 0x5c, 0xdd, 0x4a, 0xa9,
+    0xf1, 0x02, 0x4f, 0x27, 0xbd, 0x8e, 0xd8, 0x88, 0x91, 0x10, 0x24, 0x65, 0x6a, 0x8e, 0x32, 0x07
+]))
+guard pub.isValidSignature(sig, for: payload) else {
+    fputs("Ed25519 release signature verification failed!\n", stderr)
+    exit(1)
+}
+SWIFT
+else
+    echo -e "${RED}Error: missing ${ARCHIVE_NAME}.sig in release.${RESET}"
+    rm -rf "${TARGET_APP}"
+    exit 1
+fi
+
+if ! codesign --verify --deep --strict "${TARGET_APP}" 2>/dev/null; then
+    echo -e "${RED}Error: macOS code signature verification failed.${RESET}"
+    rm -rf "${TARGET_APP}"
+    exit 1
+fi
 
 echo ""
 echo -e "${GREEN}${BOLD}${APP_NAME} (${TAG_NAME}) installed!${RESET}"

@@ -1,5 +1,5 @@
 (() => {
-  // 1. 3.0s Pokédex Boot Splash
+  // 1. 3.0s Index Boot Splash
   const splash = document.getElementById("intro-splash");
   const skipBtn = document.getElementById("intro-skip");
   document.body.classList.add("is-splashing");
@@ -42,7 +42,7 @@
         heroImg.style.opacity = "0.35";
         window.setTimeout(() => {
           heroImg.src = src;
-          heroImg.alt = label || "PokePad Screenshot";
+          heroImg.alt = label || "GamePad Screenshot";
           heroImg.style.opacity = "1";
         }, 120);
       }
@@ -72,7 +72,7 @@
 
   if (heroZoomBtn && heroImg) {
     heroZoomBtn.addEventListener("click", () => {
-      openLightbox(heroImg.getAttribute("src") || "", heroLabel ? heroLabel.textContent : "PokePad Remote");
+      openLightbox(heroImg.getAttribute("src") || "", heroLabel ? heroLabel.textContent : "GamePad Remote");
     });
   }
 
@@ -106,15 +106,15 @@
     },
     windows: {
       title: "pwsh // windows host",
-      code: `git clone https://github.com/neel0210/GamePad.git\ncd GamePad\npython build.py --exe      # Run Rust tests + build pokepad-host.exe`,
+      code: `git clone https://github.com/neel0210/GamePad.git\ncd GamePad\npython build.py --exe      # Run Rust tests + build gamepad-host.exe`,
     },
     mac: {
       title: "zsh // macos app + dmg",
-      code: `git clone https://github.com/neel0210/GamePad.git\ncd GamePad/mac-host\nswift test\nbash scripts/build_dmg.sh  # Package PokePadHost.app & .dmg`,
+      code: `git clone https://github.com/neel0210/GamePad.git\ncd GamePad/mac-host\nswift test\nbash scripts/build_dmg.sh  # Package GamePadHost.app & .dmg`,
     },
     android: {
       title: "bash // android apk",
-      code: `git clone https://github.com/neel0210/GamePad.git\ncd GamePad\npython build.py --android  # Unit tests + assembleDebug APK\npython build.py --reinstall-apk  # Clean install via ADB`,
+      code: `git clone https://github.com/neel0210/GamePad.git\ncd GamePad\npython build.py --android  # Unit tests + release APK\npython build.py --reinstall-apk  # Clean install via ADB`,
     },
   };
 

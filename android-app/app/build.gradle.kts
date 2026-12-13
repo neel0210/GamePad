@@ -16,31 +16,31 @@ val keystoreProps = Properties().apply {
 }
 
 android {
-    namespace = "com.pokepad.remote"
+    namespace = "com.gamepad.remote"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.pokepad.remote"
+        applicationId = "com.gamepad.remote"
         minSdk = 26
         targetSdk = 36
-        versionCode = System.getenv("POKEPAD_VERSION_CODE")
+        versionCode = System.getenv("GAMEPAD_VERSION_CODE")
             ?.trim()
             ?.toIntOrNull()
             ?.coerceAtLeast(1)
             ?: 1
-        versionName = System.getenv("POKEPAD_VERSION_NAME")
+        versionName = System.getenv("GAMEPAD_VERSION_NAME")
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: "0.10"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        val buildSha = System.getenv("POKEPAD_BUILD_SHA")
+        val buildSha = System.getenv("GAMEPAD_BUILD_SHA")
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?.take(7)
             ?: "dev"
-        resValue("string", "pokepad_build_sha", buildSha)
+        resValue("string", "gamepad_build_sha", buildSha)
     }
 
     signingConfigs {
@@ -59,9 +59,7 @@ android {
     buildTypes {
         val relSigning = signingConfigs.getByName("release")
         debug {
-            if (relSigning.storeFile != null && !System.getenv("CI").isNullOrBlank()) {
-                signingConfig = relSigning
-            }
+            // Keep debug APK unsigned/debug-signed so release key stays release-only.
         }
         release {
             isMinifyEnabled = true
@@ -114,7 +112,6 @@ dependencies {
     implementation(libs.androidx.hilt.navigation.compose)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.bouncycastle.prov)
-    implementation(libs.androidx.security.crypto)
     implementation(libs.zxing.core)
     implementation(libs.androidx.camera.core)
     implementation(libs.androidx.camera.camera2)

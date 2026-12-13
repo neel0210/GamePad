@@ -66,6 +66,7 @@ impl KeymapProfile {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn id(self) -> &'static str {
         match self {
             KeymapProfile::NxPlay => "nxplay",

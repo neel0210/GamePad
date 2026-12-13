@@ -2,15 +2,12 @@ use eframe::egui;
 use qrcode::{Color, EcLevel, QrCode};
 
 const DARK_OBSIDIAN: egui::Color32 = egui::Color32::from_rgb(20, 22, 29);
-const POKE_RED_TOP: egui::Color32 = egui::Color32::from_rgb(183, 28, 28);
-const POKE_RED_BRIGHT: egui::Color32 = egui::Color32::from_rgb(229, 57, 53);
-const POKE_RED_EYE: egui::Color32 = egui::Color32::from_rgb(211, 47, 47);
-const PEARL_WHITE: egui::Color32 = egui::Color32::from_rgb(248, 250, 252);
-const PEARL_SHADOW: egui::Color32 = egui::Color32::from_rgb(220, 227, 236);
-const POKE_GOLD: egui::Color32 = egui::Color32::from_rgb(255, 202, 40);
+const ACCENT_RED_TOP: egui::Color32 = egui::Color32::from_rgb(183, 28, 28);
+const ACCENT_RED_BRIGHT: egui::Color32 = egui::Color32::from_rgb(229, 57, 53);
+const ACCENT_RED_EYE: egui::Color32 = egui::Color32::from_rgb(211, 47, 47);
 
-/// Generates a high-contrast, EcLevel::H Pokéball-styled QR image with a center Pokéball emblem.
-pub fn build_pokeball_qr_image(uri: &str) -> Option<egui::ColorImage> {
+/// Generates a high-contrast, EcLevel::H logo-styled QR image with a center logo emblem.
+pub fn build_logo_qr_image(uri: &str) -> Option<egui::ColorImage> {
     let code = QrCode::with_error_correction_level(uri.as_bytes(), EcLevel::H).ok()?;
     let w = code.width();
     let quiet = 3usize;
@@ -23,7 +20,7 @@ pub fn build_pokeball_qr_image(uri: &str) -> Option<egui::ColorImage> {
     let r_ball = (w as f32 * 0.115) * scale as f32;
     let r_halo = r_ball + scale as f32 * 0.55;
 
-    // 1. Render QR modules (finder eyes + rounded Pokéball-split data dots)
+    // 1. Render QR modules (finder eyes + rounded logo-split data dots)
     for my in 0..w {
         for mx in 0..w {
             if code[(mx, my)] != Color::Dark {
@@ -37,14 +34,14 @@ pub fn build_pokeball_qr_image(uri: &str) -> Option<egui::ColorImage> {
 
             if is_finder_pattern(mx, my, w) {
                 let col = if is_finder_core(mx, my, w) {
-                    POKE_RED_EYE
+                    ACCENT_RED_EYE
                 } else {
                     DARK_OBSIDIAN
                 };
                 draw_rounded_module(&mut pixels, px_w, mx + quiet, my + quiet, scale, col);
             } else {
                 let col = if my < w / 2 {
-                    POKE_RED_TOP
+                    ACCENT_RED_TOP
                 } else {
                     DARK_OBSIDIAN
                 };
@@ -53,8 +50,8 @@ pub fn build_pokeball_qr_image(uri: &str) -> Option<egui::ColorImage> {
         }
     }
 
-    // 2. Render center Pokéball emblem (the inner Pokéball)
-    paint_center_pokeball(&mut pixels, px_w, center, r_halo, r_ball);
+    // 2. Render center logo emblem (the inner logo)
+    paint_center_logo(&mut pixels, px_w, center, r_halo, r_ball);
 
     Some(egui::ColorImage {
         size: [px_w, px_w],
@@ -62,64 +59,32 @@ pub fn build_pokeball_qr_image(uri: &str) -> Option<egui::ColorImage> {
     })
 }
 
-fn paint_center_pokeball(
-    pixels: &mut [egui::Color32],
-    px_w: usize,
-    center: f32,
-    r_halo: f32,
-    r_ball: f32,
-) {
-    let r_border = r_ball;
-    let r_inner = r_ball * 0.85;
-    let belt_half = r_ball * 0.13;
-    let btn_outer = r_ball * 0.34;
-    let btn_mid = r_ball * 0.22;
-    let btn_core = r_ball * 0.12;
-
-    let min_i = ((center - r_halo - 2.0).max(0.0)) as usize;
-    let max_i = ((center + r_halo + 2.0).min(px_w as f32 - 1.0)) as usize;
-
-    for py in min_i..=max_i {
-        for px in min_i..=max_i {
-            let x = px as f32 + 0.5;
-            let y = py as f32 + 0.5;
-            let dx = x - center;
-            let dy = y - center;
-            let d = (dx * dx + dy * dy).sqrt();
-            if d > r_halo {
+fn paint_center_logo(pixels: &mut [egui::Color32], px_w: usize, c: f32, r_halo: f32, r: f32) {
+    let indigo = egui::Color32::from_rgb(61, 52, 139);
+    let lo = (c - r_halo).max(0.0) as usize;
+    let hi = (c + r_halo).min(px_w as f32 - 1.0) as usize;
+    for py in lo..=hi {
+        for px in lo..=hi {
+            let (x, y) = (px as f32 + 0.5 - c, py as f32 + 0.5 - c);
+            if x * x + y * y > r_halo * r_halo {
                 continue;
             }
-
-            let target = if d > r_border {
+            let corner = r * 0.45;
+            let qx = (x.abs() - (r - corner)).max(0.0);
+            let qy = (y.abs() - (r - corner)).max(0.0);
+            let in_tile = x.abs() <= r && y.abs() <= r && qx * qx + qy * qy <= corner * corner;
+            let dpad = ((-0.62 * r..=0.22 * r).contains(&x) && y.abs() <= 0.14 * r)
+                || ((-0.34 * r..=-0.06 * r).contains(&x) && y.abs() <= 0.42 * r);
+            let button = dist(x, y, 0.52 * r, 0.0) <= 0.18 * r;
+            pixels[py * px_w + px] = if !in_tile {
                 egui::Color32::WHITE
-            } else if d <= btn_core {
-                POKE_GOLD
-            } else if d <= btn_mid {
+            } else if dpad {
                 egui::Color32::WHITE
-            } else if d <= btn_outer || d > r_inner || dy.abs() <= belt_half {
-                DARK_OBSIDIAN
-            } else if dy < 0.0 {
-                // Upper crimson half with subtle specular shine on top-left
-                let shine_d = dist(dx, dy, -r_inner * 0.35, -r_inner * 0.38);
-                if shine_d < r_inner * 0.22 {
-                    egui::Color32::from_rgb(255, 138, 128)
-                } else {
-                    POKE_RED_BRIGHT
-                }
-            } else if dy > r_inner * 0.45 && dx > 0.0 {
-                PEARL_SHADOW
+            } else if button {
+                ACCENT_RED_BRIGHT
             } else {
-                PEARL_WHITE
+                indigo
             };
-
-            // Anti-aliased edge blend at halo & outer ball rim
-            let idx = py * px_w + px;
-            if d > r_border && d <= r_border + 1.0 {
-                let t = (d - r_border).clamp(0.0, 1.0);
-                pixels[idx] = lerp_color(DARK_OBSIDIAN, egui::Color32::WHITE, t);
-            } else {
-                pixels[idx] = target;
-            }
         }
     }
 }
@@ -198,8 +163,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pokeball_qr_builds_valid_square_image() {
-        let img = build_pokeball_qr_image("pokepad://pair?name=TestPC&host=192.168.1.5&port=47890&pin=123456")
+    fn logo_qr_builds_valid_square_image() {
+        let img = build_logo_qr_image("gamepad://pair?v=2&name=TestPC&host=192.168.1.5&port=47890&secret=00112233445566778899aabbccddeeff")
             .expect("QR image should build");
         assert_eq!(img.size[0], img.size[1]);
         assert!(img.size[0] >= 300);

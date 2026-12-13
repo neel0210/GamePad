@@ -5,7 +5,7 @@
 #     "PySide6-Essentials>=6.7",
 # ]
 # ///
-"""Cross-platform PokePad Remote build, test, live device log, and Git release studio."""
+"""Cross-platform GamePad Remote build, test, live device log, and Git release studio."""
 
 from __future__ import annotations
 
@@ -267,20 +267,20 @@ def install_apk_on_device(
         raise RuntimeError(f"APK not found: {apk_path}")
 
     if uninstall_first:
-        log("INFO", "Uninstalling existing com.pokepad.remote from device...")
-        run_stream([adb, "uninstall", "com.pokepad.remote"], log=log, proc_cb=proc_cb, check=False)
+        log("INFO", "Uninstalling existing com.gamepad.remote from device...")
+        run_stream([adb, "uninstall", "com.gamepad.remote"], log=log, proc_cb=proc_cb, check=False)
 
     log("INFO", f"Installing {apk_path.name} via adb...")
     install_cmd = [adb, "install"] if uninstall_first else [adb, "install", "-r"]
     run_stream([*install_cmd, str(apk_path)], log=log, proc_cb=proc_cb)
     if adb_test:
         run_stream([adb, "logcat", "-c"], log=log, check=False)
-        run_stream([adb, "shell", "am", "force-stop", "com.pokepad.remote"], log=log, check=False)
-        run_stream([adb, "shell", "am", "start", "-n", "com.pokepad.remote/.MainActivity"], log=log)
+        run_stream([adb, "shell", "am", "force-stop", "com.gamepad.remote"], log=log, check=False)
+        run_stream([adb, "shell", "am", "start", "-n", "com.gamepad.remote/.MainActivity"], log=log)
         time.sleep(3)
-        _, pid, _ = capture([adb, "shell", "pidof", "com.pokepad.remote"])
+        _, pid, _ = capture([adb, "shell", "pidof", "com.gamepad.remote"])
         log("INFO", f"Running PID: {pid or 'none'}")
-        run_stream([adb, "logcat", "-d", "-v", "time", "PokePadNet:V", "AndroidRuntime:E", "FATAL:E", "*:S"], log=log, check=False)
+        run_stream([adb, "logcat", "-d", "-v", "time", "GamePadNet:V", "AndroidRuntime:E", "FATAL:E", "*:S"], log=log, check=False)
     log("OK", "Android install complete.")
 
 
@@ -391,9 +391,9 @@ def resolve_cargo_env() -> tuple[str, str, dict[str, str]]:
 
 def is_win_host_running() -> bool:
     if SYSTEM == "Windows":
-        rc, out, _ = capture(["tasklist", "/FI", "IMAGENAME eq pokepad-host.exe", "/NH"])
-        return rc == 0 and "pokepad-host.exe" in out.lower()
-    for proc_name in ("PokePadHost", "pokepad-host"):
+        rc, out, _ = capture(["tasklist", "/FI", "IMAGENAME eq gamepad-host.exe", "/NH"])
+        return rc == 0 and "gamepad-host.exe" in out.lower()
+    for proc_name in ("GamePadHost", "gamepad-host"):
         rc, out, _ = capture(["pgrep", "-x", proc_name])
         if rc == 0 and out.strip():
             return True
@@ -412,16 +412,16 @@ def build_windows_exe(
 
     if is_win_host_running():
         if stop_running:
-            log("WARN", "Stopping running pokepad-host.exe before build...")
-            run_stream(["taskkill", "/F", "/IM", "pokepad-host.exe"], log=log, check=False)
+            log("WARN", "Stopping running gamepad-host.exe before build...")
+            run_stream(["taskkill", "/F", "/IM", "gamepad-host.exe"], log=log, check=False)
             time.sleep(0.5)
         elif sys.stdin.isatty():
-            ans = input("pokepad-host.exe is running and locks output. Stop it? [y/N]: ").strip().lower()
+            ans = input("gamepad-host.exe is running and locks output. Stop it? [y/N]: ").strip().lower()
             if ans == "y":
-                run_stream(["taskkill", "/F", "/IM", "pokepad-host.exe"], log=log, check=False)
+                run_stream(["taskkill", "/F", "/IM", "gamepad-host.exe"], log=log, check=False)
                 time.sleep(0.5)
         else:
-            log("WARN", "pokepad-host.exe is running; release link may fail if file is locked.")
+            log("WARN", "gamepad-host.exe is running; release link may fail if file is locked.")
 
     host_dir = ROOT_DIR / "host-rs"
     cargo, rustup, env = resolve_cargo_env()
@@ -439,11 +439,11 @@ def build_windows_exe(
     run_stream([cargo, *toolchain_flag, "test"], cwd=host_dir, env=env, log=log, proc_cb=proc_cb)
     log("INFO", "Building Windows .exe (release)...")
     run_stream([cargo, *toolchain_flag, "build", "--release"], cwd=host_dir, env=env, log=log, proc_cb=proc_cb)
-    exe_path = host_dir / "target" / "release" / "pokepad-host.exe"
+    exe_path = host_dir / "target" / "release" / "gamepad-host.exe"
     log("OK", f"Windows .exe built: {exe_path}")
 
     if launch and exe_path.is_file():
-        log("INFO", "Launching pokepad-host.exe...")
+        log("INFO", "Launching gamepad-host.exe...")
         subprocess.Popen([str(exe_path)], cwd=str(host_dir))
 
 
@@ -469,14 +469,14 @@ def build_macos_app(
         log("INFO", f"Building Rust host-rs macOS ({ARCH}) .app...")
         run_stream([cargo, "test"], cwd=host_dir, env=env, log=log, proc_cb=proc_cb)
         run_stream([cargo, "build", "--release"], cwd=host_dir, env=env, log=log, proc_cb=proc_cb)
-        app_bundle = host_dir / "dist" / "PokePadHost-RS.app"
+        app_bundle = host_dir / "dist" / "GamePadHost-RS.app"
         app_contents = app_bundle / "Contents"
         app_macos = app_contents / "MacOS"
         app_res = app_contents / "Resources"
         app_macos.mkdir(parents=True, exist_ok=True)
         app_res.mkdir(parents=True, exist_ok=True)
-        dst_bin = app_macos / "pokepad-host"
-        shutil.copy2(host_dir / "target" / "release" / "pokepad-host", dst_bin)
+        dst_bin = app_macos / "gamepad-host"
+        shutil.copy2(host_dir / "target" / "release" / "gamepad-host", dst_bin)
         os.chmod(dst_bin, 0o755)
 
         icon_png = host_dir / "assets" / "icon.png"
@@ -498,10 +498,10 @@ def build_macos_app(
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleExecutable</key><string>pokepad-host</string>
+    <key>CFBundleExecutable</key><string>gamepad-host</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
-    <key>CFBundleIdentifier</key><string>com.pokepad.host.rs</string>
-    <key>CFBundleName</key><string>PokePad Host RS</string>
+    <key>CFBundleIdentifier</key><string>com.gamepad.host.rs</string>
+    <key>CFBundleName</key><string>GamePad Host RS</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>LSMinimumSystemVersion</key><string>12.0</string>
@@ -517,8 +517,8 @@ def build_macos_app(
     log("OK", "macOS .app built.")
     if install:
         for src_app, dst_name in [
-            (mac_dir / "dist" / "PokePadHost.app", "PokePadHost.app"),
-            (host_dir / "dist" / "PokePadHost-RS.app", "PokePadHost-RS.app"),
+            (mac_dir / "dist" / "GamePadHost.app", "GamePadHost.app"),
+            (host_dir / "dist" / "GamePadHost-RS.app", "GamePadHost-RS.app"),
         ]:
             if src_app.exists():
                 dst_app = Path("/Applications") / dst_name
@@ -544,7 +544,7 @@ def build_linux_host(
     log("INFO", f"Building Rust host-rs for Linux ({ARCH})...")
     run_stream([cargo, "test"], cwd=host_dir, env=env, log=log, proc_cb=proc_cb)
     run_stream([cargo, "build", "--release"], cwd=host_dir, env=env, log=log, proc_cb=proc_cb)
-    bin_path = host_dir / "target" / "release" / "pokepad-host"
+    bin_path = host_dir / "target" / "release" / "gamepad-host"
     log("OK", f"Linux host built: {bin_path}")
     if launch and bin_path.is_file():
         subprocess.Popen([str(bin_path)], cwd=str(host_dir))
@@ -554,10 +554,10 @@ def collect_artifacts() -> list[Path]:
     candidates = [
         ROOT_DIR / "android-app" / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk",
         ROOT_DIR / "android-app" / "app" / "build" / "outputs" / "apk" / "release" / "app-release-unsigned.apk",
-        ROOT_DIR / "host-rs" / "target" / "release" / "pokepad-host.exe",
-        ROOT_DIR / "host-rs" / "target" / "release" / "pokepad-host",
-        ROOT_DIR / "mac-host" / "dist" / "PokePadHost.app",
-        ROOT_DIR / "host-rs" / "dist" / "PokePadHost-RS.app",
+        ROOT_DIR / "host-rs" / "target" / "release" / "gamepad-host.exe",
+        ROOT_DIR / "host-rs" / "target" / "release" / "gamepad-host",
+        ROOT_DIR / "mac-host" / "dist" / "GamePadHost.app",
+        ROOT_DIR / "host-rs" / "dist" / "GamePadHost-RS.app",
     ]
     return [p for p in candidates if p.is_file() or (p.suffix == ".app" and p.is_dir())]
 
@@ -621,7 +621,7 @@ def create_github_release_via_api(
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
             "Content-Type": "application/json",
-            "User-Agent": "PokePlay-BuildScript",
+            "User-Agent": "AppPlay-BuildScript",
         },
     )
     try:
@@ -643,7 +643,7 @@ def create_github_release_via_api(
                 "Authorization": f"Bearer {token}",
                 "Accept": "application/vnd.github+json",
                 "Content-Type": "application/octet-stream",
-                "User-Agent": "PokePlay-BuildScript",
+                "User-Agent": "AppPlay-BuildScript",
             },
         )
         with urllib.request.urlopen(up_req) as up_resp:
@@ -674,7 +674,7 @@ def create_git_release(
     else:
         tag = default_tag
 
-    title = title_arg or (input(f"Release title [PokePad {tag}]: ").strip() if interactive_confirm and sys.stdin.isatty() else "") or f"PokePad {tag}"
+    title = title_arg or (input(f"Release title [GamePad {tag}]: ").strip() if interactive_confirm and sys.stdin.isatty() else "") or f"GamePad {tag}"
     notes = notes_arg or (input("Release notes [Automated build release]: ").strip() if interactive_confirm and sys.stdin.isatty() else "") or "Automated build release"
 
     artifacts = collect_artifacts()
@@ -721,7 +721,7 @@ def create_git_release(
 
 def _bootstrap_venv_and_reexec() -> bool:
     """Ensure .venv has PySide6 and re-exec build.py inside it. Returns False on failure."""
-    if os.environ.get("POKEPAD_NO_AUTO_VENV") == "1" or sys.prefix != sys.base_prefix:
+    if os.environ.get("GAMEPAD_NO_AUTO_VENV") == "1" or sys.prefix != sys.base_prefix:
         return False
     venv_dir = ROOT_DIR / ".venv"
     venv_py = venv_dir / ("Scripts/python.exe" if SYSTEM == "Windows" else "bin/python")
@@ -741,7 +741,7 @@ def _bootstrap_venv_and_reexec() -> bool:
                 subprocess.run([uv, "pip", "install", "--python", str(venv_py), "PySide6-Essentials"], check=True)
             else:
                 subprocess.run([str(venv_py), "-m", "pip", "install", "PySide6-Essentials"], check=True)
-        os.environ["POKEPAD_NO_AUTO_VENV"] = "1"
+        os.environ["GAMEPAD_NO_AUTO_VENV"] = "1"
         os.execv(str(venv_py), [str(venv_py), str(Path(__file__).resolve()), *sys.argv[1:]])
     except Exception as exc:
         default_log("WARN", f"Auto-setup of .venv failed: {exc}")
@@ -961,7 +961,7 @@ def launch_gui() -> None:
     }
     """
 
-    def make_pokeball_pixmap(size: int = 32) -> QPixmap:
+    def make_logo_pixmap(size: int = 32) -> QPixmap:
         pm = QPixmap(size, size)
         pm.fill(Qt.GlobalColor.transparent)
         p = QPainter(pm)
@@ -1069,7 +1069,7 @@ def launch_gui() -> None:
                 if pat and not pat.search(line):
                     continue
                 lvl = "ERR" if (" E/" in line or "FATAL" in line) else (
-                    "WARN" if " W/" in line else ("OK" if "PokePadNet" in line else "OUT")
+                    "WARN" if " W/" in line else ("OK" if "GamePadNet" in line else "OUT")
                 )
                 self.line_sig.emit(lvl, line)
             self.proc.wait()
@@ -1083,10 +1083,10 @@ def launch_gui() -> None:
     class StudioWindow(QMainWindow):
         def __init__(self) -> None:
             super().__init__()
-            self.setWindowTitle("PokePad Build & Release Studio")
+            self.setWindowTitle("GamePad Build & Release Studio")
             self.resize(1160, 720)
             self.setMinimumSize(720, 480)
-            self.setWindowIcon(QIcon(make_pokeball_pixmap(64)))
+            self.setWindowIcon(QIcon(make_logo_pixmap(64)))
 
             self.build_thread: QThread | None = None
             self.build_worker: BuildWorker | None = None
@@ -1129,10 +1129,10 @@ def launch_gui() -> None:
             hl.setSpacing(10)
 
             logo = QLabel()
-            logo.setPixmap(make_pokeball_pixmap(28))
+            logo.setPixmap(make_logo_pixmap(28))
             hl.addWidget(logo)
 
-            title = QLabel("PokePad Studio")
+            title = QLabel("GamePad Studio")
             title.setFont(QFont("Segoe UI" if SYSTEM == "Windows" else ("Helvetica Neue" if SYSTEM == "Darwin" else "Sans Serif"), 13, QFont.Weight.Bold))
             hl.addWidget(title)
 
@@ -1293,14 +1293,14 @@ def launch_gui() -> None:
 
             self.filter_combo = QComboBox()
             self.filter_combo.setEditable(True)
-            self.filter_combo.addItems(["PokePadNet|AndroidRuntime|FATAL", "E/|FATAL", ""])
+            self.filter_combo.addItems(["GamePadNet|AndroidRuntime|FATAL", "E/|FATAL", ""])
             self.filter_combo.setMinimumWidth(240)
             dev_bar.addWidget(QLabel("Filter:"))
             dev_bar.addWidget(self.filter_combo)
 
             for lbl, args in [
-                ("Launch App", ["shell", "am", "start", "-n", "com.pokepad.remote/.MainActivity"]),
-                ("Force Stop", ["shell", "am", "force-stop", "com.pokepad.remote"]),
+                ("Launch App", ["shell", "am", "start", "-n", "com.gamepad.remote/.MainActivity"]),
+                ("Force Stop", ["shell", "am", "force-stop", "com.gamepad.remote"]),
                 ("Clear ADB", ["logcat", "-c"]),
             ]:
                 btn = QPushButton(lbl)
@@ -1371,7 +1371,7 @@ def launch_gui() -> None:
             self.tag_edit.setMaximumWidth(160)
             row1.addWidget(self.tag_edit)
             row1.addWidget(QLabel("Title:"))
-            self.title_edit = QLineEdit(f"PokePad {self.tag_edit.text()}")
+            self.title_edit = QLineEdit(f"GamePad {self.tag_edit.text()}")
             row1.addWidget(self.title_edit, 1)
             rc_l.addLayout(row1)
 
@@ -1633,8 +1633,8 @@ def launch_gui() -> None:
 
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
-    app.setApplicationName("PokePad Studio")
-    app.setWindowIcon(QIcon(make_pokeball_pixmap(64)))
+    app.setApplicationName("GamePad Studio")
+    app.setWindowIcon(QIcon(make_logo_pixmap(64)))
     app.setStyleSheet(STUDIO_QSS)
     win = StudioWindow()
     win.show()
@@ -1645,7 +1645,7 @@ def interactive_cli_menu() -> None:
     while True:
         print(f"""
 {CYAN}==============================================
-        PokePad Remote Build & Release
+        GamePad Remote Build & Release
 =============================================={RESET}
   1) Build & Test Android APK (Debug)
   2) Build & Test Android APK (Debug + Release)
@@ -1711,7 +1711,7 @@ def interactive_cli_menu() -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="PokePad Remote Build & Release Studio")
+    parser = argparse.ArgumentParser(description="GamePad Remote Build & Release Studio")
     parser.add_argument("--cli", action="store_true", help="Use terminal text menu instead of GUI")
     parser.add_argument("--android", action="store_true", help="Build & test Android APK")
     parser.add_argument("--exe", "--win", action="store_true", help="Build Windows .exe")

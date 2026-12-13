@@ -2,22 +2,32 @@
 import PackageDescription
 
 let package = Package(
-    name: "PokePadHost",
+    name: "GamePadHost",
     platforms: [
         .macOS(.v13)
     ],
     products: [
-        .executable(name: "PokePadHost", targets: ["PokePadHost"])
+        .executable(name: "GamePadHost", targets: ["GamePadHost"])
     ],
     targets: [
+        .target(
+            name: "CBearSSL",
+            path: "Sources/CBearSSL",
+            publicHeadersPath: "include",
+            cSettings: [
+                .headerSearchPath("."),
+                .headerSearchPath("inc"),
+            ]
+        ),
         .executableTarget(
-            name: "PokePadHost",
-            path: "Sources/PokePadHost"
+            name: "GamePadHost",
+            dependencies: ["CBearSSL"],
+            path: "Sources/GamePadHost"
         ),
         .testTarget(
-            name: "PokePadHostTests",
-            dependencies: ["PokePadHost"],
-            path: "Tests/PokePadHostTests"
+            name: "GamePadHostTests",
+            dependencies: ["GamePadHost"],
+            path: "Tests/GamePadHostTests"
         )
     ]
 )

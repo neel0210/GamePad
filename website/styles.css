@@ -85,7 +85,7 @@ main, .topbar, .footer {
   z-index: 1;
 }
 
-/* ---------- 3.0s Pokédex Boot Splash ---------- */
+/* ---------- 3.0s Index Boot Splash ---------- */
 .intro-splash {
   position: fixed;
   inset: 0;
@@ -163,29 +163,7 @@ main, .topbar, .footer {
 .elem-electric { bottom: 0; left: 50%; transform: translateX(-50%); background: #f7b500; box-shadow: 0 0 14px #f7b500; }
 .elem-grass { left: 0; top: 50%; transform: translateY(-50%); background: #22c55e; box-shadow: 0 0 14px #22c55e; }
 
-.intro-pokeball {
-  width: 78px;
-  height: 78px;
-  border-radius: 50%;
-  border: 3px solid #f4f7fc;
-  background: linear-gradient(180deg, var(--red) 0 47%, #141824 47% 53%, #eef2f9 53% 100%);
-  position: relative;
-  box-shadow: 0 0 32px rgba(230, 57, 70, 0.45);
-  animation: ballPulse 1.4s ease-in-out infinite;
-}
 
-.intro-pokeball::after {
-  content: "";
-  position: absolute;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #f8fafc;
-  border: 4px solid #141824;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-}
 
 .intro-title {
   font-family: var(--font-display);
@@ -271,25 +249,6 @@ main, .topbar, .footer {
   text-decoration: none;
 }
 
-.pokeball-mark {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 2px solid #f4f7fc;
-  background: linear-gradient(180deg, var(--red) 0 46%, #141824 46% 54%, #eef2f9 54% 100%);
-  position: relative;
-}
-.pokeball-mark::after {
-  content: "";
-  position: absolute;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #fff;
-  border: 2px solid #141824;
-  inset: 0;
-  margin: auto;
-}
 
 .brand-name {
   font-family: var(--font-display);
@@ -949,3 +908,7 @@ h2 {
   .pipeline, .gallery-grid, .spec-rail { grid-template-columns: 1fr; }
   .element-switcher { display: none; }
 }
+
+.intro-logo { width: 78px; height: 78px; background: url("assets/icon.png") center / contain no-repeat; }
+
+.logo-mark { width: 22px; height: 22px; background: url("assets/icon.png") center / contain no-repeat; }

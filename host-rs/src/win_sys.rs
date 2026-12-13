@@ -52,7 +52,7 @@ mod platform {
 
     pub fn check_firewall() -> FirewallStatus {
         let out = Command::new("netsh")
-            .args(["advfirewall", "firewall", "show", "rule", "name=PokePad Host"])
+            .args(["advfirewall", "firewall", "show", "rule", "name=GamePad Host"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
         if let Ok(o) = out {
@@ -78,9 +78,9 @@ mod platform {
 
     pub fn fix_firewall(port: u16) -> Result<(), String> {
         let script = format!(
-            "netsh advfirewall firewall delete rule name='PokePad Host' | Out-Null; \
-             netsh advfirewall firewall add rule name='PokePad Host' dir=in action=allow protocol=UDP localport={port} profile=private,domain | Out-Null; \
-             netsh advfirewall firewall add rule name='PokePad Host' dir=in action=allow protocol=TCP localport={port} profile=private,domain | Out-Null"
+            "netsh advfirewall firewall delete rule name='GamePad Host' | Out-Null; \
+             netsh advfirewall firewall add rule name='GamePad Host' dir=in action=allow protocol=UDP localport={port} profile=private,domain | Out-Null; \
+             netsh advfirewall firewall add rule name='GamePad Host' dir=in action=allow protocol=TCP localport={port} profile=private,domain | Out-Null"
         );
         let status = Command::new("powershell")
             .args([
@@ -150,7 +150,7 @@ mod platform {
             let icon = Icon::from_rgba(img.into_raw(), w, h).ok()?;
 
             let menu = Menu::new();
-            let open_item = MenuItem::new("Open PokePad", true, None);
+            let open_item = MenuItem::new("Open GamePad", true, None);
             let pause_item = MenuItem::new("Pause input", true, None);
             let quit_item = MenuItem::new("Quit", true, None);
             let _ = menu.append(&open_item);
@@ -160,7 +160,7 @@ mod platform {
 
             let tray = TrayIconBuilder::new()
                 .with_menu(Box::new(menu))
-                .with_tooltip("PokePad Host")
+                .with_tooltip("GamePad Host")
                 .with_icon(icon)
                 .build()
                 .ok()?;

@@ -1,5 +1,5 @@
 pub const MAGIC: u16 = 0x504B;
-pub const VERSION: u8 = 0x01;
+pub const VERSION: u8 = 0x02;
 pub const HEADER_SIZE: usize = 24;
 
 pub const CH_CONTROL: u8 = 0x01;
@@ -9,16 +9,58 @@ pub const FLAG_ENCRYPTED: u8 = 0x01;
 
 pub const MSG_PAIR_REQUEST: u8 = 0x02;
 pub const MSG_PAIR_CHALLENGE: u8 = 0x03;
-#[allow(dead_code)]
 pub const MSG_PAIR_VERIFY: u8 = 0x04;
 pub const MSG_PAIR_RESULT: u8 = 0x05;
 pub const MSG_CLOCK_SYNC_PING: u8 = 0x06;
 pub const MSG_CLOCK_SYNC_PONG: u8 = 0x07;
+pub const MSG_SESSION_HELLO: u8 = 0x08;
+pub const MSG_SESSION_CHALLENGE: u8 = 0x09;
+pub const MSG_SESSION_FINISH: u8 = 0x0A;
 pub const MSG_DISCONNECT: u8 = 0x0C;
 pub const MSG_CLIPBOARD_SYNC: u8 = 0x0E;
 
 pub const INPUT_GAMEPAD_STATE: u8 = 0x01;
 pub const INPUT_MOUSE_EVENT: u8 = 0x03;
+
+/// 128-packet sliding replay window (seq >= 1).
+#[derive(Debug, Clone, Default)]
+pub struct ReplayWindow {
+    highest: u64,
+    bitmap: u128,
+}
+
+impl ReplayWindow {
+    pub fn check_and_accept(&mut self, seq: u64) -> bool {
+        if seq == 0 {
+            return false;
+        }
+        if self.highest == 0 {
+            self.highest = seq;
+            self.bitmap = 1;
+            return true;
+        }
+        if seq > self.highest {
+            let shift = seq - self.highest;
+            self.bitmap = if shift >= 128 {
+                1
+            } else {
+                (self.bitmap << shift) | 1
+            };
+            self.highest = seq;
+            return true;
+        }
+        let delta = self.highest - seq;
+        if delta >= 128 {
+            return false;
+        }
+        let bit = 1u128 << delta;
+        if (self.bitmap & bit) != 0 {
+            return false;
+        }
+        self.bitmap |= bit;
+        true
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PacketHeader {
@@ -134,7 +176,7 @@ mod tests {
         wire.extend_from_slice(&hdr.encode());
         wire.extend_from_slice(&state.encode());
         let expected: [u8; 40] = [
-            0x50, 0x4B, 0x01, 0x02, 0x01, 0x00,
+            0x50, 0x4B, 0x02, 0x02, 0x01, 0x00,
             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2A,
             0x00, 0x00, 0x00, 0x00, 0x05, 0xF5, 0xE1, 0x00,
             0x00, 0x10,
@@ -146,5 +188,25 @@ mod tests {
         assert_eq!(wire.as_slice(), &expected);
         assert_eq!(PacketHeader::decode(&wire).unwrap(), hdr);
         assert_eq!(GamepadState::decode(&wire[HEADER_SIZE..]).unwrap(), state);
+
+        // Version 1 must be rejected.
+        let mut v1 = expected;
+        v1[2] = 0x01;
+        assert!(PacketHeader::decode(&v1).is_err());
+    }
+
+    #[test]
+    fn replay_window_rejects_zero_duplicates_and_stale_packets() {
+        let mut win = ReplayWindow::default();
+        assert!(!win.check_and_accept(0));
+        assert!(win.check_and_accept(1));
+        assert!(!win.check_and_accept(1));
+        assert!(win.check_and_accept(5));
+        assert!(win.check_and_accept(3));
+        assert!(!win.check_and_accept(3));
+        assert!(win.check_and_accept(200));
+        assert!(!win.check_and_accept(5)); // fallen out of 128-packet window
+        assert!(win.check_and_accept(100));
+        assert!(!win.check_and_accept(100));
     }
 }

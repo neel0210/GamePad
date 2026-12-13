@@ -15,11 +15,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use eframe::egui;
-use rand::Rng;
 
-use crate::config::{parse_custom_keys, HostConfig};
+use crate::config::{decode_hex, encode_hex, load_trusted_devices, parse_custom_keys, HostConfig, TrustedDeviceRecord};
 use crate::keymap::{display_key_for_bit, key_name_from_egui, KeymapProfile, BUTTON_LABELS};
-use crate::network::{start_servers, ConnectionStatus, SharedHostState};
+use crate::network::{lock_shared, start_servers, ConnectionStatus, SharedHostState};
 use crate::theme::*;
 use crate::win_sys::{FirewallStatus, TrayAction, TrayController};
 
@@ -47,13 +46,15 @@ struct FrameSnapshot {
     recently_active: bool,
     launch_at_login: bool,
     keep_awake: bool,
-    trusted_devices: Vec<String>,
+    clipboard_sync: bool,
+    trusted_devices: Vec<TrustedDeviceRecord>,
+    last_error: Option<String>,
     latest_clipboard: Option<String>,
     clipboard_seq: u64,
     logs: Vec<String>,
 }
 
-fn save_host_config(st: &SharedHostState) {
+fn save_host_config(st: &mut SharedHostState) {
     st.save_to_config();
 }
 
@@ -72,7 +73,7 @@ fn spaced_pin(pin: &str) -> String {
         .join(" ")
 }
 
-struct PokePadHostApp {
+struct GamePadHostApp {
     shared: Arc<Mutex<SharedHostState>>,
     qr_texture: Option<egui::TextureHandle>,
     rendered_qr_uri: String,
@@ -97,13 +98,13 @@ struct PokePadHostApp {
     update_state: Arc<Mutex<updater::UpdateState>>,
 }
 
-impl PokePadHostApp {
+impl GamePadHostApp {
     fn new(shared: Arc<Mutex<SharedHostState>>) -> Self {
         let update_state = Arc::new(Mutex::new(updater::UpdateState::Idle));
         updater::check_for_updates(Arc::clone(&update_state), Arc::clone(&shared));
         let tray = TrayController::new();
         if let Some(t) = tray.as_ref() {
-            let inj = shared.lock().unwrap().injection_enabled;
+            let inj = lock_shared(&shared).injection_enabled;
             t.set_paused_label(!inj);
         }
         Self {
@@ -140,7 +141,7 @@ impl PokePadHostApp {
         if self.rendered_qr_uri == uri && self.qr_texture.is_some() {
             return;
         }
-        if let Some(img) = qr_art::build_pokeball_qr_image(uri) {
+        if let Some(img) = qr_art::build_logo_qr_image(uri) {
             self.qr_texture = Some(ctx.load_texture("pairing_qr", img, egui::TextureOptions::LINEAR));
             self.rendered_qr_uri = uri.to_string();
         }
@@ -157,10 +158,10 @@ impl PokePadHostApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
                 TrayAction::TogglePause => {
-                    let mut st = self.shared.lock().unwrap();
+                    let mut st = lock_shared(&self.shared);
                     st.injection_enabled = !st.injection_enabled;
                     tray.set_paused_label(!st.injection_enabled);
-                    save_host_config(&st);
+                    save_host_config(&mut st);
                 }
                 TrayAction::Quit => {
                     self.allow_quit = true;
@@ -197,10 +198,10 @@ impl PokePadHostApp {
             })
         });
         if let Some(key_name) = pressed {
-            let mut st = self.shared.lock().unwrap();
+            let mut st = lock_shared(&self.shared);
             st.custom_keys.insert(bit, key_name.to_string());
             st.custom_keys_dirty = true;
-            save_host_config(&st);
+            save_host_config(&mut st);
             st.push_log(format!(
                 "Remapped {} → {key_name}",
                 button_display_name(bit)
@@ -210,7 +211,7 @@ impl PokePadHostApp {
     }
 }
 
-impl eframe::App for PokePadHostApp {
+impl eframe::App for GamePadHostApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if !self.titlebar_applied {
             self.titlebar_applied = true;
@@ -220,14 +221,14 @@ impl eframe::App for PokePadHostApp {
         self.handle_key_remap(ctx);
 
         let mut snap = {
-            let st = self.shared.lock().unwrap();
+            let st = lock_shared(&self.shared);
             let recently_active = st
                 .last_seen
                 .is_some_and(|t| t.elapsed() < Duration::from_secs(3))
                 || st.last_buttons != 0;
             let uptime_secs = st
                 .paired_at
-                .filter(|_| st.connected_peer.is_some() || st.session_key.is_some())
+                .filter(|_| st.connected_peer.is_some() && st.session.is_some())
                 .map(|t| t.elapsed().as_secs())
                 .unwrap_or(0);
             let mouse_active = st
@@ -257,7 +258,9 @@ impl eframe::App for PokePadHostApp {
                 recently_active,
                 launch_at_login: st.launch_at_login,
                 keep_awake: st.keep_awake,
+                clipboard_sync: st.clipboard_sync,
                 trusted_devices: st.trusted_devices.clone(),
+                last_error: st.last_error.clone(),
                 latest_clipboard: st.latest_clipboard.clone(),
                 clipboard_seq: st.clipboard_seq,
                 logs: st.logs.clone(),
@@ -287,7 +290,7 @@ impl eframe::App for PokePadHostApp {
         if cfg!(target_os = "macos") {
             let trusted_now = crate::input::is_accessibility_trusted();
             if !self.ax_trusted && trusted_now {
-                let mut st = self.shared.lock().unwrap();
+                let mut st = lock_shared(&self.shared);
                 st.reinit_injector = true;
                 st.wake_udp();
                 st.push_log("Accessibility permission granted".to_string());
@@ -328,9 +331,9 @@ impl eframe::App for PokePadHostApp {
             if let Some(tray) = self.tray.as_ref() {
                 tray.set_paused_label(!snap.inj_enabled);
             }
-            let mut st = self.shared.lock().unwrap();
+            let mut st = lock_shared(&self.shared);
             st.injection_enabled = snap.inj_enabled;
-            save_host_config(&st);
+            save_host_config(&mut st);
         }
 
         egui::CentralPanel::default()
@@ -341,6 +344,17 @@ impl eframe::App for PokePadHostApp {
             )
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
+                    if let Some(ref err) = snap.last_error {
+                        card_frame().show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                status_dot_label(ui, err, ACCENT_RED);
+                                if ui.add(outlined_button("Dismiss")).clicked() {
+                                    lock_shared(&self.shared).last_error = None;
+                                }
+                            });
+                        });
+                        ui.add_space(12.0);
+                    }
                     self.show_update_banner(ui);
                     if cfg!(target_os = "windows") && self.firewall_status == FirewallStatus::Blocked {
                         self.show_firewall_banner(ui, snap.port);
@@ -426,26 +440,29 @@ impl eframe::App for PokePadHostApp {
     }
 }
 
-impl PokePadHostApp {
+impl GamePadHostApp {
     fn show_update_banner(&self, ui: &mut egui::Ui) {
-        let st = self.update_state.lock().unwrap().clone();
-        let (msg, install_url) = match st {
-            updater::UpdateState::Available { label, url } => (format!("Update available: {label}"), Some(url)),
-            updater::UpdateState::Installing => ("Downloading & installing update...".to_string(), None),
+        let st = self.update_state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let (msg, install_urls) = match st {
+            updater::UpdateState::Available { label, url, sig_url } => {
+                (format!("Update available: {label}"), Some((url, sig_url)))
+            }
+            updater::UpdateState::Installing => ("Downloading & verifying update...".to_string(), None),
             _ => return,
         };
         card_frame().show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 status_dot_label(ui, &msg, AMBER);
-                if let Some(url) = install_url {
+                if let Some((url, sig_url)) = install_urls {
                     let btn = egui::Button::new(
                         egui::RichText::new("Install update").color(egui::Color32::WHITE),
                     )
-                    .fill(POKE_RED)
+                    .fill(ACCENT_RED)
                     .corner_radius(8.0);
                     if ui.add(btn).clicked() {
                         updater::install_update(
                             url,
+                            sig_url,
                             Arc::clone(&self.update_state),
                             Arc::clone(&self.shared),
                         );
@@ -462,19 +479,19 @@ impl PokePadHostApp {
                 status_dot_label(
                     ui,
                     &format!("Windows Firewall is blocking UDP {port} on private network"),
-                    POKE_RED,
+                    ACCENT_RED,
                 );
                 let fix_btn = egui::Button::new(egui::RichText::new("Fix").color(egui::Color32::WHITE))
-                    .fill(POKE_RED)
+                    .fill(ACCENT_RED)
                     .corner_radius(8.0);
                 if ui.add(fix_btn).clicked() {
                     match win_sys::fix_firewall(port) {
                         Ok(()) => {
                             self.firewall_status = win_sys::check_firewall();
-                            self.shared.lock().unwrap().push_log("Added Windows Firewall rule".to_string());
+                            lock_shared(&self.shared).push_log("Added Windows Firewall rule".to_string());
                         }
                         Err(err) => {
-                            self.shared.lock().unwrap().push_log(format!("Firewall fix failed: {err}"));
+                            lock_shared(&self.shared).push_log(format!("Firewall fix failed: {err}"));
                         }
                     }
                 }
@@ -501,7 +518,7 @@ impl PokePadHostApp {
                 if ui
                     .add(
                         egui::Button::new(egui::RichText::new("Grant access").color(egui::Color32::WHITE))
-                            .fill(POKE_RED)
+                            .fill(ACCENT_RED)
                             .corner_radius(8.0),
                     )
                     .clicked()
@@ -512,7 +529,7 @@ impl PokePadHostApp {
                     let _ = crate::input::reset_old_accessibility_entries();
                 }
                 if ui.add(outlined_button("Refresh")).clicked() {
-                    let mut st = self.shared.lock().unwrap();
+                    let mut st = lock_shared(&self.shared);
                     st.reinit_injector = true;
                     st.wake_udp();
                 }
@@ -547,7 +564,7 @@ impl PokePadHostApp {
                 ui.add_space(4.0);
                 ui.label(
                     egui::RichText::new(format!(
-                        "Scan QR in PokePad on Android · {}:{}",
+                        "Scan QR in GamePad on Android · {}:{}",
                         snap.lan_ip, snap.port
                     ))
                     .size(12.5)
@@ -557,6 +574,7 @@ impl PokePadHostApp {
                     ui.add_space(8.0);
                     if ui.add(outlined_button("Back to controller")).clicked() {
                         self.force_pair_hero = false;
+                        lock_shared(&self.shared).pairing_open = false;
                     }
                 }
             });
@@ -611,7 +629,7 @@ impl PokePadHostApp {
                         ))
                         .size(12.5)
                         .strong()
-                        .color(POKE_RED),
+                        .color(ACCENT_RED),
                     );
                 } else {
                     ui.label(
@@ -644,17 +662,20 @@ impl PokePadHostApp {
                 ui.columns(2, |cols| {
                     cols[0].vertical_centered(|ui| {
                         if ui.add(outlined_button("New PIN").min_size(egui::vec2(92.0, 30.0))).clicked() {
-                            let mut st = self.shared.lock().unwrap();
-                            st.pin = format!("{:06}", rand::thread_rng().gen_range(0..1_000_000));
-                            st.push_log("Regenerated pairing PIN".to_string());
+                            lock_shared(&self.shared).rotate_pairing_secrets(
+                                true,
+                                Some("Opened pairing & rotated PIN/QR"),
+                            );
+                            if snap.peer.is_some() {
+                                self.force_pair_hero = true;
+                            }
                         }
                     });
                     cols[1].vertical_centered(|ui| {
                         let disc_btn = outlined_button("Disconnect").min_size(egui::vec2(92.0, 30.0));
                         if ui.add_enabled(snap.peer.is_some(), disc_btn).clicked() {
                             crate::network::send_disconnect_notice(&self.shared);
-                            let mut st = self.shared.lock().unwrap();
-                            st.disconnect_session("Session disconnected");
+                            lock_shared(&self.shared).disconnect_session("Session disconnected");
                             self.force_pair_hero = false;
                         }
                     });
@@ -679,23 +700,23 @@ impl PokePadHostApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if self.firewall_status == FirewallStatus::Blocked {
                         let fix_btn = egui::Button::new(egui::RichText::new("Fix").size(12.5).color(egui::Color32::WHITE))
-                            .fill(POKE_RED)
+                            .fill(ACCENT_RED)
                             .corner_radius(8.0)
                             .min_size(egui::vec2(64.0, 28.0));
                         if ui.add(fix_btn).clicked() {
                             match win_sys::fix_firewall(snap.port) {
                                 Ok(()) => {
                                     self.firewall_status = win_sys::check_firewall();
-                                    self.shared.lock().unwrap().push_log("Added Windows Firewall rule".to_string());
+                                    lock_shared(&self.shared).push_log("Added Windows Firewall rule".to_string());
                                 }
                                 Err(err) => {
-                                    self.shared.lock().unwrap().push_log(format!("Firewall fix failed: {err}"));
+                                    lock_shared(&self.shared).push_log(format!("Firewall fix failed: {err}"));
                                 }
                             }
                         }
                     } else if ui.add(outlined_button("Check")).clicked() {
                         self.firewall_status = win_sys::check_firewall();
-                        self.shared.lock().unwrap().push_log(format!(
+                        lock_shared(&self.shared).push_log(format!(
                             "Firewall status: {}",
                             self.firewall_status.label()
                         ));
@@ -724,13 +745,11 @@ impl PokePadHostApp {
                         let s = Arc::clone(&self.shared);
                         std::thread::spawn(move || {
                             std::thread::sleep(Duration::from_secs(2));
-                            let mut st = s.lock().unwrap();
+                            let mut st = lock_shared(&s);
                             st.test_key_requested = true;
                             st.wake_udp();
                         });
-                        self.shared
-                            .lock()
-                            .unwrap()
+                        lock_shared(&self.shared)
                             .push_log("Test key in 2s (focus game window)".to_string());
                     }
                 });
@@ -748,9 +767,9 @@ impl PokePadHostApp {
                     if ui.add(outlined_button(lbl).min_size(egui::vec2(52.0, 28.0))).clicked() {
                         let next = !snap.keep_awake;
                         win_sys::set_keep_awake(next);
-                        let mut st = self.shared.lock().unwrap();
+                        let mut st = lock_shared(&self.shared);
                         st.keep_awake = next;
-                        save_host_config(&st);
+                        save_host_config(&mut st);
                     }
                 });
             });
@@ -771,9 +790,9 @@ impl PokePadHostApp {
                         .show_ui(ui, |ui| {
                             for &p in KeymapProfile::ALL {
                                 if ui.selectable_label(snap.keymap == p, p.label()).clicked() {
-                                    let mut st = self.shared.lock().unwrap();
+                                    let mut st = lock_shared(&self.shared);
                                     st.keymap_profile = p;
-                                    save_host_config(&st);
+                                    save_host_config(&mut st);
                                     st.push_log(format!("Keymap: {}", p.label()));
                                 }
                             }
@@ -799,14 +818,12 @@ impl PokePadHostApp {
                         let next = !snap.launch_at_login;
                         match HostConfig::set_windows_autostart(next) {
                             Ok(()) => {
-                                let mut st = self.shared.lock().unwrap();
+                                let mut st = lock_shared(&self.shared);
                                 st.launch_at_login = next;
-                                save_host_config(&st);
+                                save_host_config(&mut st);
                             }
                             Err(err) => {
-                                self.shared
-                                    .lock()
-                                    .unwrap()
+                                lock_shared(&self.shared)
                                     .push_log(format!("Startup toggle error: {err}"));
                             }
                         }
@@ -832,10 +849,10 @@ impl PokePadHostApp {
                         .clicked()
                     {
                         self.selected_btn = None;
-                        let mut st = self.shared.lock().unwrap();
+                        let mut st = lock_shared(&self.shared);
                         st.custom_keys.clear();
                         st.custom_keys_dirty = true;
-                        save_host_config(&st);
+                        save_host_config(&mut st);
                         st.push_log("Reset button keymap overrides".to_string());
                     }
                 });
@@ -852,14 +869,14 @@ impl PokePadHostApp {
             .default_width(520.0)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    let update_snap = self.update_state.lock().unwrap().clone();
+                    let update_snap = self.update_state.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     ui.horizontal(|ui| {
                         section_heading(ui, "Updates");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(
                                 egui::RichText::new(format!(
                                     "{} ({})",
-                                    option_env!("POKEPAD_APP_VERSION").unwrap_or("0.10"),
+                                    updater::current_app_version(),
                                     updater::current_short_sha()
                                 ))
                                 .monospace()
@@ -881,7 +898,7 @@ impl PokePadHostApp {
                         updater::UpdateState::Installing => status_dot_label(ui, "Installing...", AMBER),
                         updater::UpdateState::Done(msg) => status_dot_label(ui, msg, STATUS_GREEN),
                         updater::UpdateState::Error(msg) => {
-                            ui.label(egui::RichText::new(msg).size(12.0).color(POKE_RED));
+                            ui.label(egui::RichText::new(msg).size(12.0).color(ACCENT_RED));
                         }
                     }
                     ui.add_space(8.0);
@@ -896,15 +913,16 @@ impl PokePadHostApp {
                                 Arc::clone(&self.shared),
                             );
                         }
-                        if let updater::UpdateState::Available { url, .. } = update_snap {
+                        if let updater::UpdateState::Available { url, sig_url, .. } = update_snap {
                             let install_btn = egui::Button::new(
                                 egui::RichText::new("Install").color(egui::Color32::WHITE),
                             )
-                            .fill(POKE_RED)
+                            .fill(ACCENT_RED)
                             .corner_radius(8.0);
                             if ui.add(install_btn).clicked() {
                                 updater::install_update(
                                     url,
+                                    sig_url,
                                     Arc::clone(&self.update_state),
                                     Arc::clone(&self.shared),
                                 );
@@ -916,7 +934,7 @@ impl PokePadHostApp {
                     ui.separator();
                     ui.add_space(8.0);
 
-                    section_heading(ui, "Window & Network");
+                    section_heading(ui, "Window & Security");
                     ui.add_space(6.0);
                     if ui.checkbox(&mut self.always_on_top, "Keep window on top").changed() {
                         let lvl = if self.always_on_top {
@@ -926,31 +944,54 @@ impl PokePadHostApp {
                         };
                         ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(lvl));
                     }
+                    let mut clip = snap.clipboard_sync;
+                    if ui.checkbox(&mut clip, "Allow phone clipboard sync (4 KB max)").changed() {
+                        let mut st = lock_shared(&self.shared);
+                        st.clipboard_sync = clip;
+                        save_host_config(&mut st);
+                    }
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         let copied_active = self.copied_until.is_some_and(|t| t > Instant::now());
                         if ui
-                            .add(outlined_button(if copied_active { "Copied" } else { "Copy URI" }))
+                            .add(outlined_button(if copied_active {
+                                "Copied secret URI!"
+                            } else {
+                                "Copy pairing URI"
+                            }))
                             .clicked()
                         {
                             ctx.copy_text(snap.uri.clone());
-                            self.copied_until = Some(Instant::now() + Duration::from_secs(2));
+                            self.copied_until = Some(Instant::now() + Duration::from_secs(3));
                         }
                         if ui.add(outlined_button("Refresh IP")).clicked() {
-                            self.shared.lock().unwrap().refresh_lan_ip();
+                            lock_shared(&self.shared).refresh_lan_ip();
                         }
                         if snap.peer.is_some()
                             && ui
                                 .add(outlined_button(if self.force_pair_hero {
                                     "Show controller"
                                 } else {
-                                    "Show large QR"
+                                    "Open pairing QR"
                                 }))
                                 .clicked()
                         {
                             self.force_pair_hero = !self.force_pair_hero;
+                            let mut st = lock_shared(&self.shared);
+                            if self.force_pair_hero {
+                                st.rotate_pairing_secrets(true, Some("Opened pairing QR window"));
+                            } else {
+                                st.pairing_open = false;
+                            }
                         }
                     });
+                    if self.copied_until.is_some_and(|t| t > Instant::now()) {
+                        ui.label(
+                            egui::RichText::new("Warning: pairing URI grants access to this PC.")
+                                .size(11.5)
+                                .color(AMBER),
+                        );
+                    }
                     ui.add_space(6.0);
                     let kb = snap.bytes_rx as f64 / 1024.0;
                     render_kv_row(ui, "Network", &format!("{}:{}", snap.lan_ip, snap.port));
@@ -977,17 +1018,14 @@ impl PokePadHostApp {
                         ui.label(egui::RichText::new("No paired devices saved.").size(12.0).color(TEXT_SECONDARY));
                     } else {
                         for dev in &snap.trusted_devices {
+                            let short_id: String = dev.device_id.chars().take(8).collect();
+                            let row_lbl = format!("{} [{}] ({})", dev.name, short_id, dev.last_ip);
                             ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(dev).monospace().size(12.0).color(TEXT_PRIMARY));
+                                ui.label(egui::RichText::new(row_lbl).monospace().size(12.0).color(TEXT_PRIMARY));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if ui.button("Revoke").clicked() {
                                         crate::network::send_disconnect_notice(&self.shared);
-                                        let mut st = self.shared.lock().unwrap();
-                                        st.trusted_devices.retain(|d| d != dev);
-                                        st.saved_peer_ip.clear();
-                                        st.saved_device_name.clear();
-                                        st.disconnect_session("Revoked paired device");
-                                        save_host_config(&st);
+                                        lock_shared(&self.shared).revoke_device(&dev.device_id);
                                     }
                                 });
                             });
@@ -999,10 +1037,10 @@ impl PokePadHostApp {
                         ui.horizontal(|ui| {
                             ui.label(
                                 egui::RichText::new(format!("{} rejected packets", snap.decrypt_errs))
-                                    .color(POKE_RED),
+                                    .color(ACCENT_RED),
                             );
                             if ui.button("Dismiss").clicked() {
-                                let mut st = self.shared.lock().unwrap();
+                                let mut st = lock_shared(&self.shared);
                                 st.decrypt_errors = 0;
                                 st.unpaired_warned = false;
                             }
@@ -1034,7 +1072,7 @@ impl PokePadHostApp {
                         section_heading(ui, &format!("Logs ({})", filtered.len()));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.button("Clear").clicked() {
-                                self.shared.lock().unwrap().logs.clear();
+                                lock_shared(&self.shared).logs.clear();
                             }
                             let copied_logs = self.logs_copied_until.is_some_and(|t| t > Instant::now());
                             if ui.button(if copied_logs { "Copied" } else { "Copy" }).clicked() {
@@ -1077,19 +1115,29 @@ fn main() -> eframe::Result<()> {
     {
         let cfg = HostConfig::load();
         keep_awake_init = cfg.keep_awake;
-        let mut st = shared.lock().unwrap();
+        let mut st = lock_shared(&shared);
         st.injection_enabled = cfg.injection_enabled;
         st.launch_at_login = cfg.launch_at_login;
         st.keep_awake = cfg.keep_awake;
+        st.clipboard_sync = cfg.clipboard_sync;
         st.custom_keys = parse_custom_keys(&cfg.custom_keys);
         st.custom_keys_dirty = !st.custom_keys.is_empty();
-        st.trusted_devices = cfg.trusted_devices;
-        st.saved_peer_ip = cfg.last_peer_ip.clone();
-        st.saved_device_name = cfg.last_device_name.clone();
-        if let Some(key) = crate::config::decode_hex_32(&cfg.session_key_hex) {
-            st.session_key = Some(key);
-            if !cfg.last_peer_ip.is_empty() && !cfg.last_device_name.is_empty() {
-                st.peer_names.insert(cfg.last_peer_ip, cfg.last_device_name);
+        if let Some(hid) = decode_hex::<16>(&cfg.host_id_hex) {
+            st.host_id = hid;
+        } else {
+            let new_hex = encode_hex(&st.host_id);
+            let mut next_cfg = cfg.clone();
+            next_cfg.host_id_hex = new_hex;
+            if let Err(err) = next_cfg.save() {
+                st.last_error = Some(err.clone());
+                st.push_log(err);
+            }
+        }
+        match load_trusted_devices() {
+            Ok(devs) => st.trusted_devices = devs,
+            Err(err) => {
+                st.last_error = Some(err.clone());
+                st.push_log(err);
             }
         }
         if let Some(&prof) = KeymapProfile::ALL.iter().find(|p| p.label() == cfg.keymap_label) {
@@ -1112,7 +1160,7 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
     eframe::run_native(
-        "PokePad Host",
+        "GamePad Host",
         options,
         Box::new(move |cc| {
             let mut visuals = egui::Visuals::light();
@@ -1120,8 +1168,8 @@ fn main() -> eframe::Result<()> {
             visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(8);
             visuals.widgets.active.corner_radius = egui::CornerRadius::same(8);
             cc.egui_ctx.set_visuals(visuals);
-            shared.lock().unwrap().ui_ctx = Some(cc.egui_ctx.clone());
-            Ok(Box::new(PokePadHostApp::new(shared)))
+            lock_shared(&shared).ui_ctx = Some(cc.egui_ctx.clone());
+            Ok(Box::new(GamePadHostApp::new(shared)))
         }),
     )
 }

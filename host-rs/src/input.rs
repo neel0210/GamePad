@@ -321,7 +321,7 @@ pub fn reset_old_accessibility_entries() -> bool {
     #[cfg(target_os = "macos")]
     {
         let mut ok = true;
-        for bundle_id in ["com.pokepad.host.rs", "com.pokepad.host"] {
+        for bundle_id in ["com.gamepad.host.rs", "com.gamepad.host"] {
             let status = std::process::Command::new("tccutil")
                 .args(["reset", "Accessibility", bundle_id])
                 .status();

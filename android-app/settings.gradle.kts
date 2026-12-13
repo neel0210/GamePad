@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "PokePadRemote"
+rootProject.name = "GamePadRemote"
 include(":app")

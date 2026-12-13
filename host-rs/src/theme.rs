@@ -14,7 +14,7 @@ pub const CARD_BORDER: egui::Color32 = egui::Color32::from_rgb(218, 221, 240);
 pub const SHELL_INDIGO: egui::Color32 = egui::Color32::from_rgb(61, 52, 139);
 pub const SHELL_WELL: egui::Color32 = egui::Color32::from_rgb(43, 36, 109);
 pub const SHELL_ACCENT: egui::Color32 = egui::Color32::from_rgb(91, 82, 176);
-pub const POKE_RED: egui::Color32 = egui::Color32::from_rgb(229, 72, 77);
+pub const ACCENT_RED: egui::Color32 = egui::Color32::from_rgb(229, 72, 77);
 pub const AMBER: egui::Color32 = egui::Color32::from_rgb(217, 155, 38);
 pub const STATUS_GREEN: egui::Color32 = egui::Color32::from_rgb(28, 156, 100);
 pub const TEXT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(23, 21, 46);
@@ -82,7 +82,7 @@ pub fn render_header(
         let (label, dot_col, text_col) = match status {
             ConnectionStatus::Connected => (format!("{name} connected"), STATUS_GREEN, STATUS_GREEN),
             ConnectionStatus::Stale => (format!("{name} quiet"), AMBER, AMBER),
-            ConnectionStatus::Disconnected => (format!("{name} lost"), POKE_RED, POKE_RED),
+            ConnectionStatus::Disconnected => (format!("{name} lost"), ACCENT_RED, ACCENT_RED),
             ConnectionStatus::Waiting => ("Waiting to pair".to_string(), TEXT_SECONDARY, TEXT_SECONDARY),
         };
         ui.horizontal(|ui| {
@@ -102,7 +102,7 @@ pub fn render_header(
                 outlined_button(pause_lbl)
             } else {
                 egui::Button::new(egui::RichText::new(pause_lbl).size(12.5).color(egui::Color32::WHITE))
-                    .fill(POKE_RED)
+                    .fill(ACCENT_RED)
                     .corner_radius(8.0)
                     .min_size(egui::vec2(96.0, 28.0))
             };
@@ -137,10 +137,10 @@ pub fn draw_visual_controller(
         let resp = ui.interact(rect, ui.id().with(("ctrl_btn", bit)), egui::Sense::click());
         let clicked = resp.clicked();
         let p = ui.painter();
-        let fill = if active { POKE_RED } else { SHELL_ACCENT };
+        let fill = if active { ACCENT_RED } else { SHELL_ACCENT };
         p.rect_filled(rect, 12.0, fill);
         if selected || resp.hovered() {
-            let stroke_col = if selected { POKE_RED } else { egui::Color32::WHITE };
+            let stroke_col = if selected { ACCENT_RED } else { egui::Color32::WHITE };
             p.rect_stroke(rect, 12.0, egui::Stroke::new(2.0_f32, stroke_col), egui::StrokeKind::Outside);
         }
         p.text(
@@ -175,14 +175,14 @@ pub fn draw_visual_controller(
         let clicked = resp.clicked();
         let active = on(bit);
         let selected = selected_bit == Some(bit);
-        let col = if active { POKE_RED } else { egui::Color32::WHITE };
+        let col = if active { ACCENT_RED } else { egui::Color32::WHITE };
         let p = ui.painter();
         p.rect_filled(rect, 4.0, col);
         if selected || resp.hovered() {
             p.rect_stroke(
                 rect,
                 4.0,
-                egui::Stroke::new(2.0_f32, if selected { POKE_RED } else { SHELL_ACCENT }),
+                egui::Stroke::new(2.0_f32, if selected { ACCENT_RED } else { SHELL_ACCENT }),
                 egui::StrokeKind::Outside,
             );
         }
@@ -213,13 +213,13 @@ pub fn draw_visual_controller(
         p.circle_filled(
             center + egui::vec2(nx, ny),
             14.5,
-            if active { POKE_RED } else { egui::Color32::WHITE },
+            if active { ACCENT_RED } else { egui::Color32::WHITE },
         );
         if selected || resp.hovered() {
             p.circle_stroke(
                 center,
                 25.0,
-                egui::Stroke::new(2.0_f32, if selected { POKE_RED } else { egui::Color32::WHITE }),
+                egui::Stroke::new(2.0_f32, if selected { ACCENT_RED } else { egui::Color32::WHITE }),
             );
         }
         let mapped = display_key_for_bit(bit, profile, overrides);
@@ -239,12 +239,12 @@ pub fn draw_visual_controller(
         let active = on(bit);
         let selected = selected_bit == Some(bit);
         let p = ui.painter();
-        p.circle_filled(c, 15.0, if active { POKE_RED } else { egui::Color32::WHITE });
+        p.circle_filled(c, 15.0, if active { ACCENT_RED } else { egui::Color32::WHITE });
         if selected || resp.hovered() {
             p.circle_stroke(
                 c,
                 16.0,
-                egui::Stroke::new(2.0_f32, if selected { POKE_RED } else { egui::Color32::WHITE }),
+                egui::Stroke::new(2.0_f32, if selected { ACCENT_RED } else { egui::Color32::WHITE }),
             );
         }
         p.text(
@@ -299,7 +299,7 @@ pub fn render_button_pills(ui: &mut egui::Ui, mask: u32) {
     ui.horizontal_wrapped(|ui| {
         for &(bit, label) in BUTTON_LABELS {
             if (mask & (1u32 << bit)) != 0 {
-                pill_badge(ui, label, egui::Color32::WHITE, POKE_RED);
+                pill_badge(ui, label, egui::Color32::WHITE, ACCENT_RED);
             }
         }
     });
@@ -329,7 +329,7 @@ pub fn log_line_color(line: &str) -> egui::Color32 {
     if lower.contains("paired") || (lower.contains("connected") && !lower.contains("disconnected")) {
         STATUS_GREEN
     } else if lower.contains("disconnect") || lower.contains("error") || lower.contains("fail") {
-        POKE_RED
+        ACCENT_RED
     } else if lower.contains("regenerated") || lower.contains("listening") {
         AMBER
     } else {
