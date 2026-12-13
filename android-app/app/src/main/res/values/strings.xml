@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">GamePad Remote</string>
+    <string name="onboarding_title">Welcome to GamePad Remote</string>
+    <string name="onboarding_body">1. Open GamePad Host on your Mac or PC.\n2. Keep both devices on the same Wi-Fi network.\n3. Scan the QR code or enter the 6-digit PIN.</string>
+    <string name="empty_hosts_hint">Scanning via Bonjour (_gamepad._tcp)… Make sure GamePad Host is running.</string>
+    <string name="trouble_title">Troubleshooting</string>
+    <string name="trouble_cant_find_mac_q">Can\'t find my computer</string>
+    <string name="trouble_cant_find_mac_a">Confirm both devices are on the same Wi-Fi subnet, grant Local Network / Firewall access, or use Manual IP.</string>
+    <string name="trouble_buttons_q">Buttons not working in game</string>
+    <string name="trouble_buttons_a">Grant Accessibility permission to GamePad Host on macOS (or focus the game window on Windows) and make sure input is not paused.</string>
+</resources>

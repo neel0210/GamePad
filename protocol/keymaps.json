@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "profiles": {
+    "nxplay": {
+      "label": "Switch / NX Play",
+      "buttons": {
+        "a": "J",
+        "b": "K",
+        "x": "U",
+        "y": "I",
+        "l": "Q",
+        "r": "E",
+        "zl": "Z",
+        "zr": "C",
+        "start": "Return",
+        "select": "Tab",
+        "home": "H",
+        "dpadUp": "Up",
+        "dpadDown": "Down",
+        "dpadLeft": "Left",
+        "dpadRight": "Right",
+        "l3": "F",
+        "r3": "G",
+        "saveState": "F1",
+        "loadState": "F2",
+        "screenshot": "F12"
+      },
+      "leftStick": { "up": "W", "down": "S", "left": "A", "right": "D" },
+      "rightStick": { "up": "Shift+Up", "down": "Shift+Down", "left": "Shift+Left", "right": "Shift+Right" }
+    },
+    "mgba": {
+      "label": "mGBA / RetroArch",
+      "buttons": {
+        "a": "X",
+        "b": "Z",
+        "x": "S",
+        "y": "A",
+        "l": "Q",
+        "r": "W",
+        "zl": "1",
+        "zr": "2",
+        "start": "Return",
+        "select": "Shift",
+        "dpadUp": "Up",
+        "dpadDown": "Down",
+        "dpadLeft": "Left",
+        "dpadRight": "Right"
+      }
+    },
+    "openemu": {
+      "label": "OpenEmu",
+      "buttons": {
+        "a": "K",
+        "b": "J",
+        "x": "I",
+        "y": "U",
+        "l": "Q",
+        "r": "E",
+        "zl": "1",
+        "zr": "2",
+        "start": "Return",
+        "select": "Space",
+        "dpadUp": "Up",
+        "dpadDown": "Down",
+        "dpadLeft": "Left",
+        "dpadRight": "Right"
+      }
+    },
+    "melonds": {
+      "label": "melonDS",
+      "buttons": {
+        "a": "L",
+        "b": "K",
+        "x": "I",
+        "y": "J",
+        "l": "Q",
+        "r": "W",
+        "zl": "1",
+        "zr": "2",
+        "start": "Return",
+        "select": "Shift",
+        "dpadUp": "Up",
+        "dpadDown": "Down",
+        "dpadLeft": "Left",
+        "dpadRight": "Right"
+      }
+    },
+    "wasd": {
+      "label": "WASD / PC",
+      "buttons": {
+        "a": "Space",
+        "b": "Escape",
+        "x": "E",
+        "y": "Q",
+        "l": "1",
+        "r": "2",
+        "zl": "Z",
+        "zr": "X",
+        "start": "Return",
+        "select": "Tab",
+        "dpadUp": "W",
+        "dpadDown": "S",
+        "dpadLeft": "A",
+        "dpadRight": "D"
+      }
+    }
+  }
+}

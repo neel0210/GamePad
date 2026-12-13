@@ -1,0 +1,43 @@
+[package]
+name = "gamepad-host"
+version = "0.10.0"
+edition = "2021"
+description = "Cross-platform native Rust host for GamePad Remote (Windows & macOS)"
+license = "MIT"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
+egui = { version = "0.31", default-features = false, features = ["default_fonts"] }
+qrcode = "0.14"
+pakery-spake2 = "0.6.2"
+pakery-crypto = { version = "0.6.2", default-features = false, features = ["p256", "spake2", "std"] }
+pakery-core = "0.6.2"
+p256 = "0.14"
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast", "zeroize"] }
+chacha20poly1305 = "0.10"
+hkdf = "0.13"
+hmac = "0.13"
+sha2 = "0.11"
+subtle = "2.6"
+zeroize = { version = "1.9", features = ["derive"] }
+getrandom = { version = "0.4", features = ["sys_rng"] }
+rand = "0.8"
+local-ip-address = "0.6"
+hostname = "0.4"
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+enigo = "0.3"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+tray-icon = "0.19"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 16
+strip = true
