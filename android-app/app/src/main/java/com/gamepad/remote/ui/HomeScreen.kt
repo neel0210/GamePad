@@ -430,6 +430,26 @@ fun HomeScreen(
                         Text("Enter 6-digit PIN", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     }
 
+                    OutlinedButton(
+                        onClick = {
+                            onPairHost(
+                                DiscoveredHost(
+                                    id = "usb:127.0.0.1:47890",
+                                    name = "USB Host",
+                                    address = "127.0.0.1",
+                                    port = 47890,
+                                    transport = TransportType.WIFI
+                                )
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 44.dp)
+                    ) {
+                        Text("Connect via USB", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
