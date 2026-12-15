@@ -87,12 +87,41 @@ mod platform {
 
     pub fn check_firewall() -> FirewallStatus {
         let out = Command::new(system32_tool("netsh.exe"))
-            .args(["advfirewall", "firewall", "show", "rule", "name=GamePad Host"])
+            .args([
+                "advfirewall",
+                "firewall",
+                "show",
+                "rule",
+                "name=GamePad Host",
+                "verbose",
+            ])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
         if let Ok(o) = out {
             if o.status.success() && !o.stdout.is_empty() {
-                return FirewallStatus::Allowed;
+                // A rule merely existing is not enough: it must be enabled,
+                // inbound-allow, scoped to this executable, the local
+                // subnet, and the GamePad port. An unscoped legacy rule
+                // reports Blocked so the UI offers to re-apply the fix.
+                let txt = String::from_utf8_lossy(&o.stdout).to_ascii_lowercase();
+                let exe = std::env::current_exe()
+                    .map(|p| p.to_string_lossy().to_ascii_lowercase())
+                    .unwrap_or_default();
+                let scoped = txt.contains("enabled:")
+                    && txt.contains("yes")
+                    && txt.contains("direction:")
+                    && txt.contains("in")
+                    && txt.contains("action:")
+                    && txt.contains("allow")
+                    && !exe.is_empty()
+                    && txt.contains(&exe)
+                    && txt.contains("localsubnet")
+                    && txt.contains("47890");
+                return if scoped {
+                    FirewallStatus::Allowed
+                } else {
+                    FirewallStatus::Blocked
+                };
             }
         }
         let prof = Command::new(system32_tool("netsh.exe"))
@@ -115,10 +144,14 @@ mod platform {
         // Use double-quoted rule names with escaped quotes inside PowerShell -Command "..."
         let netsh = system32_tool("netsh.exe");
         let netsh = netsh.to_string_lossy();
+        // Scope the rule to this executable and the local subnet only —
+        // never any program / any remote address on the port.
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let exe = exe.to_string_lossy().replace('\'', "''");
         let script = format!(
             "& '{netsh}' advfirewall firewall delete rule name=\\\"GamePad Host\\\" | Out-Null; \
-             & '{netsh}' advfirewall firewall add rule name=\\\"GamePad Host\\\" dir=in action=allow protocol=UDP localport={port} profile=private,domain | Out-Null; \
-             & '{netsh}' advfirewall firewall add rule name=\\\"GamePad Host\\\" dir=in action=allow protocol=TCP localport={port} profile=private,domain | Out-Null"
+             & '{netsh}' advfirewall firewall add rule name=\\\"GamePad Host\\\" dir=in action=allow protocol=UDP localport={port} program=\\\"{exe}\\\" remoteip=localsubnet profile=private,domain | Out-Null; \
+             & '{netsh}' advfirewall firewall add rule name=\\\"GamePad Host\\\" dir=in action=allow protocol=TCP localport={port} program=\\\"{exe}\\\" remoteip=localsubnet profile=private,domain | Out-Null"
         );
         let powershell = system32_tool(r"WindowsPowerShell\v1.0\powershell.exe");
         let status = Command::new(&powershell)
