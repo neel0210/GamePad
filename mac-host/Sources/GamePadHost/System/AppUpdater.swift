@@ -402,30 +402,37 @@ public final class AppUpdater: ObservableObject {
         return 0
     }
 
+    /// Only a strictly greater version may replace the installed build:
+    /// equal versions, downgrades, and unversioned tags (e.g. "latest")
+    /// are never offered as updates.
     nonisolated internal static func allowReleaseVersion(_ tag: String, localVersion: String) -> Bool {
-        if let cmp = compareVersions(tag, localVersion) {
-            return cmp >= 0
-        }
-        return tag == "latest"
+        compareVersions(tag, localVersion) == 1
     }
 
     private func pickReleaseAsset(releases: [[String: Any]]) -> (label: String, sha: String, url: URL, sigUrl: URL)? {
+        // Pick the highest versioned, non-prerelease release carrying a
+        // signed asset — never the first match or an unversioned tag.
+        var best: (label: String, sha: String, url: URL, sigUrl: URL)?
         for rel in releases {
             if (rel["draft"] as? Bool) == true { continue }
-            guard let assets = rel["assets"] as? [[String: Any]] else { continue }
-            guard let zipAsset = assets.first(where: { ($0["name"] as? String) == "GamePadHost-macOS.zip" }),
+            if (rel["prerelease"] as? Bool) == true { continue }
+            guard let tag = rel["tag_name"] as? String,
+                  Self.parseVersionTuple(tag) != nil,
+                  let assets = rel["assets"] as? [[String: Any]],
+                  let zipAsset = assets.first(where: { ($0["name"] as? String) == "GamePadHost-macOS.zip" }),
                   let sigAsset = assets.first(where: { ($0["name"] as? String) == "GamePadHost-macOS.zip.sig" }),
                   let urlStr = zipAsset["browser_download_url"] as? String,
                   let sigStr = sigAsset["browser_download_url"] as? String,
                   let url = URL(string: urlStr),
                   let sigUrl = URL(string: sigStr) else { continue }
-            let tag = (rel["tag_name"] as? String) ?? "latest"
+            if let current = best,
+               Self.compareVersions(tag, current.label) != 1 {
+                continue
+            }
             let body = (rel["body"] as? String) ?? ""
-            let sha = Self.extractCommitSha(from: body)
-            let label = tag == "latest" && !sha.isEmpty ? String(sha.prefix(7)) : tag
-            return (label, sha, url, sigUrl)
+            best = (tag, Self.extractCommitSha(from: body), url, sigUrl)
         }
-        return nil
+        return best
     }
 
     nonisolated internal static func extractCommitSha(from body: String) -> String {

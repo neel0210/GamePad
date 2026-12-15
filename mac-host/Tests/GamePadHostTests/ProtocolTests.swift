@@ -76,7 +76,8 @@ final class ProtocolTests: XCTestCase {
         )
         XCTAssertEqual(AppUpdater.extractCommitSha(from: "No sha present"), "")
         XCTAssertTrue(AppUpdater.allowReleaseVersion("v0.11", localVersion: "0.10"))
-        XCTAssertTrue(AppUpdater.allowReleaseVersion("v0.10", localVersion: "0.10"))
+        XCTAssertFalse(AppUpdater.allowReleaseVersion("v0.10", localVersion: "0.10"))
         XCTAssertFalse(AppUpdater.allowReleaseVersion("v0.9", localVersion: "0.10"))
+        XCTAssertFalse(AppUpdater.allowReleaseVersion("latest", localVersion: "0.10"))
     }
 }
