@@ -499,7 +499,7 @@ fun RemoteViewScreen(
                     )
                 },
                 confirmButton = {
-                    if (notice.localIsOlder) {
+                    if (notice.localIsOlder && viewModel.updaterEnabled) {
                         Button(onClick = {
                             if (activeUpdate != null) viewModel.installUpdate(activeUpdate.downloadUrl)
                             else viewModel.checkForUpdates()
@@ -510,7 +510,7 @@ fun RemoteViewScreen(
                     }
                 },
                 dismissButton = {
-                    if (notice.localIsOlder) {
+                    if (notice.localIsOlder && viewModel.updaterEnabled) {
                         OutlinedButton(onClick = { viewModel.dismissPeerVersionNotice() }) { Text("Later") }
                     }
                 }

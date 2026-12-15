@@ -129,7 +129,7 @@ fun AboutScreen(
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (viewModel.updaterEnabled) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val busy = updateState is UpdateState.Checking || updateState is UpdateState.Downloading
                         OutlinedButton(
                             onClick = { viewModel.checkForUpdates() },

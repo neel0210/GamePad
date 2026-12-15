@@ -240,6 +240,15 @@ fun SettingsBottomSheetContent(
         SettingsGroupHeader("Updates & Info")
         SectionCard {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                if (!viewModel.updaterEnabled) {
+                    Text(
+                        "Updates are handled by your app store.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                }
+                if (viewModel.updaterEnabled) {
                 SettingToggleRow(
                     title = "Check for updates automatically",
                     subtitle = "Off by default; no network check on launch",
@@ -313,6 +322,7 @@ fun SettingsBottomSheetContent(
                         progress = { prog },
                         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
                     )
+                }
                 }
                 if (onOpenHelpAndAbout != null) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)

@@ -32,6 +32,7 @@ import com.gamepad.remote.security.TrustedHost
 import com.gamepad.remote.security.TrustedHostStore
 import com.gamepad.remote.service.ConnectionState
 import com.gamepad.remote.service.RemoteSessionService
+import com.gamepad.remote.BuildConfig
 import com.gamepad.remote.update.AppUpdater
 import com.gamepad.remote.update.UpdateState
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -67,11 +68,15 @@ class MainViewModel @Inject constructor(
     val transportStats: StateFlow<TransportStats> = latencyTracker.stats
     val updateState: StateFlow<UpdateState> = appUpdater.state
 
+    val updaterEnabled: Boolean = BuildConfig.UPDATER_ENABLED
+
     fun currentBuildSha(): String = appUpdater.currentBuildSha()
     fun checkForUpdates() {
+        if (!updaterEnabled) return
         viewModelScope.launch { appUpdater.checkForUpdates() }
     }
     fun installUpdate(url: String) {
+        if (!updaterEnabled) return
         viewModelScope.launch { appUpdater.downloadAndInstall(url) }
     }
 

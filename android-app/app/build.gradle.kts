@@ -83,6 +83,22 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("github") {
+            dimension = "distribution"
+            isDefault = true
+            buildConfigField("boolean", "UPDATER_ENABLED", "true")
+        }
+        create("fdroid") {
+            dimension = "distribution"
+            // Store builds update through the store: no self-updater,
+            // no install-packages permission (see src/fdroid manifest).
+            buildConfigField("boolean", "UPDATER_ENABLED", "false")
+        }
     }
     packaging {
         resources {
