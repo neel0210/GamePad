@@ -17,8 +17,11 @@ jobs:
   build-android-release:
     name: Build Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
@@ -29,16 +32,18 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
 
-      - name: Decode Keystore (if configured)
+      - name: Decode Keystore (required on release paths)
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           set +x
-          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android-app/release.jks
-            chmod 600 android-app/release.jks
-            echo "KEYSTORE_PATH=release.jks" >> "$GITHUB_ENV"
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 secret is required on release paths"
+            exit 1
           fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android-app/release.jks
+          chmod 600 android-app/release.jks
+          echo "KEYSTORE_PATH=release.jks" >> "$GITHUB_ENV"
 
       - name: Test & build signed Android Release APK
         working-directory: android-app
@@ -69,19 +74,26 @@ jobs:
   build-macos-release:
     name: Build macOS Apps & DMGs (Swift & Rust)
     runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Test Swift mac-host
         working-directory: mac-host
         run: swift test
 
-      - name: Import macOS signing cert (if configured)
+      - name: Import macOS signing cert (required on release paths)
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
         run: |
           set +x
+          if [ -z "${MACOS_CERT_P12_BASE64:-}" ]; then
+            echo "::error::MACOS_CERT_P12_BASE64 secret is required on release paths"
+            exit 1
+          fi
           if [ -n "${MACOS_CERT_P12_BASE64:-}" ]; then
             KC_PATH="$RUNNER_TEMP/gamepad-signing.keychain-db"
             KC_PASS="gamepad-ci-kc"
@@ -187,8 +199,11 @@ jobs:
   build-windows-exe:
     name: Build Windows Binary (Rust)
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
@@ -217,6 +232,7 @@ jobs:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [build-android-release, build-macos-release, build-windows-exe]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -229,6 +245,10 @@ jobs:
           RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
         run: |
           set +x
+          if [ -z "${RELEASE_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::RELEASE_SIGNING_PRIVATE_KEY secret is required to publish"
+            exit 1
+          fi
           PEM="$RUNNER_TEMP/release_signing.pem"
           trap 'rm -f "$PEM"' EXIT
           echo "$RELEASE_SIGNING_PRIVATE_KEY" | base64 -d > "$PEM"
@@ -240,14 +260,21 @@ jobs:
             artifacts/gamepad-macos/GamePadHost-RS.dmg \
             artifacts/gamepad-macos/GamePadHost-RS-macOS.zip \
             artifacts/gamepad-windows-exe/gamepad-host.exe; do
-            if [ -f "$f" ]; then
-              openssl pkeyutl -sign -inkey "$PEM" -rawin -in "$f" -out "${f}.sig"
+            if [ ! -s "$f" ]; then
+              echo "::error::Expected release artifact missing or empty: $f"
+              exit 1
+            fi
+            openssl pkeyutl -sign -inkey "$PEM" -rawin -in "$f" -out "${f}.sig"
+            if [ ! -s "${f}.sig" ]; then
+              echo "::error::Signature missing or empty: ${f}.sig"
+              exit 1
             fi
           done
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
+          fail_on_unmatched_files: true
           body: |
             ### macOS Installer
             ```bash

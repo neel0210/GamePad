@@ -16,6 +16,7 @@ jobs:
   resolve-version:
     name: Resolve Release Version
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.ver.outputs.version }}
       tag: ${{ steps.ver.outputs.tag }}
@@ -25,7 +26,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          IS_MAIN_PUSH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') }}
+          IS_MAIN_PUSH: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'workflow_dispatch' }}
+          TAG_NAME: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import os, re, subprocess
@@ -43,11 +45,15 @@ jobs:
                           minors.append(int(m.group(1)))
               except Exception:
                   pass
-          if os.environ.get("IS_MAIN_PUSH") == "true":
-              next_minor = max(minors) + 1
+          tag_name = os.environ.get("TAG_NAME", "").strip()
+          if re.match(r"^v?0\.[0-9]+$", tag_name):
+              ver = tag_name.lstrip("v")
           else:
-              next_minor = max(minors)
-          ver = f"0.{next_minor}"
+              if os.environ.get("IS_MAIN_PUSH") == "true":
+                  next_minor = max(minors) + 1
+              else:
+                  next_minor = max(minors)
+              ver = f"0.{next_minor}"
           print(f"version={ver}")
           print(f"tag=v{ver}")
           PY
@@ -55,11 +61,14 @@ jobs:
   cargo-audit:
     name: Rust Security Audit
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       checks: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -69,8 +78,11 @@ jobs:
     name: Android APK
     needs: [resolve-version]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
@@ -78,21 +90,43 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Decode Signing Keystore (if configured)
+      # Signing material is only decoded on main/tag pushes and manual
+      # dispatch — never for pull requests or other branches, whose code
+      # must not run with release secrets present.
+      - name: Decode Signing Keystore (release paths only)
+        if: ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch')
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           set +x
-          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android-app/release.jks
-            chmod 600 android-app/release.jks
-            echo "KEYSTORE_PATH=release.jks" >> "$GITHUB_ENV"
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ startsWith(github.ref, 'refs/tags/') }}" = "true" ]; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 secret is required on release paths"
+              exit 1
+            fi
+            echo "::warning::No keystore secret; building unsigned"
+            exit 0
           fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android-app/release.jks
+          chmod 600 android-app/release.jks
+          echo "KEYSTORE_PATH=release.jks" >> "$GITHUB_ENV"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
 
+      - name: Test & build unsigned debug APK (PR/branch)
+        if: ${{ !((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch') }}
+        working-directory: android-app
+        env:
+          GAMEPAD_BUILD_SHA: ${{ github.sha }}
+          GAMEPAD_VERSION_CODE: ${{ github.run_number }}
+          GAMEPAD_VERSION_NAME: ${{ needs.resolve-version.outputs.version }}
+        run: |
+          chmod +x gradlew
+          ./gradlew testGithubDebugUnitTest assembleGithubDebug
+
       - name: Test & build signed release APK
+        if: ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch')
         working-directory: android-app
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
@@ -127,19 +161,31 @@ jobs:
     name: macOS Apps (Swift & Rust)
     needs: [resolve-version]
     runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Test Swift mac-host
         working-directory: mac-host
         run: swift test
 
-      - name: Import macOS signing cert (if configured)
+      - name: Import macOS signing cert (release paths only)
+        if: ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch')
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
         run: |
           set +x
+          if [ -z "${MACOS_CERT_P12_BASE64:-}" ]; then
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ startsWith(github.ref, 'refs/tags/') }}" = "true" ]; then
+              echo "::error::MACOS_CERT_P12_BASE64 secret is required on release paths"
+              exit 1
+            fi
+            echo "::warning::No macOS cert secret; ad-hoc signing"
+            exit 0
+          fi
           if [ -n "${MACOS_CERT_P12_BASE64:-}" ]; then
             KC_PATH="$RUNNER_TEMP/gamepad-signing.keychain-db"
             KC_PASS="gamepad-ci-kc"
@@ -160,7 +206,7 @@ jobs:
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
           GAMEPAD_VERSION_NAME: ${{ needs.resolve-version.outputs.version }}
-          DEVELOPER_ID_APP: ${{ secrets.DEVELOPER_ID_APP }}
+          DEVELOPER_ID_APP: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch') && secrets.DEVELOPER_ID_APP || '' }}
         run: |
           chmod +x scripts/build_dmg.sh
           ./scripts/build_dmg.sh --dmg
@@ -179,7 +225,7 @@ jobs:
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
           GAMEPAD_APP_VERSION: ${{ needs.resolve-version.outputs.version }}
-          DEVELOPER_ID_APP: ${{ secrets.DEVELOPER_ID_APP }}
+          DEVELOPER_ID_APP: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch') && secrets.DEVELOPER_ID_APP || '' }}
           RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=.
         run: |
           SHA_SHORT="${GITHUB_SHA:0:7}"
@@ -250,8 +296,11 @@ jobs:
     name: Windows Binary (Rust)
     needs: [resolve-version]
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
@@ -278,9 +327,10 @@ jobs:
 
   publish-continuous:
     name: Publish Release ${{ needs.resolve-version.outputs.tag }}
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
     needs: [resolve-version, cargo-audit, android-apk, macos-app, windows-exe]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -293,6 +343,10 @@ jobs:
           RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
         run: |
           set +x
+          if [ -z "${RELEASE_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::RELEASE_SIGNING_PRIVATE_KEY secret is required to publish"
+            exit 1
+          fi
           PEM="$RUNNER_TEMP/release_signing.pem"
           trap 'rm -f "$PEM"' EXIT
           echo "$RELEASE_SIGNING_PRIVATE_KEY" | base64 -d > "$PEM"
@@ -303,8 +357,14 @@ jobs:
             artifacts/gamepad-macos-app/GamePadHost.dmg \
             artifacts/gamepad-macos-rust-app/GamePadHost-RS-macOS.zip \
             artifacts/gamepad-windows-exe/gamepad-host.exe; do
-            if [ -f "$f" ]; then
-              openssl pkeyutl -sign -inkey "$PEM" -rawin -in "$f" -out "${f}.sig"
+            if [ ! -s "$f" ]; then
+              echo "::error::Expected release artifact missing or empty: $f"
+              exit 1
+            fi
+            openssl pkeyutl -sign -inkey "$PEM" -rawin -in "$f" -out "${f}.sig"
+            if [ ! -s "${f}.sig" ]; then
+              echo "::error::Signature missing or empty: ${f}.sig"
+              exit 1
             fi
           done
           python3 - "${{ needs.resolve-version.outputs.version }}" "${{ github.sha }}" <<'PY'
@@ -319,7 +379,9 @@ jobs:
           ]
           artifacts = {}
           for path in files:
-              if os.path.isfile(path):
+              if not os.path.isfile(path):
+                  raise SystemExit(f"expected release artifact missing: {path}")
+              if True:
                   h = hashlib.sha256()
                   with open(path, "rb") as fp:
                       for chunk in iter(lambda: fp.read(65536), b""):
@@ -332,6 +394,7 @@ jobs:
               json.dump({"version": version, "commit": commit, "artifacts": artifacts}, out, indent=2)
           PY
           openssl pkeyutl -sign -inkey "$PEM" -rawin -in artifacts/manifest.json -out artifacts/manifest.json.sig
+          test -s artifacts/manifest.json.sig
 
       - name: Remove legacy rolling latest tag
         env:
@@ -345,6 +408,7 @@ jobs:
           name: GamePad ${{ needs.resolve-version.outputs.tag }}
           prerelease: false
           make_latest: true
+          fail_on_unmatched_files: true
           body: |
             ### macOS Installer
             ```bash
