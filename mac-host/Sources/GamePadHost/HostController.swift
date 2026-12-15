@@ -109,6 +109,7 @@ public final class HostController: ObservableObject {
     private var lastUiGamepadPush: CFAbsoluteTime = 0
     private var lastInputAt: Date?
     private var timedOutLogged: Bool = false
+    private var lastVersionInfoUpdateCheck: Date?
     private var unpairedWarned: Bool = false
 
     public init() {
@@ -308,7 +309,13 @@ public final class HostController: ObservableObject {
                 if cmp < 0 {
                     self.peerVersionNotice = PeerVersionNotice(hostVersion: hostVer, remoteVersion: remoteVer, hostIsOlder: true)
                     HostLogger.shared.log("Host v\(hostVer) is older than Remote v\(remoteVer) — checking for update", level: .warn)
-                    self.updater.checkForUpdates()
+                    // VERSION_INFO arrives per session; a peer must not be
+                    // able to drive update checks more than once an hour.
+                    let now = Date()
+                    if self.lastVersionInfoUpdateCheck.map({ now.timeIntervalSince($0) >= 3600 }) ?? true {
+                        self.lastVersionInfoUpdateCheck = now
+                        self.updater.checkForUpdates()
+                    }
                 } else if cmp > 0 {
                     self.peerVersionNotice = PeerVersionNotice(hostVersion: hostVer, remoteVersion: remoteVer, hostIsOlder: false)
                     HostLogger.shared.log("Remote v\(remoteVer) is older than Host v\(hostVer) — update Android Remote", level: .warn)

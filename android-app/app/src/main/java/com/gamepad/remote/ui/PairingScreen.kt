@@ -18,7 +18,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import android.app.Activity
+import android.view.WindowManager
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -42,8 +46,14 @@ fun PairingScreen(
     var isPairing by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
+    // Keep the PIN off screenshots/recordings while pairing.
+    val activity = LocalContext.current as? Activity
     DisposableEffect(Unit) {
-        onDispose { viewModel.cancelPairing() }
+        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            viewModel.cancelPairing()
+        }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -62,7 +72,9 @@ fun PairingScreen(
                         if (pin.length == 6 && !isPairing) {
                             isPairing = true
                             errorMsg = null
-                            viewModel.pairWithHost(address, port, pin, hostName) { result ->
+                            val submittedPin = pin
+                            pin = ""
+                            viewModel.pairWithHost(address, port, submittedPin, hostName) { result ->
                                 isPairing = false
                                 result.onSuccess {
                                     onDone()
@@ -82,6 +94,7 @@ fun PairingScreen(
                         },
                         label = { Text("6-digit PIN") },
                         singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Number,
                             imeAction = ImeAction.Done

@@ -1146,7 +1146,15 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         guard nameLen > 0, req.count >= offset + 2 + nameLen else { return nil }
         let slice = req.subdata(in: (offset + 2)..<(offset + 2 + nameLen))
         guard let str = String(data: slice, encoding: .utf8) else { return nil }
-        let clean = str.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Parity with the Rust host: strip control/ANSI/bidi-override
+        // characters before the name reaches logs or the UI, cap at 48.
+        let clean = String(str.unicodeScalars.filter { scalar in
+            !CharacterSet.controlCharacters.contains(scalar)
+                && !(0x202A...0x202E).contains(scalar.value)
+                && !(0x2066...0x2069).contains(scalar.value)
+                && scalar.value != 0x200E && scalar.value != 0x200F
+                && scalar.value != 0xFEFF
+        }).trimmingCharacters(in: .whitespacesAndNewlines)
         return clean.isEmpty ? nil : String(clean.prefix(48))
     }
 
