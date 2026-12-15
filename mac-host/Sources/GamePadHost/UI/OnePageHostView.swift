@@ -405,21 +405,6 @@ struct OnePageHostView: View {
                     }
                     .buttonStyle(CleanSecondaryButtonStyle(compact: true))
 
-                    Button("USB") {
-                        advertiser.setupAdbUsbBridge { result in
-                            if case .failure(let err) = result {
-                                DispatchQueue.main.async {
-                                    controller.lastError = err.localizedDescription
-                                }
-                            } else {
-                                DispatchQueue.main.async {
-                                    controller.lastError = nil
-                                }
-                            }
-                        }
-                    }
-                    .buttonStyle(CleanSecondaryButtonStyle(compact: true))
-
                     if isPaired && !controller.forcePairMode {
                         Button("Show QR") { controller.forcePairMode = true }
                             .buttonStyle(CleanSecondaryButtonStyle(compact: true))

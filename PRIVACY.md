@@ -3,8 +3,7 @@
 GamePad Remote is designed to work entirely on your local network.
 
 - **LAN-only traffic.** Controller and keyboard/mouse input goes directly
-  between your phone and your paired computer on your local Wi-Fi (or over
-  USB). Sessions are authenticated and encrypted (SPAKE2-P256 pairing,
+  between your phone and your paired computer on your local Wi-Fi. Sessions are authenticated and encrypted (SPAKE2-P256 pairing,
   ChaCha20-Poly1305). There is no GamePad server, account, advertising,
   analytics, or telemetry.
 - **Clipboard sync is opt-in and user-triggered.** If you enable it in

@@ -972,17 +972,6 @@ impl GamePadHostApp {
                         }
                     }
                 }
-                if ui.add(outlined_button("USB")).clicked() {
-                    let shared_bg = Arc::clone(&self.shared);
-                    let port = snap.port;
-                    std::thread::spawn(move || {
-                        let msg = match crate::network::setup_adb_usb_bridge(port) {
-                            Ok(ok) => ok,
-                            Err(err) => err,
-                        };
-                        lock_shared(&shared_bg).push_log(msg);
-                    });
-                }
                 let disc_btn = outlined_button("Disconnect");
                 if ui.add_enabled(snap.peer.is_some(), disc_btn).clicked() {
                     crate::network::send_disconnect_notice(&self.shared);

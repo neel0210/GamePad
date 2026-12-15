@@ -362,47 +362,6 @@ class MainViewModel @Inject constructor(
         onResult(checked)
     }
 
-    fun connectViaUsb(
-        onConnected: () -> Unit,
-        onNeedPairing: (DiscoveredHost) -> Unit
-    ) {
-        _connectionError.value = null
-        val usbHost = DiscoveredHost(
-            id = "usb:127.0.0.1:47890",
-            name = "USB Host",
-            address = "127.0.0.1",
-            port = 47890,
-            transport = TransportType.WIFI
-        )
-        val trustedList = trustedHostStore.getTrustedHosts()
-        if (trustedList.isEmpty()) {
-            onNeedPairing(usbHost)
-            return
-        }
-        RemoteSessionService.markConnecting("USB Host")
-        viewModelScope.launch {
-            var lastErr: Throwable? = null
-            for (trusted in trustedList) {
-                val res = sessionClient.reconnectAndStartSession(usbHost, trusted)
-                if (res.isSuccess) {
-                    startForegroundSessionService("${trusted.name} (USB)")
-                    onConnected()
-                    return@launch
-                }
-                lastErr = res.exceptionOrNull()
-                if (lastErr is java.net.ConnectException || lastErr is java.net.SocketTimeoutException) {
-                    break
-                }
-            }
-            RemoteSessionService.markDisconnected()
-            if (lastErr is java.net.ConnectException || lastErr is java.net.SocketTimeoutException) {
-                _connectionError.value = "USB tunnel not ready — plug in USB cable, enable USB debugging & open GamePad Host"
-            } else {
-                onNeedPairing(usbHost)
-            }
-        }
-    }
-
     fun connectToHost(host: DiscoveredHost) {
         _connectionError.value = null
         latencyTracker.setActiveTransport(host.transport)

@@ -6,7 +6,6 @@ Features:
 * Console-style layouts: Switch, PlayStation, PC/Xbox, DS/3DS, GBA, and GB/GBC
 * Pre-configured keymaps for popular emulators, with click-to-remap buttons and sticks on the host
 * Host detects the focused emulator and switches keymaps automatically
-* USB connect option for wired play with no Wi-Fi needed
 * Haptic feedback, stick dead-zone and sensitivity tuning
 * Optional, user-triggered clipboard text sharing to your paired computer
 
