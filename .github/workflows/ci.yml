@@ -105,9 +105,10 @@ jobs:
           set +x
           chmod +x gradlew
           if [ -n "${KEYSTORE_PATH:-}" ]; then
-            ./gradlew testDebugUnitTest assembleRelease
+            ./gradlew testGithubDebugUnitTest assembleGithubRelease
+            cp app/build/outputs/apk/github/release/app-github-release.apk app/build/outputs/apk/github/release/app-release.apk
           else
-            ./gradlew testDebugUnitTest
+            ./gradlew testGithubDebugUnitTest
           fi
 
       - name: Remove keystore from runner workspace
@@ -119,7 +120,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: gamepad-android-apk
-          path: android-app/app/build/outputs/apk/release/app-release.apk
+          path: android-app/app/build/outputs/apk/github/release/app-release.apk
           if-no-files-found: error
 
   macos-app:
