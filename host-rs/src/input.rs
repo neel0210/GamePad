@@ -563,7 +563,7 @@ pub fn request_accessibility_prompt() {
     #[cfg(target_os = "macos")]
     {
         let _ = mac_native::prompt_if_needed();
-        let _ = std::process::Command::new("open")
+        let _ = std::process::Command::new("/usr/bin/open")
             .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
             .spawn();
     }
@@ -573,7 +573,7 @@ pub fn request_input_monitoring_prompt() {
     #[cfg(target_os = "macos")]
     {
         let _ = mac_native::prompt_listen_event();
-        let _ = std::process::Command::new("open")
+        let _ = std::process::Command::new("/usr/bin/open")
             .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")
             .spawn();
     }
@@ -582,7 +582,7 @@ pub fn request_input_monitoring_prompt() {
 pub fn open_local_network_pane() {
     #[cfg(target_os = "macos")]
     {
-        let _ = std::process::Command::new("open")
+        let _ = std::process::Command::new("/usr/bin/open")
             .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")
             .spawn();
     }
@@ -594,7 +594,7 @@ pub fn reset_old_accessibility_entries() -> bool {
         let mut ok = true;
         for service in ["Accessibility", "PostEvent", "ListenEvent"] {
             for bundle_id in ["com.gamepad.host.rs", "com.gamepad.host"] {
-                let status = std::process::Command::new("tccutil")
+                let status = std::process::Command::new("/usr/bin/tccutil")
                     .args(["reset", service, bundle_id])
                     .status();
                 if !status.map(|s| s.success()).unwrap_or(false) {
@@ -602,7 +602,7 @@ pub fn reset_old_accessibility_entries() -> bool {
                 }
             }
         }
-        let _ = std::process::Command::new("open")
+        let _ = std::process::Command::new("/usr/bin/open")
             .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
             .spawn();
         ok

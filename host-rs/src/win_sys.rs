@@ -24,6 +24,17 @@ pub enum TrayAction {
     Quit,
 }
 
+/// Absolute path to a Windows system tool under %SystemRoot%\System32,
+/// so a planted executable earlier in PATH or the working directory is
+/// never run instead of the real system binary.
+#[cfg(target_os = "windows")]
+pub fn system32_tool(rel: &str) -> std::path::PathBuf {
+    let root = std::env::var_os("SystemRoot")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"));
+    root.join("System32").join(rel)
+}
+
 #[cfg(target_os = "windows")]
 mod platform {
     use std::os::windows::process::CommandExt;
@@ -31,7 +42,7 @@ mod platform {
     use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
     use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-    use super::{FirewallStatus, TrayAction};
+    use super::{system32_tool, FirewallStatus, TrayAction};
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -75,7 +86,7 @@ mod platform {
     }
 
     pub fn check_firewall() -> FirewallStatus {
-        let out = Command::new("netsh")
+        let out = Command::new(system32_tool("netsh.exe"))
             .args(["advfirewall", "firewall", "show", "rule", "name=GamePad Host"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
@@ -84,7 +95,7 @@ mod platform {
                 return FirewallStatus::Allowed;
             }
         }
-        let prof = Command::new("netsh")
+        let prof = Command::new(system32_tool("netsh.exe"))
             .args(["advfirewall", "show", "currentprofile"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
@@ -102,16 +113,22 @@ mod platform {
 
     pub fn fix_firewall(port: u16) -> Result<(), String> {
         // Use double-quoted rule names with escaped quotes inside PowerShell -Command "..."
+        let netsh = system32_tool("netsh.exe");
+        let netsh = netsh.to_string_lossy();
         let script = format!(
-            "netsh advfirewall firewall delete rule name=\\\"GamePad Host\\\" | Out-Null; \
-             netsh advfirewall firewall add rule name=\\\"GamePad Host\\\" dir=in action=allow protocol=UDP localport={port} profile=private,domain | Out-Null; \
-             netsh advfirewall firewall add rule name=\\\"GamePad Host\\\" dir=in action=allow protocol=TCP localport={port} profile=private,domain | Out-Null"
+            "& '{netsh}' advfirewall firewall delete rule name=\\\"GamePad Host\\\" | Out-Null; \
+             & '{netsh}' advfirewall firewall add rule name=\\\"GamePad Host\\\" dir=in action=allow protocol=UDP localport={port} profile=private,domain | Out-Null; \
+             & '{netsh}' advfirewall firewall add rule name=\\\"GamePad Host\\\" dir=in action=allow protocol=TCP localport={port} profile=private,domain | Out-Null"
         );
-        let status = Command::new("powershell")
+        let powershell = system32_tool(r"WindowsPowerShell\v1.0\powershell.exe");
+        let status = Command::new(&powershell)
             .args([
                 "-NoProfile",
                 "-Command",
-                &format!("Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile -Command \"{script}\"'"),
+                &format!(
+                    "Start-Process '{}' -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile -Command \"{script}\"'",
+                    powershell.to_string_lossy()
+                ),
             ])
             .creation_flags(CREATE_NO_WINDOW)
             .status()
