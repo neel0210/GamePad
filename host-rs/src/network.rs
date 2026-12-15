@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -453,6 +453,31 @@ impl SharedHostState {
     }
 }
 
+/// The host only ever serves the local network: reject TCP/UDP sources
+/// that are not private, link-local, or loopback before any parsing,
+/// decryption, or rate-limit accounting.
+pub fn is_private_or_loopback_source(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_loopback()
+                || o[0] == 10
+                || (o[0] == 172 && (16..=31).contains(&o[1]))
+                || (o[0] == 192 && o[1] == 168)
+                || (o[0] == 169 && o[1] == 254)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_private_or_loopback_source(IpAddr::V4(v4));
+            }
+            let seg = v6.segments();
+            v6.is_loopback()
+                || (seg[0] & 0xfe00) == 0xfc00 // unique-local fc00::/7
+                || (seg[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
+        }
+    }
+}
+
 fn parse_device_name(raw: &[u8]) -> Option<String> {
     if raw.len() < 2 {
         return None;
@@ -571,6 +596,13 @@ fn tcp_loop(shared: Arc<Mutex<SharedHostState>>) {
                 continue;
             }
         };
+        match stream.peer_addr() {
+            Ok(addr) if is_private_or_loopback_source(addr.ip()) => {}
+            _ => {
+                drop(stream);
+                continue;
+            }
+        }
         let acquired = loop {
             let cur = active_conns.load(Ordering::Acquire);
             if cur >= MAX_CONCURRENT_TCP {
@@ -1305,6 +1337,9 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
         let Ok((len, addr)) = sock.recv_from(&mut buf) else {
             continue;
         };
+        if !is_private_or_loopback_source(addr.ip()) {
+            continue;
+        }
         if len < HEADER_SIZE + 16 {
             continue;
         }
@@ -1600,6 +1635,16 @@ mod tests {
         assert!(st.connected_device_id.is_none());
         assert_eq!(st.last_buttons, 0);
         assert!(!st.pairing_open, "revoke/disconnect must not reopen pairing");
+    }
+
+    #[test]
+    fn source_filter_allows_only_private_link_local_loopback() {
+        for ok in ["192.168.1.5", "10.0.0.5", "172.16.0.5", "172.31.255.1", "169.254.1.5", "127.0.0.1", "::1", "fe80::1", "fd00::1", "::ffff:192.168.1.5"] {
+            assert!(is_private_or_loopback_source(ok.parse().unwrap()), "{ok}");
+        }
+        for bad in ["8.8.8.8", "1.1.1.1", "172.32.0.5", "100.64.0.5", "0.0.0.0", "2606:4700:4700::1111", "::ffff:8.8.8.8"] {
+            assert!(!is_private_or_loopback_source(bad.parse().unwrap()), "{bad}");
+        }
     }
 
     #[test]
