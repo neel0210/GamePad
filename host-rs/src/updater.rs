@@ -67,10 +67,10 @@ pub fn current_app_version() -> &'static str {
 
 pub fn current_short_sha() -> &'static str {
     let raw = option_env!("GAMEPAD_BUILD_SHA").unwrap_or("dev");
-    if raw.len() > 7 {
-        &raw[..7]
-    } else {
-        raw
+    // Char-boundary safe: never slice at a fixed byte offset.
+    match raw.char_indices().nth(7) {
+        Some((idx, _)) => &raw[..idx],
+        None => raw,
     }
 }
 

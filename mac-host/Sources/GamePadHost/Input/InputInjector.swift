@@ -160,9 +160,17 @@ public final class InputInjector {
         }
     }
 
+    /// Mouse buttons currently held down (queue-confined), released on
+    /// disconnect so a session drop cannot leave a stuck button.
+    private var heldMouseButtons: Set<UInt8> = []
+
     public func releaseAllKeys() {
         queue.async { [weak self] in
             guard let self else { return }
+            for button in self.heldMouseButtons {
+                self.postMouseButtonInternal(button: button, isDown: false)
+            }
+            self.heldMouseButtons.removeAll()
             let transitions = self.computeTransitions(from: self.previousButtons, to: 0)
             self.previousButtons = 0
             for t in transitions {
@@ -298,7 +306,12 @@ public final class InputInjector {
     }
 
     public func postMouseButton(button: UInt8, isDown: Bool) {
-        guard isAuthenticatedSessionActive, isInjectionEnabled, Self.canPostEventsNow(), let src = ensureEventSource() else { return }
+        guard isAuthenticatedSessionActive, isInjectionEnabled else { return }
+        postMouseButtonInternal(button: button, isDown: isDown)
+    }
+
+    private func postMouseButtonInternal(button: UInt8, isDown: Bool) {
+        guard Self.canPostEventsNow(), let src = ensureEventSource() else { return }
         let pos = CGEvent(source: src)?.location ?? .zero
         let (type, btn): (CGEventType, CGMouseButton) = switch button {
         case 2: (isDown ? .rightMouseDown : .rightMouseUp, .right)
@@ -319,8 +332,10 @@ public final class InputInjector {
             }
             switch action {
             case 1:
+                self.heldMouseButtons.insert(button)
                 self.postMouseButton(button: button, isDown: true)
             case 2:
+                self.heldMouseButtons.remove(button)
                 self.postMouseButton(button: button, isDown: false)
             case 3:
                 self.postMouseButton(button: button, isDown: true)

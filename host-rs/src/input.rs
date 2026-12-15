@@ -619,6 +619,10 @@ pub struct InputInjector {
     #[cfg(not(target_os = "macos"))]
     enigo: Option<Enigo>,
     prev_buttons: u32,
+    /// Bitmask of mouse buttons (1=left, 2=right, 3=middle) currently
+    /// held down, so disconnect can release them instead of leaving a
+    /// stuck button on the host.
+    held_mouse_buttons: u8,
     active_profile: KeymapProfile,
     overrides: HashMap<u32, String>,
 }
@@ -641,6 +645,7 @@ impl InputInjector {
             #[cfg(not(target_os = "macos"))]
             enigo: Enigo::new(&Settings::default()).ok(),
             prev_buttons: 0,
+            held_mouse_buttons: 0,
             active_profile: KeymapProfile::default_for_os(),
             overrides: HashMap::new(),
         }
@@ -790,7 +795,13 @@ impl InputInjector {
 
     pub fn apply_mouse(&mut self, ev: MouseInput, enabled: bool) {
         if !enabled {
+            self.release_mouse_buttons();
             return;
+        }
+        match ev.action {
+            1 => self.held_mouse_buttons |= 1u8 << (ev.button.min(3)),
+            2 => self.held_mouse_buttons &= !(1u8 << (ev.button.min(3))),
+            _ => {}
         }
         let MouseInput {
             action,
@@ -880,7 +891,34 @@ impl InputInjector {
         }
     }
 
+    pub fn release_mouse_buttons(&mut self) {
+        if self.held_mouse_buttons == 0 {
+            return;
+        }
+        let held = self.held_mouse_buttons;
+        self.held_mouse_buttons = 0;
+        for button in 0..=3u8 {
+            if (held & (1u8 << button)) == 0 {
+                continue;
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(poster) = self.mac_poster.as_ref() {
+                poster.mouse_button(button, false);
+            }
+            #[cfg(not(target_os = "macos"))]
+            if let Some(enigo) = self.enigo.as_mut() {
+                let btn = match button {
+                    2 => Button::Right,
+                    3 => Button::Middle,
+                    _ => Button::Left,
+                };
+                let _ = enigo.button(btn, Direction::Release);
+            }
+        }
+    }
+
     pub fn release_all(&mut self) {
+        self.release_mouse_buttons();
         if self.prev_buttons == 0 {
             return;
         }

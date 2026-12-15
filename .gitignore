@@ -20,6 +20,10 @@ android-app/local.properties
 *.jks
 *.keystore
 keystore.properties
+*.key
+*.p8
+*.der
+id_rsa*
 
 # macOS / Swift / Xcode
 mac-host/.build/
