@@ -10,8 +10,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -27,6 +30,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.gamepad.remote.discovery.QrPairingPayload
 import com.gamepad.remote.discovery.QrScannerScreen
 import com.gamepad.remote.service.ConnectionState
 import com.gamepad.remote.ui.AboutScreen
@@ -78,6 +82,7 @@ fun GamePadApp(viewModel: MainViewModel = hiltViewModel()) {
     val connState by viewModel.connectionState.collectAsState()
     var pendingOpenRemote by remember { mutableStateOf(false) }
     var sawConnecting by remember { mutableStateOf(false) }
+    var pendingQrPairing by remember { mutableStateOf<QrPairingPayload?>(null) }
 
     LaunchedEffect(connState, currentRoute, pendingOpenRemote) {
         if (pendingOpenRemote) {
@@ -130,22 +135,9 @@ fun GamePadApp(viewModel: MainViewModel = hiltViewModel()) {
             }
             composable(NavRoute.QrScanner.route) {
                 QrScannerScreen(
-                    onQrScanned = { qr ->
-                        val hostIp = qr.host
-                        if (!hostIp.isNullOrBlank()) {
-                            viewModel.pairWithQrSecret(hostIp, qr.port, qr.secretHex, qr.name) { res ->
-                                res.onSuccess {
-                                    pendingOpenRemote = true
-                                    sawConnecting = false
-                                    navController.popBackStack(NavRoute.Home.route, inclusive = false)
-                                }.onFailure {
-                                    navController.popBackStack(NavRoute.Home.route, inclusive = false)
-                                }
-                            }
-                        } else {
-                            navController.popBackStack()
-                        }
-                    },
+                    // Never pair straight from a scan: show a consent sheet
+                    // naming the host first (see pendingQrPairing below).
+                    onQrScanned = { qr -> pendingQrPairing = qr },
                     onCancel = { navController.popBackStack() }
                 )
             }
@@ -181,6 +173,41 @@ fun GamePadApp(viewModel: MainViewModel = hiltViewModel()) {
             composable(NavRoute.Troubleshooting.route) {
                 TroubleshootingScreen(onBack = { navController.popBackStack() })
             }
+        }
+
+        pendingQrPairing?.let { qr ->
+            AlertDialog(
+                onDismissRequest = { pendingQrPairing = null },
+                title = { Text("Pair with this host?") },
+                text = {
+                    Text(
+                        "\"${qr.name}\" at ${qr.host}:${qr.port}\n\n" +
+                            "Pairing lets this host receive keyboard, mouse, and " +
+                            "gamepad input from your phone. Only continue if you " +
+                            "scanned the code shown on your own computer."
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pendingQrPairing = null
+                        val hostIp = qr.host
+                        if (!hostIp.isNullOrBlank()) {
+                            viewModel.pairWithQrSecret(hostIp, qr.port, qr.secretHex, qr.name) { res ->
+                                res.onSuccess {
+                                    pendingOpenRemote = true
+                                    sawConnecting = false
+                                    navController.popBackStack(NavRoute.Home.route, inclusive = false)
+                                }.onFailure {
+                                    navController.popBackStack(NavRoute.Home.route, inclusive = false)
+                                }
+                            }
+                        }
+                    }) { Text("Pair") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingQrPairing = null }) { Text("Cancel") }
+                }
+            )
         }
     }
 }
