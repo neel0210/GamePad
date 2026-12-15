@@ -1,0 +1,3 @@
+* Automatic update checks are now opt-in and off by default
+* Store build variant without the self-updater
+* Deterministic version numbering in source
