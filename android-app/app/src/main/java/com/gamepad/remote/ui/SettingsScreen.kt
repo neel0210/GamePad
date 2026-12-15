@@ -240,6 +240,13 @@ fun SettingsBottomSheetContent(
         SettingsGroupHeader("Updates & Info")
         SectionCard {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                SettingToggleRow(
+                    title = "Check for updates automatically",
+                    subtitle = "Off by default; no network check on launch",
+                    checked = settings.autoUpdateCheck,
+                    onCheckedChange = viewModel::setAutoUpdateCheck
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
