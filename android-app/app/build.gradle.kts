@@ -23,15 +23,17 @@ android {
         applicationId = "com.gamepad.remote"
         minSdk = 26
         targetSdk = 36
+        // Deterministic release version in source (bump both per release:
+        // 0.31 -> versionCode 310). CI may still override via env.
         versionCode = System.getenv("GAMEPAD_VERSION_CODE")
             ?.trim()
             ?.toIntOrNull()
             ?.coerceAtLeast(1)
-            ?: 1
+            ?: 300
         versionName = System.getenv("GAMEPAD_VERSION_NAME")
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-            ?: "0.10"
+            ?: "0.30"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
