@@ -26,9 +26,17 @@ use crate::protocol::{
 };
 
 const PAIRING_TTL_SECS: u64 = 300;
-const MAX_PAIR_ATTEMPTS: usize = 5;
-const PAIR_WINDOW_SECS: u64 = 120;
-const PAIR_LOCKOUT_SECS: u64 = 30;
+/// Failed verifications allowed in one pairing opening before pairing
+/// closes (and the global pairing limiter locks out) until reopened.
+const MAX_PAIR_FAILURES_PER_OPENING: usize = 5;
+const MAX_PAIR_FAILURES_PER_IP: usize = 5;
+const MAX_REAUTH_FAILURES_PER_IP: usize = 5;
+/// Generous: reauth failures must not let an unauthenticated sender block
+/// known devices; the per-IP budget is the tight one.
+const MAX_REAUTH_FAILURES_GLOBAL: usize = 50;
+const AUTH_FAILURE_WINDOW_SECS: u64 = 120;
+/// Escalating lockout ladder: 30s -> 5m -> 1h (level resets on success).
+const LOCKOUT_LADDER_SECS: [u64; 3] = [30, 300, 3600];
 const MAX_CONCURRENT_TCP: usize = 4;
 const MAX_CLIPBOARD_BYTES: usize = 4096;
 
@@ -50,45 +58,69 @@ pub struct ActiveSession {
     pub replay: ReplayWindow,
 }
 
+/// Failure-only rate limiter. Requests are never counted at arrival —
+/// only failed verifications — so unauthenticated request volume alone
+/// cannot rotate secrets or lock out legitimate devices. Pairing and
+/// reauth use separate instances, each with a global and a per-IP budget.
 #[derive(Debug, Default)]
-pub struct GlobalPairLimiter {
-    attempts: Vec<Instant>,
+pub struct FailureLimiter {
+    failures: Vec<Instant>,
     locked_until: Option<Instant>,
+    lockout_level: usize,
 }
 
-impl GlobalPairLimiter {
-    pub fn check_and_count(&mut self, now: Instant) -> Result<(), bool> {
-        if let Some(until) = self.locked_until {
-            if now < until {
-                return Err(false);
+impl FailureLimiter {
+    pub fn is_locked(&mut self, now: Instant) -> bool {
+        match self.locked_until {
+            Some(until) if now < until => true,
+            Some(_) => {
+                self.locked_until = None;
+                false
             }
-            self.locked_until = None;
-            self.attempts.clear();
+            None => false,
         }
-        let cutoff = Duration::from_secs(PAIR_WINDOW_SECS);
-        self.attempts.retain(|&t| now.saturating_duration_since(t) < cutoff);
-        self.attempts.push(now);
-        if self.attempts.len() > MAX_PAIR_ATTEMPTS {
-            self.locked_until = Some(now + Duration::from_secs(PAIR_LOCKOUT_SECS));
-            self.attempts.clear();
-            return Err(true);
-        }
-        Ok(())
     }
 
-    pub fn note_failure(&mut self, now: Instant) -> bool {
-        if self.attempts.len() >= MAX_PAIR_ATTEMPTS {
-            self.locked_until = Some(now + Duration::from_secs(PAIR_LOCKOUT_SECS));
-            self.attempts.clear();
+    /// Record one failed verification. Returns true when this failure
+    /// exhausts `budget` and starts an escalating lockout.
+    pub fn note_failure(&mut self, now: Instant, budget: usize) -> bool {
+        let cutoff = Duration::from_secs(AUTH_FAILURE_WINDOW_SECS);
+        self.failures
+            .retain(|&t| now.saturating_duration_since(t) < cutoff);
+        self.failures.push(now);
+        if self.failures.len() >= budget {
+            let secs = LOCKOUT_LADDER_SECS[self.lockout_level.min(LOCKOUT_LADDER_SECS.len() - 1)];
+            self.lockout_level = self.lockout_level.saturating_add(1);
+            self.locked_until = Some(now + Duration::from_secs(secs));
+            self.failures.clear();
             return true;
         }
         false
     }
 
     pub fn reset(&mut self) {
-        self.attempts.clear();
+        self.failures.clear();
         self.locked_until = None;
+        self.lockout_level = 0;
     }
+}
+
+fn ip_limiter_locked(map: &mut HashMap<String, FailureLimiter>, ip: &str, now: Instant) -> bool {
+    map.get_mut(ip).is_some_and(|l| l.is_locked(now))
+}
+
+fn note_ip_failure(
+    map: &mut HashMap<String, FailureLimiter>,
+    ip: &str,
+    now: Instant,
+    budget: usize,
+) {
+    if map.len() > 512 {
+        map.retain(|_, l| l.is_locked(now));
+    }
+    map.entry(ip.to_string())
+        .or_default()
+        .note_failure(now, budget);
 }
 
 pub struct SharedHostState {
@@ -139,7 +171,11 @@ pub struct SharedHostState {
     pub launch_at_login: bool,
     pub trusted_devices: Vec<TrustedDeviceRecord>,
     pub last_error: Option<String>,
-    pub global_limiter: GlobalPairLimiter,
+    pub pairing_limiter: FailureLimiter,
+    pub pairing_failures_by_ip: HashMap<String, FailureLimiter>,
+    pub pairing_opening_failures: usize,
+    pub reauth_limiter: FailureLimiter,
+    pub reauth_failures_by_ip: HashMap<String, FailureLimiter>,
     pub latest_clipboard: Option<String>,
     pub clipboard_seq: u64,
     pub logs: Vec<String>,
@@ -210,7 +246,11 @@ impl SharedHostState {
             launch_at_login: false,
             trusted_devices: Vec::new(),
             last_error: None,
-            global_limiter: GlobalPairLimiter::default(),
+            pairing_limiter: FailureLimiter::default(),
+            pairing_failures_by_ip: HashMap::new(),
+            pairing_opening_failures: 0,
+            reauth_limiter: FailureLimiter::default(),
+            reauth_failures_by_ip: HashMap::new(),
             latest_clipboard: None,
             clipboard_seq: 0,
             logs: vec![init_log],
@@ -228,6 +268,9 @@ impl SharedHostState {
         self.qr_secret = rand::random();
         self.pairing_issued_at = Instant::now();
         self.pairing_open = open;
+        if open {
+            self.pairing_opening_failures = 0;
+        }
         if let Some(msg) = log_msg {
             self.push_log(msg.to_string());
         } else {
@@ -880,12 +923,12 @@ fn handle_pake_pairing(
             send_pair_result(stream, 1, &[]);
             return;
         }
-        if let Err(should_rotate) = st.global_limiter.check_and_count(Instant::now()) {
-            if should_rotate {
-                st.rotate_pairing_secrets(false, Some("Global pairing limit reached — pairing closed, rotated PIN/QR"));
-            } else {
-                st.push_log("Pairing globally rate-limited".to_string());
-            }
+        let now = Instant::now();
+        if !is_loopback_usb
+            && (st.pairing_limiter.is_locked(now)
+                || ip_limiter_locked(&mut st.pairing_failures_by_ip, peer, now))
+        {
+            st.push_log(format!("Pairing rate-limited for {peer}"));
             send_pair_result(stream, 1, &[]);
             return;
         }
@@ -934,7 +977,19 @@ fn handle_pake_pairing(
     if out_b.verify_peer_confirmation(client_mac).is_err() {
         send_pair_result(stream, 1, &[]);
         let mut st = lock_shared(shared);
-        if st.global_limiter.note_failure(Instant::now()) {
+        let now = Instant::now();
+        st.pairing_opening_failures += 1;
+        let opening_exhausted =
+            st.pairing_opening_failures >= MAX_PAIR_FAILURES_PER_OPENING;
+        st.pairing_limiter
+            .note_failure(now, MAX_PAIR_FAILURES_PER_OPENING);
+        note_ip_failure(
+            &mut st.pairing_failures_by_ip,
+            peer,
+            now,
+            MAX_PAIR_FAILURES_PER_IP,
+        );
+        if opening_exhausted {
             st.rotate_pairing_secrets(false, Some("Too many wrong pairing codes — pairing closed, rotated PIN/QR"));
         } else {
             st.push_log(format!("Pairing rejected (bad code) from {peer}"));
@@ -952,7 +1007,9 @@ fn handle_pake_pairing(
         let mut st = lock_shared(shared);
         let now = Instant::now();
         let resolved_name = device_name.unwrap_or_else(|| format!("Android ({peer})"));
-        st.global_limiter.reset();
+        st.pairing_limiter.reset();
+        st.pairing_failures_by_ip.remove(peer);
+        st.pairing_opening_failures = 0;
         st.trusted_devices.retain(|d| d.device_id != dev_id_hex);
         st.trusted_devices.push(TrustedDeviceRecord {
             device_id: dev_id_hex.clone(),
@@ -994,7 +1051,10 @@ fn handle_reauth(
     // Payload: device_id(16) || client_nonce(16) || name_len(2) || name
     {
         let mut st = lock_shared(shared);
-        if st.global_limiter.check_and_count(Instant::now()).is_err() {
+        let now = Instant::now();
+        if st.reauth_limiter.is_locked(now)
+            || ip_limiter_locked(&mut st.reauth_failures_by_ip, peer, now)
+        {
             st.push_log(format!("Re-auth rate-limited for {peer}"));
             send_pair_result(stream, 4, &[]);
             return;
@@ -1013,6 +1073,14 @@ fn handle_reauth(
     let (root_psk, saved_name, host_id) = {
         let st = lock_shared(shared);
         let Some(rec) = st.trusted_devices.iter().find(|d| d.device_id == dev_id_hex) else {
+            drop(st);
+            let mut st = lock_shared(shared);
+            note_ip_failure(
+                &mut st.reauth_failures_by_ip,
+                peer,
+                Instant::now(),
+                MAX_REAUTH_FAILURES_PER_IP,
+            );
             send_pair_result(stream, 2, &[]);
             return;
         };
@@ -1060,6 +1128,17 @@ fn handle_reauth(
         &host_nonce,
     );
     if !ct_eq(client_auth, &expected_client) {
+        let mut st = lock_shared(shared);
+        let now = Instant::now();
+        st.reauth_limiter
+            .note_failure(now, MAX_REAUTH_FAILURES_GLOBAL);
+        note_ip_failure(
+            &mut st.reauth_failures_by_ip,
+            peer,
+            now,
+            MAX_REAUTH_FAILURES_PER_IP,
+        );
+        drop(st);
         send_pair_result(stream, 2, &[]);
         return;
     }
@@ -1074,6 +1153,7 @@ fn handle_reauth(
             rec.name = resolved_name.clone();
         }
         st.save_trusted_store();
+        st.reauth_failures_by_ip.remove(peer);
         st.pairing_open = false;
         activate_session_Locked(
             &mut st,
@@ -1449,14 +1529,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn global_rate_limiter_locks_across_all_ips() {
-        let mut lim = GlobalPairLimiter::default();
+    fn failure_limiter_counts_only_failures_and_escalates() {
+        let mut lim = FailureLimiter::default();
+        let now = Instant::now();
+        // Checking lockout (request arrival) never counts or locks.
+        for _ in 0..100 {
+            assert!(!lim.is_locked(now));
+        }
+        for _ in 0..4 {
+            assert!(!lim.note_failure(now, 5));
+            assert!(!lim.is_locked(now));
+        }
+        assert!(lim.note_failure(now, 5), "5th failure starts lockout");
+        assert!(lim.is_locked(now + Duration::from_secs(29)));
+        assert!(!lim.is_locked(now + Duration::from_secs(31)));
+        // Next lockout escalates to 5 minutes.
+        let t2 = now + Duration::from_secs(31);
+        for _ in 0..5 {
+            lim.note_failure(t2, 5);
+        }
+        assert!(lim.is_locked(t2 + Duration::from_secs(299)));
+        assert!(!lim.is_locked(t2 + Duration::from_secs(301)));
+        // Success resets the ladder.
+        lim.reset();
+        for _ in 0..5 {
+            lim.note_failure(t2, 5);
+        }
+        assert!(!lim.is_locked(t2 + Duration::from_secs(31)));
+    }
+
+    #[test]
+    fn per_ip_limiter_is_independent_of_other_ips() {
+        let mut map: HashMap<String, FailureLimiter> = HashMap::new();
         let now = Instant::now();
         for _ in 0..5 {
-            assert!(lim.check_and_count(now).is_ok());
+            note_ip_failure(&mut map, "10.0.0.9", now, 5);
         }
-        assert!(lim.check_and_count(now).is_err());
-        assert!(lim.check_and_count(now).is_err());
+        assert!(ip_limiter_locked(&mut map, "10.0.0.9", now));
+        assert!(!ip_limiter_locked(&mut map, "10.0.0.5", now));
     }
 
     #[test]
