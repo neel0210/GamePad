@@ -48,15 +48,53 @@ object QrPairingParser {
         if (params["v"] != "2") return null
         val secretHex = params["secret"]?.trim() ?: return null
         if (!HEX_128_REGEX.matches(secretHex)) return null
-        val name = params["name"]?.takeIf { it.isNotBlank() } ?: "Host"
-        val host = params["host"]?.takeIf { it.isNotBlank() }
-        val port = params["port"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 47890
+        // A scanned QR is untrusted input: the host must be a private or
+        // link-local address (never public, loopback, or a hostname that
+        // could resolve elsewhere), and the port must be present and
+        // valid — no silent defaults.
+        val host = params["host"]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (!isPrivateOrLinkLocalHost(host)) return null
+        val port = params["port"]?.trim()?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
         return QrPairingPayload(
-            name = name,
+            name = sanitizeName(params["name"]),
             host = host,
             port = port,
             secretHex = secretHex.lowercase()
         )
+    }
+
+    /** Strips control/ANSI/bidi-override characters and caps at 48 chars. */
+    fun sanitizeName(raw: String?): String {
+        if (raw.isNullOrBlank()) return "Host"
+        val clean = raw.filter { c ->
+            !c.isISOControl() && c != '\u001B' &&
+                c !in '\u202A'..'\u202E' && c !in '\u2066'..'\u2069' &&
+                c != '\u200E' && c != '\u200F' && c != '\uFEFF'
+        }.trim().take(48).trim()
+        return clean.ifEmpty { "Host" }
+    }
+
+    fun isPrivateOrLinkLocalHost(host: String): Boolean {
+        val h = host.trim().trim('[', ']').lowercase()
+        val v4 = h.split('.')
+        if (v4.size == 4 && v4.all { it.isNotEmpty() && it.all(Char::isDigit) }) {
+            val octets = v4.map { it.toIntOrNull() ?: return false }
+            if (octets.any { it !in 0..255 }) return false
+            // Reject non-canonical forms (leading zeros) that some parsers
+            // reinterpret as octal.
+            if (v4.any { it.length > 1 && it.startsWith("0") }) return false
+            val (a, b) = octets[0] to octets[1]
+            return a == 10 ||
+                (a == 172 && b in 16..31) ||
+                (a == 192 && b == 168) ||
+                (a == 169 && b == 254)
+        }
+        if (h.contains(':')) {
+            // IPv6 unique-local fc00::/7 or link-local fe80::/10 only.
+            val first = h.substringBefore(':').toIntOrNull(16) ?: return false
+            return (first and 0xFE00) == 0xFC00 || (first and 0xFFC0) == 0xFE80
+        }
+        return false
     }
 
     private fun parseQuery(rawQuery: String?): Map<String, String> {
