@@ -348,24 +348,25 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     }
 
     /// The host only ever serves the local network: reject TCP/UDP sources
-    /// that are not private, link-local, or loopback before any parsing,
-    /// decryption, or rate-limit accounting.
-    static func isPrivateOrLoopbackSource(_ ip: String) -> Bool {
+    /// that are not private or link-local before any parsing, decryption, or
+    /// rate-limit accounting. Loopback is rejected too: no local process is
+    /// a legitimate client, so it gets no pairing or session path at all
+    /// (the pairing window, TTL, and rate limiters apply to every peer).
+    static func isPrivateLanSource(_ ip: String) -> Bool {
         let host = ip.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
         let v4 = host.split(separator: ".")
         if v4.count == 4 {
             let octets = v4.map { Int($0) }
             guard octets.allSatisfy({ $0 != nil && (0...255).contains($0!) }) else { return false }
             let a = octets[0]!, b = octets[1]!
-            return a == 127 || a == 10
+            return a == 10
                 || (a == 172 && (16...31).contains(b))
                 || (a == 192 && b == 168)
                 || (a == 169 && b == 254)
         }
         if host.contains(":") {
-            if host == "::1" { return true }
             if host.hasPrefix("::ffff:") {
-                return isPrivateOrLoopbackSource(String(host.dropFirst("::ffff:".count)))
+                return isPrivateLanSource(String(host.dropFirst("::ffff:".count)))
             }
             guard let first = UInt16(host.split(separator: ":").first ?? "", radix: 16) else {
                 return false
@@ -392,7 +393,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
             return "peer"
         }()
 
-        guard Self.isPrivateOrLoopbackSource(peerIp) else {
+        guard Self.isPrivateLanSource(peerIp) else {
             stateLock.lock()
             if concurrentTcpCount > 0 { concurrentTcpCount -= 1 }
             stateLock.unlock()
@@ -849,7 +850,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
             let pktData = Data(buf[0..<n])
             guard let hdr = try? PacketHeader.decode(from: pktData) else { continue }
             let (peerIp, peerPort) = Self.extractEndpoint(from: &srcAddr, len: srcLen)
-            guard Self.isPrivateOrLoopbackSource(peerIp) else { continue }
+            guard Self.isPrivateLanSource(peerIp) else { continue }
 
             let isEnc = (hdr.flags & ProtocolConstants.flagEncrypted) != 0
             guard isEnc, let kIn, let expectedIp, peerIp == expectedIp else {
