@@ -102,6 +102,15 @@ fun QrScannerScreen(
     onCancel: () -> Unit
 ) {
     val context = LocalContext.current
+    // The scanned QR carries a pairing secret: keep it off
+    // screenshots/recordings while the scanner is open.
+    DisposableEffect(Unit) {
+        val activity = context as? android.app.Activity
+        activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose {
+            activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptic = LocalHapticFeedback.current
     var hasCameraPerm by remember {

@@ -833,6 +833,7 @@ fn process_encrypted_packet<F: FnMut(&[u8])>(
         }
     } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_DISCONNECT {
         injector.apply_gamepad_state(GamepadState::default(), false, profile);
+        injector.release_all();
         lock_shared(shared).disconnect_session("Remote device disconnected");
         return false;
     } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_CLIPBOARD_SYNC && !payload.is_empty() {
@@ -1434,6 +1435,7 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
             }
         } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_DISCONNECT {
             injector.apply_gamepad_state(GamepadState::default(), false, profile);
+            injector.release_all();
             lock_shared(&shared).disconnect_session("Remote device disconnected");
         } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_CLIPBOARD_SYNC && !payload.is_empty() {
             if clip_enabled && payload.len() <= MAX_CLIPBOARD_BYTES {
