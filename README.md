@@ -10,7 +10,7 @@
 </p>
 
 - **100% Free & Open Source** ([MIT License](LICENSE)) — GamePad is free and open source under the MIT License. New features are developed in the paid GamePad Pro edition.
-- **Maintenance Mode** — this free edition receives bug fixes and compatibility updates only; all new features land in GamePad Pro (see [PRO.md](PRO.md)). No ads, no telemetry, and zero accounts or analytics
+- **Maintenance Mode** — this free edition receives security updates only; all new features land in GamePad Pro (see [PRO.md](PRO.md)). No ads, no telemetry, and zero accounts or analytics
 - **Local Wi-Fi Input-Only** — pairs via v2 128-bit QR code (`gamepad://pair?v=2&...&secret=...`) or 6-digit PIN over local Wi-Fi UDP (`< 40 ms` target latency)
 - **Zero Recording / Screen Permissions** — forwards controller & keyboard/mouse input only; does **not** capture or stream screen video, audio, or BLE
 
@@ -129,7 +129,7 @@ SECURITY.md    # Coordinated vulnerability disclosure policy
 
 ## Disclaimer
 
-- **Free & Open-Source Software:** GamePad Remote (this repository) is free and open source under the MIT License and is in maintenance mode: only bug fixes and compatibility updates will be released here. All new features are developed in the paid GamePad Pro edition, whose source code is private. GamePad Pro is a separate product with its own license. See [PRO.md](PRO.md).
+- **Free & Open-Source Software:** GamePad Remote (this repository) is free and open source under the MIT License and is in maintenance mode: only security updates will be released here. All new features are developed in the paid GamePad Pro edition, whose source code is private. GamePad Pro is a separate product with its own license. See [PRO.md](PRO.md).
 - **No Affiliation:** GamePad Remote is **not** affiliated with, endorsed by, sponsored by, or connected in any way to any console manufacturer or emulator author.
 - **No ROMs, Keys, BIOS, or Game Assets:** This repository contains input-forwarding and local pairing software only.
 - **As-Is Software:** This software is provided "AS IS", without warranty of any kind, express or implied. Use at your own responsibility.
