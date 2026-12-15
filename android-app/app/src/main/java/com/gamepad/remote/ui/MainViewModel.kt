@@ -39,6 +39,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -377,11 +378,15 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             sessionClient.reconnectAndStartSession(host, trusted)
                 .onSuccess {
+                    // A successful connect earns a fresh auto-reconnect
+                    // budget; without this the attempt cap is lifetime.
+                    resetAutoReconnectBudget()
                     startForegroundSessionService(host.name)
                 }
                 .onFailure { err ->
                     RemoteSessionService.markDisconnected()
                     _connectionError.value = err.message ?: "Could not reconnect to ${host.name}"
+                    scheduleAutoReconnectRetry()
                 }
         }
     }
@@ -459,6 +464,31 @@ class MainViewModel @Inject constructor(
     private var autoReconnectHostSet: Set<String> = emptySet()
     private var autoReconnectAttempts = 0
     private var autoReconnectNextAtMs = 0L
+    private var autoReconnectJob: Job? = null
+
+    private fun resetAutoReconnectBudget() {
+        autoReconnectAttempts = 0
+        autoReconnectNextAtMs = 0L
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
+    }
+
+    /**
+     * Retries must not depend on discovery re-emitting: arm a timer for
+     * the next backoff slot so a failed attempt is retried even when the
+     * discovered-host list never changes.
+     */
+    private fun scheduleAutoReconnectRetry() {
+        if (!settings.value.autoReconnect) return
+        if (autoReconnectAttempts >= MAX_AUTO_RECONNECT_ATTEMPTS) return
+        val waitMs = (autoReconnectNextAtMs - System.currentTimeMillis())
+            .coerceAtLeast(AUTO_RECONNECT_BASE_DELAY_MS)
+        autoReconnectJob?.cancel()
+        autoReconnectJob = viewModelScope.launch {
+            delay(waitMs)
+            attemptAutoReconnect()
+        }
+    }
 
     fun attemptAutoReconnect() {
         if (!settings.value.autoReconnect || connectionState.value != ConnectionState.DISCONNECTED) return
@@ -475,7 +505,10 @@ class MainViewModel @Inject constructor(
         } ?: return
         val now = System.currentTimeMillis()
         if (autoReconnectAttempts >= MAX_AUTO_RECONNECT_ATTEMPTS) return
-        if (now < autoReconnectNextAtMs) return
+        if (now < autoReconnectNextAtMs) {
+            scheduleAutoReconnectRetry()
+            return
+        }
         autoReconnectAttempts += 1
         // 5s, 10s, 20s, 40s, 80s, 160s (capped at 5 minutes).
         val delayMs = minOf(
@@ -497,9 +530,15 @@ class MainViewModel @Inject constructor(
         _peerVersionNotice.value = null
         runCatching { context.stopService(Intent(context, RemoteSessionService::class.java)) }
         _connectionError.value = reason
+        // A dropped session may not change the discovered-host list, so
+        // arm the retry timer instead of waiting for a discovery emission.
+        scheduleAutoReconnectRetry()
     }
 
     fun disconnect() {
+        // Explicit user disconnect: no pending auto-reconnect.
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
         RemoteSessionService.markDisconnected()
         _peerVersionNotice.value = null
         viewModelScope.launch(Dispatchers.IO) {
@@ -527,6 +566,10 @@ class MainViewModel @Inject constructor(
     fun setAutoReconnect(value: Boolean) {
         trustedHostStore.autoReconnect = value
         settingsRepository.update { it.copy(autoReconnect = value) }
+        if (!value) {
+            autoReconnectJob?.cancel()
+            autoReconnectJob = null
+        }
     }
     fun setDynamicColor(value: Boolean) = settingsRepository.update { it.copy(dynamicColor = value) }
     fun setRemoteTheme(theme: RemoteTheme) = settingsRepository.update { it.copy(remoteTheme = theme) }
