@@ -8,9 +8,53 @@ import Network
 public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     public static let bonjourServiceType = "_gamepad._tcp"
     private static let pairingTtlSeconds: TimeInterval = 300
-    private static let maxPairAttempts = 5
-    private static let pairWindowSeconds: TimeInterval = 120
-    private static let pairLockoutSeconds: TimeInterval = 30
+    /// Failed verifications allowed in one pairing opening before pairing
+    /// closes until the user reopens it from the UI.
+    private static let maxPairFailuresPerOpening = 5
+    private static let maxPairFailuresPerIp = 5
+    private static let maxReauthFailuresPerIp = 5
+    /// Generous: reauth failures must not let an unauthenticated sender
+    /// block known devices; the per-IP budget is the tight one.
+    private static let maxReauthFailuresGlobal = 50
+    private static let authFailureWindowSeconds: TimeInterval = 120
+    /// Escalating lockout ladder: 30s -> 5m -> 1h (level resets on success).
+    private static let lockoutLadderSeconds: [TimeInterval] = [30, 300, 3600]
+
+    /// Failure-only rate limiter: requests are never counted at arrival,
+    /// only failed verifications, so unauthenticated volume alone cannot
+    /// rotate secrets or lock out legitimate devices.
+    private struct FailureLimiter {
+        var failures: [Date] = []
+        var lockedUntil: Date?
+        var lockoutLevel = 0
+
+        mutating func isLocked(now: Date) -> Bool {
+            guard let until = lockedUntil else { return false }
+            if now < until { return true }
+            lockedUntil = nil
+            return false
+        }
+
+        /// Returns true when this failure exhausts `budget` and starts a lockout.
+        mutating func noteFailure(now: Date, budget: Int) -> Bool {
+            failures.removeAll {
+                now.timeIntervalSince($0) >= HostDiscoveryAdvertiser.authFailureWindowSeconds
+            }
+            failures.append(now)
+            guard failures.count >= budget else { return false }
+            let ladder = HostDiscoveryAdvertiser.lockoutLadderSeconds
+            lockedUntil = now.addingTimeInterval(ladder[min(lockoutLevel, ladder.count - 1)])
+            lockoutLevel += 1
+            failures.removeAll()
+            return true
+        }
+
+        mutating func reset() {
+            failures.removeAll()
+            lockedUntil = nil
+            lockoutLevel = 0
+        }
+    }
     private static let maxConcurrentTcp = 4
     private static let maxClipboardBytes = 4096
 
@@ -56,8 +100,34 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     private var pairingOpen: Bool = false
     @Published public private(set) var isPairingOpen: Bool = false
     private var pairingIssuedAt = Date()
-    private var globalAttempts: [Date] = []
-    private var globalLockedUntil: Date?
+    private var pairingLimiter = FailureLimiter()
+    private var pairingFailuresByIp: [String: FailureLimiter] = [:]
+    private var pairingOpeningFailures = 0
+    private var reauthLimiter = FailureLimiter()
+    private var reauthFailuresByIp: [String: FailureLimiter] = [:]
+
+    // Call with stateLock held.
+    private func ipLimiterLocked(_ map: inout [String: FailureLimiter], ip: String, now: Date) -> Bool {
+        guard var limiter = map[ip] else { return false }
+        let locked = limiter.isLocked(now: now)
+        map[ip] = limiter
+        return locked
+    }
+
+    // Call with stateLock held.
+    private func noteIpFailure(
+        _ map: inout [String: FailureLimiter], ip: String, now: Date, budget: Int
+    ) {
+        if map.count > 512 {
+            map = map.filter { _, limiter in
+                var copy = limiter
+                return copy.isLocked(now: now)
+            }
+        }
+        var limiter = map[ip] ?? FailureLimiter()
+        _ = limiter.noteFailure(now: now, budget: budget)
+        map[ip] = limiter
+    }
     private var concurrentTcpCount: Int = 0
 
     private var activeKc2h: SymmetricKey?
@@ -176,6 +246,9 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         activeQrSecret = qrSecret
         pairingIssuedAt = Date()
         pairingOpen = openPairing
+        if openPairing {
+            pairingOpeningFailures = 0
+        }
         stateLock.unlock()
         DispatchQueue.main.async {
             self.isPairingOpen = openPairing
@@ -574,25 +647,12 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         }
 
         let now = Date()
-        if let until = globalLockedUntil {
-            if now < until {
-                stateLock.unlock()
-                sendPairResult(conn, status: 1, completion: finish)
-                HostLogger.shared.log("Pairing globally rate-limited", level: .warn)
-                return
-            }
-            globalLockedUntil = nil
-            globalAttempts.removeAll()
-        }
-        globalAttempts.removeAll { now.timeIntervalSince($0) >= Self.pairWindowSeconds }
-        globalAttempts.append(now)
-        if globalAttempts.count > Self.maxPairAttempts {
-            globalLockedUntil = now.addingTimeInterval(Self.pairLockoutSeconds)
-            globalAttempts.removeAll()
+        if !isLoopbackUsb
+            && (pairingLimiter.isLocked(now: now)
+                || ipLimiterLocked(&pairingFailuresByIp, ip: peerIp, now: now)) {
             stateLock.unlock()
-            regeneratePairingCode(hostName: lastHostName, openPairing: false)
             sendPairResult(conn, status: 1, completion: finish)
-            HostLogger.shared.log("Global pairing limit reached — rotated PIN/QR", level: .warn)
+            HostLogger.shared.log("Pairing rate-limited for \(peerIp)", level: .warn)
             return
         }
 
@@ -637,11 +697,15 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
 
                 guard CryptoEngine.constantTimeEqual(clientMac, spakeOut.expectedClientMac) else {
                     self.stateLock.lock()
-                    let shouldRotate = self.globalAttempts.count >= Self.maxPairAttempts
-                    if shouldRotate {
-                        self.globalLockedUntil = Date().addingTimeInterval(Self.pairLockoutSeconds)
-                        self.globalAttempts.removeAll()
-                    }
+                    let failNow = Date()
+                    self.pairingOpeningFailures += 1
+                    let shouldRotate =
+                        self.pairingOpeningFailures >= Self.maxPairFailuresPerOpening
+                    _ = self.pairingLimiter.noteFailure(
+                        now: failNow, budget: Self.maxPairFailuresPerOpening)
+                    self.noteIpFailure(
+                        &self.pairingFailuresByIp, ip: peerIp, now: failNow,
+                        budget: Self.maxPairFailuresPerIp)
                     self.stateLock.unlock()
                     if shouldRotate {
                         self.regeneratePairingCode(hostName: self.lastHostName, openPairing: false)
@@ -668,8 +732,9 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                 let resolvedName = deviceName ?? "Android (\(peerIp))"
 
                 self.stateLock.lock()
-                self.globalAttempts.removeAll()
-                self.globalLockedUntil = nil
+                self.pairingLimiter.reset()
+                self.pairingFailuresByIp.removeValue(forKey: peerIp)
+                self.pairingOpeningFailures = 0
                 self.activeKc2h = kC2H
                 self.activeKh2c = kH2C
                 self.pairedDeviceId = devIdHex
@@ -694,19 +759,10 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     private func handleSessionHello(_ conn: NWConnection, req: Data, peerIp: String, finish: @escaping () -> Void) {
         let now = Date()
         stateLock.lock()
-        if let until = globalLockedUntil, until > now {
+        if reauthLimiter.isLocked(now: now)
+            || ipLimiterLocked(&reauthFailuresByIp, ip: peerIp, now: now) {
             stateLock.unlock()
             HostLogger.shared.log("Re-auth rate-limited for \(peerIp)", level: .warn)
-            sendPairResult(conn, status: 4, completion: finish)
-            return
-        }
-        globalAttempts.removeAll { now.timeIntervalSince($0) >= Self.pairWindowSeconds }
-        globalAttempts.append(now)
-        if globalAttempts.count > Self.maxPairAttempts {
-            globalLockedUntil = now.addingTimeInterval(Self.pairLockoutSeconds)
-            globalAttempts.removeAll()
-            stateLock.unlock()
-            HostLogger.shared.log("Global auth limit reached from \(peerIp)", level: .warn)
             sendPairResult(conn, status: 4, completion: finish)
             return
         }
@@ -726,6 +782,11 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
               let pskB64 = trusted.sessionKeyBase64,
               let pskData = Data(base64Encoded: pskB64),
               pskData.count == 32 else {
+            stateLock.lock()
+            noteIpFailure(
+                &reauthFailuresByIp, ip: peerIp, now: Date(),
+                budget: Self.maxReauthFailuresPerIp)
+            stateLock.unlock()
             sendPairResult(conn, status: 2, completion: finish)
             return
         }
@@ -769,6 +830,14 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                     parts: [devIdData, clientNonce, hostNonce]
                 )
                 guard CryptoEngine.constantTimeEqual(clientAuth, expectedClient) else {
+                    self.stateLock.lock()
+                    let failNow = Date()
+                    _ = self.reauthLimiter.noteFailure(
+                        now: failNow, budget: Self.maxReauthFailuresGlobal)
+                    self.noteIpFailure(
+                        &self.reauthFailuresByIp, ip: peerIp, now: failNow,
+                        budget: Self.maxReauthFailuresPerIp)
+                    self.stateLock.unlock()
                     self.sendPairResult(conn, status: 2, completion: finish)
                     return
                 }
@@ -786,6 +855,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                 self.replayWindow = ReplayWindow()
                 self.h2cTxSeq = 0
                 self.lastPeerAddrData = nil
+                self.reauthFailuresByIp.removeValue(forKey: peerIp)
                 self.pairingOpen = false
                 DispatchQueue.main.async { self.isPairingOpen = false }
                 let hId = self.hostId
