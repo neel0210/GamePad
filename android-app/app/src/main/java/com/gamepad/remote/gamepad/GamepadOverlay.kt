@@ -54,6 +54,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -102,6 +103,9 @@ fun GamepadOverlay(
     editMode: Boolean = false,
     linkLost: Boolean = false,
     showAssistBar: Boolean = false,
+    // Reserved strip at the top (e.g. for the HUD row). Controls are laid out
+    // in the remaining height so they can never slide underneath it.
+    topInset: Dp = 0.dp,
     onPlacementMoved: (ControlElementId, Float, Float) -> Unit = { _, _, _ -> },
     onControlSelected: (ControlElementId) -> Unit = {},
     onButtonMaskChanged: (Int) -> Unit = {},
@@ -207,7 +211,19 @@ fun GamepadOverlay(
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
+        val topInsetPx = with(density) { topInset.toPx() }
+        val layoutHeightPx = (heightPx - topInsetPx).coerceAtLeast(1f)
+        val layoutHeightDp = (maxHeight - topInset).coerceAtLeast(1.dp)
         val previewScale = if (editMode) (maxHeight.value / 380f).coerceIn(0.45f, 1f) else 1f
+        // Placements are normalized but control sizes are fixed dp, so on
+        // shorter/narrower screens neighbouring controls would collide.
+        // Scale controls down with the available space (never up) so the
+        // default layouts stay overlap-free at any aspect ratio.
+        val responsiveScale = ControllerLayoutEngine.responsiveControlScale(
+            widthDp = maxWidth.value,
+            layoutHeightDp = layoutHeightDp.value
+        )
+        val sizeScale = minOf(previewScale, responsiveScale)
 
         RayquazaBackdrop(modifier = Modifier.fillMaxSize())
 
@@ -219,7 +235,7 @@ fun GamepadOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(widthPx, heightPx) {
+                .pointerInput(widthPx, heightPx, topInsetPx, layoutHeightPx, sizeScale) {
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent()
@@ -241,7 +257,7 @@ fun GamepadOverlay(
                             for (change in event.changes) {
                                 if (change.pressed) {
                                     val assigned = pointerAssignments[change.id] ?: run {
-                                        val hit = findHitControl(change.position, currentPlacements, widthPx, heightPx, density.density)
+                                        val hit = findHitControl(change.position, currentPlacements, widthPx, topInsetPx, layoutHeightPx, sizeScale, density.density)
                                         if (hit != null) {
                                             pointerAssignments[change.id] = hit
                                             if (isEditing) onControlSelected(hit) else onHaptic()
@@ -253,7 +269,7 @@ fun GamepadOverlay(
                                         if (isEditing) {
                                             change.consume()
                                             val rawX = (change.position.x / widthPx).coerceIn(0.05f, 0.95f)
-                                            val rawY = (change.position.y / heightPx).coerceIn(0.05f, 0.95f)
+                                            val rawY = ((change.position.y - topInsetPx) / layoutHeightPx).coerceIn(0.05f, 0.95f)
                                             val nx = (kotlin.math.round(rawX * 40f) / 40f).coerceIn(0.05f, 0.95f)
                                             val ny = (kotlin.math.round(rawY * 40f) / 40f).coerceIn(0.05f, 0.95f)
                                             onPlacementMoved(assigned, nx, ny)
@@ -261,8 +277,8 @@ fun GamepadOverlay(
                                             val placement = currentPlacements.firstOrNull { it.id == assigned }
                                             if (assigned == ControlElementId.DPAD && placement != null) {
                                                 val cx = placement.xNorm * widthPx
-                                                val cy = placement.yNorm * heightPx
-                                                val radius = 64f * placement.scale * density.density
+                                                val cy = topInsetPx + placement.yNorm * layoutHeightPx
+                                                val radius = 64f * placement.scale * sizeScale * density.density
                                                 val dx = ((change.position.x - cx) / radius).coerceIn(-1f, 1f)
                                                 val dy = ((change.position.y - cy) / radius).coerceIn(-1f, 1f)
                                                 nextDpad = nextDpad or ControllerLayoutEngine.resolveDpadMask(dx, dy, deadZone)
@@ -271,8 +287,8 @@ fun GamepadOverlay(
                                                     change.position.x,
                                                     change.position.y,
                                                     placement.xNorm * widthPx,
-                                                    placement.yNorm * heightPx,
-                                                    48f * placement.scale * density.density
+                                                    topInsetPx + placement.yNorm * layoutHeightPx,
+                                                    48f * placement.scale * sizeScale * density.density
                                                 )
                                                 nextLx = sx
                                                 nextLy = sy
@@ -281,16 +297,16 @@ fun GamepadOverlay(
                                                     change.position.x,
                                                     change.position.y,
                                                     placement.xNorm * widthPx,
-                                                    placement.yNorm * heightPx,
-                                                    48f * placement.scale * density.density
+                                                    topInsetPx + placement.yNorm * layoutHeightPx,
+                                                    48f * placement.scale * sizeScale * density.density
                                                 )
                                                 nextRx = sx
                                                 nextRy = sy
                                             } else if (assigned == ControlElementId.NDS_TOUCH && placement != null) {
-                                                val boxW = 220f * placement.scale * density.density
-                                                val boxH = 165f * placement.scale * density.density
+                                                val boxW = 220f * placement.scale * sizeScale * density.density
+                                                val boxH = 165f * placement.scale * sizeScale * density.density
                                                 val left = placement.xNorm * widthPx - boxW / 2f
-                                                val top = placement.yNorm * heightPx - boxH / 2f
+                                                val top = topInsetPx + placement.yNorm * layoutHeightPx - boxH / 2f
                                                 val xNorm = (((change.position.x - left) / boxW).coerceIn(0f, 1f) * 65535f).toInt()
                                                 val yNorm = (((change.position.y - top) / boxH).coerceIn(0f, 1f) * 65535f).toInt()
                                                 val action = if (!change.previousPressed) TouchEventPayload.ACTION_DOWN else TouchEventPayload.ACTION_MOVE
@@ -332,37 +348,12 @@ fun GamepadOverlay(
                 }
         ) {
             placements.forEach { p ->
-                val baseSizeDp = when (p.id) {
-                    ControlElementId.DPAD -> 118.dp
-                    ControlElementId.LEFT_STICK, ControlElementId.RIGHT_STICK -> 88.dp
-                    ControlElementId.NDS_TOUCH -> 210.dp
-                    ControlElementId.START, ControlElementId.SELECT,
-                    ControlElementId.L3, ControlElementId.R3,
-                    ControlElementId.HOME,
-                    ControlElementId.FAST_FORWARD, ControlElementId.SAVE_STATE,
-                    ControlElementId.LOAD_STATE -> 48.dp
-                    else -> 58.dp
-                }
-                val effectiveScale = p.scale * previewScale
-                val isPill = p.id == ControlElementId.START ||
-                    p.id == ControlElementId.SELECT ||
-                    p.id == ControlElementId.L ||
-                    p.id == ControlElementId.R ||
-                    p.id == ControlElementId.ZL ||
-                    p.id == ControlElementId.ZR
-                val compact = previewScale < 0.75f
-                val itemW = if (compact) {
-                    if (isPill) baseSizeDp * effectiveScale * 1.45f else baseSizeDp * effectiveScale
-                } else {
-                    (if (isPill) baseSizeDp * effectiveScale * 1.45f else baseSizeDp * effectiveScale).coerceAtLeast(48.dp)
-                }
-                val itemH = when {
-                    p.id == ControlElementId.NDS_TOUCH -> if (compact) 155.dp * effectiveScale else (155.dp * effectiveScale).coerceAtLeast(48.dp)
-                    isPill -> if (compact) baseSizeDp * effectiveScale * 0.68f else (baseSizeDp * effectiveScale * 0.68f).coerceAtLeast(48.dp)
-                    else -> itemW
-                }
+                val compact = sizeScale < 0.9f
+                val (itemWDp, itemHDp) = ControllerLayoutEngine.controlSizeDp(p.id, p.scale, sizeScale)
+                val itemW = itemWDp.dp
+                val itemH = itemHDp.dp
                 val xPx = (p.xNorm * widthPx - with(density) { itemW.toPx() } / 2f).roundToInt()
-                val yPx = (p.yNorm * heightPx - with(density) { itemH.toPx() } / 2f).roundToInt()
+                val yPx = (topInsetPx + p.yNorm * layoutHeightPx - with(density) { itemH.toPx() } / 2f).roundToInt()
                 val isControlPressed = when (p.id) {
                     ControlElementId.DPAD -> dpadMask != 0
                     ControlElementId.LEFT_STICK -> leftStickX != 0 || leftStickY != 0
@@ -434,7 +425,9 @@ private fun findHitControl(
     pos: Offset,
     placements: List<ControlPlacement>,
     widthPx: Float,
-    heightPx: Float,
+    topInsetPx: Float,
+    layoutHeightPx: Float,
+    sizeScale: Float,
     density: Float
 ): ControlElementId? {
     var bestId: ControlElementId? = null
@@ -442,7 +435,7 @@ private fun findHitControl(
 
     for (p in placements) {
         val cx = p.xNorm * widthPx
-        val cy = p.yNorm * heightPx
+        val cy = topInsetPx + p.yNorm * layoutHeightPx
         val isStick = p.id == ControlElementId.LEFT_STICK || p.id == ControlElementId.RIGHT_STICK
         val isPill = p.id == ControlElementId.START ||
             p.id == ControlElementId.SELECT ||
@@ -453,16 +446,16 @@ private fun findHitControl(
 
         val normDist: Float? = when {
             p.id == ControlElementId.NDS_TOUCH -> {
-                val halfW = 110f * p.scale * density
-                val halfH = 82.5f * p.scale * density
+                val halfW = 110f * p.scale * sizeScale * density
+                val halfH = 82.5f * p.scale * sizeScale * density
                 if (pos.x in (cx - halfW)..(cx + halfW) && pos.y in (cy - halfH)..(cy + halfH)) {
                     maxOf(kotlin.math.abs(pos.x - cx) / halfW, kotlin.math.abs(pos.y - cy) / halfH)
                 } else null
             }
             isPill -> {
                 val baseDp = if (p.id == ControlElementId.START || p.id == ControlElementId.SELECT) 50f else 60f
-                val halfW = (baseDp * 1.45f * 0.5f + 10f) * p.scale * density
-                val halfH = (baseDp * 0.68f * 0.5f + 12f) * p.scale * density
+                val halfW = (baseDp * 1.45f * 0.5f + 10f) * p.scale * sizeScale * density
+                val halfH = (baseDp * 0.68f * 0.5f + 12f) * p.scale * sizeScale * density
                 if (pos.x in (cx - halfW)..(cx + halfW) && pos.y in (cy - halfH)..(cy + halfH)) {
                     hypot((pos.x - cx) / halfW, (pos.y - cy) / halfH)
                 } else null
@@ -472,7 +465,7 @@ private fun findHitControl(
                     p.id == ControlElementId.DPAD -> 54f
                     isStick -> 56f
                     else -> 40f
-                } * p.scale * density
+                } * p.scale * sizeScale * density
                 val d = hypot(pos.x - cx, pos.y - cy)
                 if (d <= radius) d / radius else null
             }

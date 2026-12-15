@@ -101,6 +101,46 @@ object ControllerLayoutEngine {
         return base
     }
 
+    /**
+     * Scale applied to every control so normalized placements with fixed-dp
+     * sizes stay overlap-free on shorter/narrower screens. Never scales up:
+     * large screens keep the designed sizes.
+     */
+    fun responsiveControlScale(widthDp: Float, layoutHeightDp: Float): Float =
+        minOf(1f, layoutHeightDp / 360f, widthDp / 760f).coerceAtLeast(0.55f)
+
+    /** Rendered control size in dp (width to height) at the given scales. */
+    fun controlSizeDp(id: ControlElementId, placementScale: Float, sizeScale: Float): Pair<Float, Float> {
+        val base = when (id) {
+            ControlElementId.DPAD -> 118f
+            ControlElementId.LEFT_STICK, ControlElementId.RIGHT_STICK -> 88f
+            ControlElementId.NDS_TOUCH -> 210f
+            ControlElementId.START, ControlElementId.SELECT,
+            ControlElementId.L3, ControlElementId.R3,
+            ControlElementId.HOME,
+            ControlElementId.FAST_FORWARD, ControlElementId.SAVE_STATE,
+            ControlElementId.LOAD_STATE -> 48f
+            else -> 58f
+        }
+        val isPill = id == ControlElementId.START ||
+            id == ControlElementId.SELECT ||
+            id == ControlElementId.L ||
+            id == ControlElementId.R ||
+            id == ControlElementId.ZL ||
+            id == ControlElementId.ZR
+        val effective = placementScale * sizeScale
+        // Minimum size scales with the controls; a fixed 48dp floor would
+        // inflate small buttons back into their neighbours.
+        val minSize = 48f * sizeScale
+        val width = (if (isPill) base * effective * 1.45f else base * effective).coerceAtLeast(minSize)
+        val height = when {
+            id == ControlElementId.NDS_TOUCH -> (155f * effective).coerceAtLeast(minSize)
+            isPill -> (base * effective * 0.68f).coerceAtLeast(minSize)
+            else -> width
+        }
+        return width to height
+    }
+
     fun applyMirrorOrLeftHanded(
         placements: List<ControlPlacement>,
         leftHanded: Boolean,
