@@ -20,6 +20,7 @@ data class AppSettings(
     val showFpsBadge: Boolean = false,
     val autoReconnect: Boolean = true,
     val clipboardSyncEnabled: Boolean = false,
+    val autoUpdateCheck: Boolean = false,
     val dynamicColor: Boolean = false,
     val remoteTheme: RemoteTheme = RemoteTheme.RAYQUAZA,
     val stickDeadzone: Float = 0.10f,
@@ -44,6 +45,7 @@ class SettingsRepository @Inject constructor(context: Context) {
             showFpsBadge = prefs.getBoolean("showFpsBadge", false),
             autoReconnect = prefs.getBoolean("autoReconnect", true),
             clipboardSyncEnabled = prefs.getBoolean("clipboardSyncEnabled", false),
+            autoUpdateCheck = prefs.getBoolean("autoUpdateCheck", false),
             dynamicColor = prefs.getBoolean("dynamicColor", false),
             remoteTheme = remoteTheme,
             stickDeadzone = prefs.getFloat("stickDeadzone", 0.10f),
@@ -62,6 +64,7 @@ class SettingsRepository @Inject constructor(context: Context) {
             .putBoolean("showFpsBadge", next.showFpsBadge)
             .putBoolean("autoReconnect", next.autoReconnect)
             .putBoolean("clipboardSyncEnabled", next.clipboardSyncEnabled)
+            .putBoolean("autoUpdateCheck", next.autoUpdateCheck)
             .putBoolean("dynamicColor", next.dynamicColor)
             .putString("remoteTheme", next.remoteTheme.name)
             .putFloat("stickDeadzone", next.stickDeadzone)

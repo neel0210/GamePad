@@ -141,7 +141,10 @@ class MainViewModel @Inject constructor(
             }
         }
         trustedHostStore.storageError?.let { _connectionError.value = it }
-        checkForUpdates()
+        // No network ping on launch unless the user opted in (Settings).
+        if (settingsRepository.settings.value.autoUpdateCheck) {
+            checkForUpdates()
+        }
     }
 
     fun refreshWifiDevices() = discoveryManager.scanWifiSubnet()
@@ -172,7 +175,9 @@ class MainViewModel @Inject constructor(
         val cmp = AppUpdater.compareVersions(localVer, hostVer) ?: return
         if (cmp < 0) {
             _peerVersionNotice.value = PeerVersionNotice(localVer, hostVer, localIsOlder = true)
-            checkForUpdates()
+            if (settingsRepository.settings.value.autoUpdateCheck) {
+                checkForUpdates()
+            }
         } else if (cmp > 0) {
             _peerVersionNotice.value = PeerVersionNotice(localVer, hostVer, localIsOlder = false)
         } else {
@@ -513,6 +518,7 @@ class MainViewModel @Inject constructor(
     fun setImmersiveFullscreen(value: Boolean) = settingsRepository.update { it.copy(immersiveFullscreen = value) }
     fun setShowFpsBadge(value: Boolean) = settingsRepository.update { it.copy(showFpsBadge = value) }
     fun setClipboardSyncEnabled(value: Boolean) = settingsRepository.update { it.copy(clipboardSyncEnabled = value) }
+    fun setAutoUpdateCheck(value: Boolean) = settingsRepository.update { it.copy(autoUpdateCheck = value) }
     fun setAutoReconnect(value: Boolean) {
         trustedHostStore.autoReconnect = value
         settingsRepository.update { it.copy(autoReconnect = value) }
