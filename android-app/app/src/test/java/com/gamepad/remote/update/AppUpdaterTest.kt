@@ -41,9 +41,9 @@ class AppUpdaterTest {
     @Test
     fun allowReleaseVersion_preventsDowngrade() {
         assertTrue(AppUpdater.allowReleaseVersion("v0.11", "0.10"))
-        assertTrue(AppUpdater.allowReleaseVersion("v0.10", "0.10"))
+        assertFalse(AppUpdater.allowReleaseVersion("v0.10", "0.10"))
         assertFalse(AppUpdater.allowReleaseVersion("v0.9", "0.10"))
-        assertTrue(AppUpdater.allowReleaseVersion("latest", "0.10"))
+        assertFalse(AppUpdater.allowReleaseVersion("latest", "0.10"))
     }
 
     @Test

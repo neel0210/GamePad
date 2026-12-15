@@ -86,12 +86,7 @@ class AppUpdater @Inject constructor(
 
                 val maxApkBytes = 100L * 1024L * 1024L
                 val apkBaos = ByteArrayOutputStream()
-                val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 15_000
-                    readTimeout = 30_000
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "GamePad-Android")
-                }
+                val conn = openCheckedConnection(downloadUrl)
                 try {
                     val code = conn.responseCode
                     if (code !in 200..299) error("HTTP $code")
@@ -124,6 +119,29 @@ class AppUpdater @Inject constructor(
                     tmpFile.delete()
                     error("Update signature verification failed")
                 }
+                // The signed bytes must also be this app at a strictly
+                // greater versionCode — never install a different package
+                // or a rollback, even with a valid release signature.
+                val archiveInfo = context.packageManager.getPackageArchiveInfo(tmpFile.absolutePath, 0)
+                val installedInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+                @Suppress("DEPRECATION")
+                val archiveCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    archiveInfo?.longVersionCode ?: -1L
+                } else {
+                    (archiveInfo?.versionCode ?: -1).toLong()
+                }
+                @Suppress("DEPRECATION")
+                val installedCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    installedInfo.longVersionCode
+                } else {
+                    installedInfo.versionCode.toLong()
+                }
+                if (archiveInfo == null || archiveInfo.packageName != context.packageName ||
+                    archiveCode <= installedCode
+                ) {
+                    tmpFile.delete()
+                    error("Downloaded APK is not a newer build of this app")
+                }
                 if (apkFile.exists()) apkFile.delete()
                 check(tmpFile.renameTo(apkFile)) { "Failed to finalize verified update" }
                 apkFile
@@ -134,6 +152,39 @@ class AppUpdater @Inject constructor(
             onSuccess = { apkFile -> launchApkInstaller(apkFile) },
             onFailure = { err -> _state.value = UpdateState.Error(err.message ?: "Download failed") }
         )
+    }
+
+    /**
+     * Opens a connection following redirects manually (max 5), re-checking
+     * [isAllowed] for every hop so a redirect cannot escape the host
+     * allowlist the way automatic redirect following could.
+     */
+    private fun openCheckedConnection(
+        urlStr: String,
+        headers: Map<String, String> = emptyMap(),
+        isAllowed: (String) -> Boolean = { isAllowedDownloadUrl(it) }
+    ): HttpURLConnection {
+        var current = urlStr
+        repeat(6) {
+            require(isAllowed(current)) { "Untrusted update download URL" }
+            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", "GamePad-Android")
+                headers.forEach { (k, v) -> setRequestProperty(k, v) }
+            }
+            val code = conn.responseCode
+            if (code in intArrayOf(301, 302, 303, 307, 308)) {
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (location.isNullOrBlank()) error("Redirect without Location (HTTP $code)")
+                current = URL(URL(current), location).toString()
+            } else {
+                return conn
+            }
+        }
+        error("Too many redirects")
     }
 
     private fun isAllowedDownloadUrl(urlStr: String): Boolean {
@@ -147,13 +198,7 @@ class AppUpdater @Inject constructor(
     }
 
     private fun downloadBytes(urlStr: String, maxBytes: Int): ByteArray {
-        require(isAllowedDownloadUrl(urlStr)) { "Untrusted update download URL" }
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 15_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "GamePad-Android")
-        }
+        val conn = openCheckedConnection(urlStr)
         return try {
             val code = conn.responseCode
             if (code !in 200..299) error("Signature download HTTP $code")
@@ -205,30 +250,52 @@ class AppUpdater @Inject constructor(
     }
 
     private fun queryReleases(): UpdateState {
-        val conn = (URL(RELEASES_API).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000
-            readTimeout = 15_000
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "GamePad-Android")
+        val conn = openCheckedConnection(
+            RELEASES_API,
+            headers = mapOf("Accept" to "application/vnd.github+json")
+        ) { url ->
+            val u = runCatching { URL(url) }.getOrNull()
+            u != null && u.protocol.equals("https", ignoreCase = true) &&
+                u.host.lowercase() == "api.github.com"
         }
         val body = try {
             val code = conn.responseCode
             if (code == 404) error("No public release (HTTP 404)")
             if (code !in 200..299) error("HTTP $code")
-            conn.inputStream.bufferedReader().use { it.readText() }
+            // Cap the releases payload so a hostile/broken endpoint cannot
+            // exhaust memory before parsing.
+            val maxJsonBytes = 2 * 1024 * 1024
+            conn.inputStream.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    if (out.size() + n > maxJsonBytes) error("Releases payload too large")
+                    out.write(buf, 0, n)
+                }
+                out.toString(Charsets.UTF_8.name())
+            }
         } finally {
             conn.disconnect()
         }
 
         val releases = JSONArray(body)
-        val localSha = currentBuildSha().lowercase()
         val versionName = runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.10"
         }.getOrDefault("0.10")
 
+        // Pick the highest versioned, non-prerelease release carrying a
+        // signed APK — never the first match or an unversioned tag.
+        var bestTag: String? = null
+        var bestApkUrl: String? = null
+        var bestSigUrl: String? = null
         for (i in 0 until releases.length()) {
             val rel = releases.optJSONObject(i) ?: continue
             if (rel.optBoolean("draft", false)) continue
+            if (rel.optBoolean("prerelease", false)) continue
+            val tag = rel.optString("tag_name", "")
+            if (parseVersionTuple(tag) == null) continue
 
             val assets = rel.optJSONArray("assets") ?: continue
             val pairs = buildList {
@@ -238,32 +305,20 @@ class AppUpdater @Inject constructor(
                 }
             }
             val (apkUrl, sigUrl) = selectSignedApkAssets(pairs) ?: continue
-
-            val tag = rel.optString("tag_name", "")
-            val remoteSha = extractCommitSha(rel.optString("body", ""))
-            if (!allowReleaseVersion(tag, versionName)) {
-                return UpdateState.UpToDate("Up to date ($versionName)")
+            val currentBest = bestTag
+            if (currentBest == null || (compareVersions(tag, currentBest) ?: 0) > 0) {
+                bestTag = tag
+                bestApkUrl = apkUrl
+                bestSigUrl = sigUrl
             }
-            if (tag == "latest" && !remoteSha.isNullOrEmpty()) {
-                return if (remoteSha == localSha) {
-                    UpdateState.UpToDate("Up to date ($localSha)")
-                } else {
-                    pendingSigUrls[apkUrl] = sigUrl
-                    UpdateState.Available("Build $remoteSha", apkUrl)
-                }
-            }
-
-            if (tag.isNotEmpty() && tag.removePrefix("v") == versionName &&
-                (remoteSha == null || remoteSha == localSha)
-            ) {
-                return UpdateState.UpToDate("Up to date ($versionName)")
-            }
-            val label = tag.ifEmpty { remoteSha ?: "Update" }
-            pendingSigUrls[apkUrl] = sigUrl
-            return UpdateState.Available(label, apkUrl)
         }
 
-        return UpdateState.UpToDate("No signed APK releases published yet.")
+        val tag = bestTag ?: return UpdateState.UpToDate("No signed APK releases published yet.")
+        if (!allowReleaseVersion(tag, versionName)) {
+            return UpdateState.UpToDate("Up to date ($versionName)")
+        }
+        pendingSigUrls[bestApkUrl!!] = bestSigUrl!!
+        return UpdateState.Available(tag, bestApkUrl)
     }
 
     companion object {
@@ -296,10 +351,14 @@ class AppUpdater @Inject constructor(
             return 0
         }
 
+        /**
+         * Only a strictly greater version may replace the installed build:
+         * equal versions, downgrades, and unversioned tags (e.g. "latest")
+         * are never offered as updates.
+         */
         internal fun allowReleaseVersion(tag: String, localVersion: String): Boolean {
-            if (tag == "latest") return true
             val cmp = compareVersions(tag, localVersion) ?: return false
-            return cmp >= 0
+            return cmp > 0
         }
 
         internal fun selectSignedApkAssets(assets: List<Pair<String, String>>): Pair<String, String>? {

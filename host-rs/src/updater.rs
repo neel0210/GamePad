@@ -48,6 +48,8 @@ struct GhRelease {
     #[serde(default)]
     draft: bool,
     #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
     body: Option<String>,
     #[serde(default)]
     assets: Vec<GhAsset>,
@@ -118,11 +120,11 @@ pub fn compare_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
     Some(va.cmp(&vb))
 }
 
+/// Only a strictly greater version may replace the installed build:
+/// equal versions, downgrades, and unversioned tags (e.g. "latest")
+/// are never offered as updates.
 fn allow_release_version(tag: &str, local_ver: &str) -> bool {
-    match compare_versions(tag, local_ver) {
-        Some(ord) => ord != std::cmp::Ordering::Less,
-        None => tag == "latest",
-    }
+    compare_versions(tag, local_ver) == Some(std::cmp::Ordering::Greater)
 }
 
 pub fn verify_ed25519_sig(payload: &[u8], sig_bytes: &[u8]) -> Result<(), String> {
@@ -212,8 +214,14 @@ fn fetch_latest_release() -> Result<Option<(String, String, String, String)>, St
     let wanted = target_asset_name();
     let wanted_sig = format!("{wanted}.sig");
 
+    // Pick the highest versioned, non-prerelease release carrying a signed
+    // asset — never the first match, and never an unversioned tag.
+    let mut best: Option<(String, String, String, String)> = None;
     for rel in releases {
-        if rel.draft {
+        if rel.draft || rel.prerelease {
+            continue;
+        }
+        if parse_version_tuple(&rel.tag_name).is_none() {
             continue;
         }
         let Some(asset) = rel.assets.iter().find(|a| a.name == wanted) else {
@@ -222,20 +230,23 @@ fn fetch_latest_release() -> Result<Option<(String, String, String, String)>, St
         let Some(sig_asset) = rel.assets.iter().find(|a| a.name == wanted_sig) else {
             continue;
         };
-        let sha = rel.body.as_deref().map(extract_commit_sha).unwrap_or_default();
-        let label = if rel.tag_name == "latest" && sha.len() >= 7 {
-            sha[..7].to_string()
-        } else {
-            rel.tag_name
+        let is_higher = match &best {
+            None => true,
+            Some((best_tag, _, _, _)) => {
+                compare_versions(&rel.tag_name, best_tag) == Some(std::cmp::Ordering::Greater)
+            }
         };
-        return Ok(Some((
-            label,
-            sha,
-            asset.browser_download_url.clone(),
-            sig_asset.browser_download_url.clone(),
-        )));
+        if is_higher {
+            let sha = rel.body.as_deref().map(extract_commit_sha).unwrap_or_default();
+            best = Some((
+                rel.tag_name,
+                sha,
+                asset.browser_download_url.clone(),
+                sig_asset.browser_download_url.clone(),
+            ));
+        }
     }
-    Ok(None)
+    Ok(best)
 }
 
 pub fn install_update(
@@ -458,7 +469,8 @@ mod tests {
         assert!(verify_ed25519_sig(b"hello", &[0u8; 64]).is_err());
         assert!(verify_ed25519_sig(b"hello", &[0u8; 10]).is_err());
         assert!(allow_release_version("v0.11", "0.10"));
-        assert!(allow_release_version("v0.10", "0.10"));
-        assert!(!allow_release_version("v0.9", "0.10"));
+        assert!(!allow_release_version("v0.10", "0.10"), "equal is not an update");
+        assert!(!allow_release_version("v0.9", "0.10"), "downgrade refused");
+        assert!(!allow_release_version("latest", "0.10"), "unversioned tag refused");
     }
 }
