@@ -44,6 +44,10 @@ public final class AppUpdater: ObservableObject {
                         : .error("HTTP \(http.statusCode)")
                     return
                 }
+                guard data.count <= 2 * 1024 * 1024 else {
+                    status = .error("Releases payload too large")
+                    return
+                }
                 guard let releases = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
                     status = .error("Invalid response")
                     return
@@ -122,6 +126,97 @@ public final class AppUpdater: ObservableObject {
             || host.hasSuffix(".githubusercontent.com")
     }
 
+    /// URLSession download delegate that aborts the transfer as soon as
+    /// the received (or declared) size exceeds the cap, instead of
+    /// downloading an unbounded payload and checking afterwards.
+    private final class CappedDownloadDelegate: NSObject, URLSessionDownloadDelegate {
+        let maxBytes: Int64
+        private var continuation: CheckedContinuation<(URL, URLResponse), Error>?
+        private var finished = false
+
+        init(maxBytes: Int64) {
+            self.maxBytes = maxBytes
+        }
+
+        func start(session: URLSession, url: URL) async throws -> (URL, URLResponse) {
+            try await withCheckedThrowingContinuation { cont in
+                continuation = cont
+                session.downloadTask(with: url).resume()
+            }
+        }
+
+        private func finish(_ result: Result<(URL, URLResponse), Error>) {
+            guard !finished else { return }
+            finished = true
+            continuation?.resume(with: result)
+            continuation = nil
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            downloadTask: URLSessionDownloadTask,
+            didWriteData bytesWritten: Int64,
+            totalBytesWritten: Int64,
+            totalBytesExpectedToWrite: Int64
+        ) {
+            if totalBytesWritten > maxBytes
+                || (totalBytesExpectedToWrite > 0 && totalBytesExpectedToWrite > maxBytes) {
+                downloadTask.cancel()
+                finish(.failure(NSError(
+                    domain: "AppUpdater", code: 413,
+                    userInfo: [NSLocalizedDescriptionKey: "Update download exceeds size limit"])))
+            }
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            downloadTask: URLSessionDownloadTask,
+            didFinishDownloadingTo location: URL
+        ) {
+            // The temp file is deleted when this returns; move it aside.
+            let dest = FileManager.default.temporaryDirectory
+                .appendingPathComponent("gamepad-dl-\(UUID().uuidString)")
+            do {
+                try FileManager.default.moveItem(at: location, to: dest)
+                let response = downloadTask.response
+                    ?? URLResponse(url: dest, mimeType: nil, expectedContentLength: -1, textEncodingName: nil)
+                finish(.success((dest, response)))
+            } catch {
+                finish(.failure(error))
+            }
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            didCompleteWithError error: Error?
+        ) {
+            if let error {
+                finish(.failure(error))
+            }
+        }
+    }
+
+    nonisolated private static func cappedDownload(
+        from url: URL, maxBytes: Int64
+    ) async throws -> (URL, URLResponse) {
+        let delegate = CappedDownloadDelegate(maxBytes: maxBytes)
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 120
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let (file, response) = try await delegate.start(session: session, url: url)
+        // Re-validate where redirects actually landed.
+        if let finalUrl = response.url, !isAllowedDownloadURL(finalUrl) {
+            try? FileManager.default.removeItem(at: file)
+            throw NSError(
+                domain: "AppUpdater", code: 400,
+                userInfo: [NSLocalizedDescriptionKey: "Update download redirected to an untrusted host"])
+        }
+        return (file, response)
+    }
+
     nonisolated private static func downloadVerifyAndStage(
         from url: URL,
         sigUrl: URL,
@@ -131,7 +226,7 @@ public final class AppUpdater: ObservableObject {
         guard isAllowedDownloadURL(url), isAllowedDownloadURL(sigUrl) else {
             throw NSError(domain: "AppUpdater", code: 400, userInfo: [NSLocalizedDescriptionKey: "Untrusted update download URL"])
         }
-        let (sigTmp, sigResp) = try await URLSession.shared.download(from: sigUrl)
+        let (sigTmp, sigResp) = try await cappedDownload(from: sigUrl, maxBytes: 1024)
         if let http = sigResp as? HTTPURLResponse, http.statusCode != 200 {
             try? FileManager.default.removeItem(at: sigTmp)
             throw NSError(domain: "AppUpdater", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Signature HTTP \(http.statusCode)"])
@@ -145,7 +240,7 @@ public final class AppUpdater: ObservableObject {
         try? FileManager.default.removeItem(at: sigTmp)
         onProgress(0.35)
 
-        let (tmpFile, resp) = try await URLSession.shared.download(from: url)
+        let (tmpFile, resp) = try await cappedDownload(from: url, maxBytes: 150 * 1024 * 1024)
         if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
             try? FileManager.default.removeItem(at: tmpFile)
             throw NSError(domain: "AppUpdater", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Download HTTP \(http.statusCode)"])
