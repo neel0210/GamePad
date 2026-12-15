@@ -68,6 +68,31 @@ class RemoteSessionClient @Inject constructor(
     private var clockJob: Job? = null
     private val generation = AtomicLong(0L)
 
+    // Handshake (pairing / re-auth) cancellation: blocking socket I/O does
+    // not respond to coroutine cancellation, so cancel closes the socket
+    // to unblock it, and the generation guard stops a superseded attempt
+    // from starting a session after a newer attempt or a cancel.
+    private val handshakeGeneration = AtomicLong(0L)
+    @Volatile private var handshakeSocket: Socket? = null
+
+    /** Cancels any in-flight pairing/re-auth handshake immediately. */
+    fun cancelHandshake() {
+        handshakeGeneration.incrementAndGet()
+        runCatching { handshakeSocket?.close() }
+        handshakeSocket = null
+    }
+
+    private fun beginHandshake(): Long {
+        val gen = handshakeGeneration.incrementAndGet()
+        runCatching { handshakeSocket?.close() }
+        handshakeSocket = null
+        return gen
+    }
+
+    private fun requireHandshakeCurrent(gen: Long) {
+        if (handshakeGeneration.get() != gen) error("Pairing cancelled")
+    }
+
     @Volatile
     var onHostDisconnected: ((String) -> Unit)? = null
 
@@ -121,6 +146,7 @@ class RemoteSessionClient @Inject constructor(
         secret: ByteArray,
         hostName: String
     ): Result<TrustedHost> = withContext(Dispatchers.IO) {
+        val gen = beginHandshake()
         runCatching {
             val w = CryptoEngine.deriveSpake2W(secret, authMode)
             secret.fill(0)
@@ -132,9 +158,12 @@ class RemoteSessionClient @Inject constructor(
             var resolvedPeer: InetAddress? = null
             var sessionKeys: DirectionalKeys? = null
             val deadlineMs = System.currentTimeMillis() + HANDSHAKE_DEADLINE_MS
-            val trusted = Socket().use { sock ->
+            val handshakeSock = Socket()
+            handshakeSocket = handshakeSock
+            val trusted = handshakeSock.use { sock ->
                 sock.soTimeout = handshakeRemainingMs(deadlineMs)
                 sock.connect(InetSocketAddress(address, port), handshakeRemainingMs(deadlineMs))
+                requireHandshakeCurrent(gen)
                 val out = DataOutputStream(sock.getOutputStream())
                 val inp = DataInputStream(sock.getInputStream())
 
@@ -213,7 +242,14 @@ class RemoteSessionClient @Inject constructor(
                 rootPsk.fill(0)
                 hostRecord
             }
-            startActiveUdpSession(requireNotNull(resolvedPeer), port, requireNotNull(sessionKeys))
+            if (handshakeSocket === handshakeSock) handshakeSocket = null
+            requireHandshakeCurrent(gen)
+            check(
+                startActiveUdpSession(
+                    requireNotNull(resolvedPeer), port, requireNotNull(sessionKeys),
+                    expectedHandshakeGen = gen
+                )
+            ) { "Pairing cancelled" }
             trusted
         }
     }
@@ -222,6 +258,7 @@ class RemoteSessionClient @Inject constructor(
         host: DiscoveredHost,
         trusted: TrustedHost
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        val gen = beginHandshake()
         runCatching {
             val deviceId = CryptoEngine.hexToBytes(trusted.deviceIdHex)
             require(deviceId.size == 16) { "Corrupt stored deviceId" }
@@ -233,12 +270,15 @@ class RemoteSessionClient @Inject constructor(
                 val nameBytes = deviceNameBytes()
 
                 val deadlineMs = System.currentTimeMillis() + HANDSHAKE_DEADLINE_MS
-                Socket().use { sock ->
+                val handshakeSock = Socket()
+                handshakeSocket = handshakeSock
+                handshakeSock.use { sock ->
                     sock.soTimeout = handshakeRemainingMs(deadlineMs)
                     sock.connect(
                         InetSocketAddress(host.address, host.port),
                         handshakeRemainingMs(deadlineMs)
                     )
+                    requireHandshakeCurrent(gen)
                     val out = DataOutputStream(sock.getOutputStream())
                     val inp = DataInputStream(sock.getInputStream())
 
@@ -309,20 +349,34 @@ class RemoteSessionClient @Inject constructor(
                     }
 
                     val keys = CryptoEngine.deriveDirectionalKeys(rootPsk, clientNonce, hostNonce)
-                    startActiveUdpSession(sock.inetAddress, host.port, keys)
+                    requireHandshakeCurrent(gen)
+                    check(
+                        startActiveUdpSession(
+                            sock.inetAddress, host.port, keys,
+                            expectedHandshakeGen = gen
+                        )
+                    ) { "Connection cancelled" }
                 }
+                if (handshakeSocket === handshakeSock) handshakeSocket = null
             } finally {
                 rootPsk.fill(0)
             }
         }
     }
 
+    /**
+     * Starts the UDP session unless the handshake that produced [keys]
+     * was cancelled/superseded meanwhile. Returns false in that case so
+     * no orphaned session is left running.
+     */
     @Synchronized
     private fun startActiveUdpSession(
         address: InetAddress,
         port: Int,
-        keys: DirectionalKeys
-    ) {
+        keys: DirectionalKeys,
+        expectedHandshakeGen: Long
+    ): Boolean {
+        if (handshakeGeneration.get() != expectedHandshakeGen) return false
         stopSession(sendNotice = false)
         val gen = generation.incrementAndGet()
         peerAddress = address
@@ -375,6 +429,7 @@ class RemoteSessionClient @Inject constructor(
                 delay(2000L)
             }
         }
+        return true
     }
 
     private fun sendVersionInfo() {

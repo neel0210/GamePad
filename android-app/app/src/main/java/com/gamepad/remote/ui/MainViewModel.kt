@@ -316,19 +316,24 @@ class MainViewModel @Inject constructor(
         hostName: String,
         onResult: (Result<TrustedHost>) -> Unit
     ) {
+        val gen = ++pairingGeneration
         pairingJob?.cancel()
         pairingJob = viewModelScope.launch {
             val res = sessionClient.pairWithPin(address, port, pin, hostName)
-            finalizePairing(hostName, res, onResult)
+            finalizePairing(gen, hostName, res, onResult)
         }
     }
 
     private var pairingJob: Job? = null
+    private var pairingGeneration = 0
 
     /** Cancels an in-flight pairing attempt (screen exit / Cancel button). */
     fun cancelPairing() {
+        pairingGeneration++
         pairingJob?.cancel()
         pairingJob = null
+        // Coroutine cancellation alone cannot unblock socket I/O.
+        sessionClient.cancelHandshake()
     }
 
     fun pairWithQrSecret(
@@ -338,18 +343,23 @@ class MainViewModel @Inject constructor(
         hostName: String,
         onResult: (Result<TrustedHost>) -> Unit
     ) {
+        val gen = ++pairingGeneration
         pairingJob?.cancel()
         pairingJob = viewModelScope.launch {
             val res = sessionClient.pairWithQrSecret(address, port, secretHex, hostName)
-            finalizePairing(hostName, res, onResult)
+            finalizePairing(gen, hostName, res, onResult)
         }
     }
 
     private fun finalizePairing(
+        gen: Int,
         hostName: String,
         res: Result<TrustedHost>,
         onResult: (Result<TrustedHost>) -> Unit
     ) {
+        // A cancelled/superseded attempt must not save trust, start the
+        // foreground service, stop a newer session, or report a result.
+        if (gen != pairingGeneration) return
         val checked = res.mapCatching { trusted ->
             trustedHostStore.saveTrustedHost(trusted)
             _trustedHosts.value = trustedHostStore.getTrustedHosts()
@@ -536,9 +546,11 @@ class MainViewModel @Inject constructor(
     }
 
     fun disconnect() {
-        // Explicit user disconnect: no pending auto-reconnect.
+        // Explicit user disconnect: no pending auto-reconnect, and any
+        // in-flight handshake is aborted so it cannot revive a session.
         autoReconnectJob?.cancel()
         autoReconnectJob = null
+        cancelPairing()
         RemoteSessionService.markDisconnected()
         _peerVersionNotice.value = null
         viewModelScope.launch(Dispatchers.IO) {
