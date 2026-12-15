@@ -13,7 +13,7 @@
 2. Open **GamePad Remote** on Android:
    - Tap **Scan QR code** (grants `CAMERA` permission on first scan) to pair using the v2 128-bit QR secret, **or**
    - Select your discovered host under `_gamepad._tcp` (or enter its LAN IP manually) and enter the host's 6-digit PIN.
-3. Pairing secrets expire after 300 seconds and lock for 30 seconds after 5 failed attempts. Rotate the PIN/QR on the host if expired.
+3. Pairing is closed by default: click **Open pairing** (or **New PIN**) on the host first. Secrets expire after 300 seconds, and 5 failed attempts close pairing until you reopen it on the host.
 
 ## 3. Play
 

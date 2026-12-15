@@ -17,7 +17,7 @@ Android Client (Kotlin / Jetpack Compose)
         ▼
 Desktop Host (macOS SwiftUI + CBearSSL | macOS/Windows Rust + pakery-spake2)
  ├── TCP Pairing & Re-Auth Server (5s socket timeout, <= 4 concurrent sockets)
- ├── Global Rate Limiter (5 attempts -> secret rotation & 30s lockout, 300s TTL)
+ ├── Pairing closed by default, opened only from host UI (5 failed verifications -> pairing closes + secret rotation, escalating lockout, 300s TTL)
  ├── Encrypted UDP Receiver (peer IP check + AEAD verify + 128-pkt ReplayWindow)
  ├── Secure Trust Store (macOS SecItem Keychain | Windows DPAPI CryptProtectData)
  └── OS Input Injector (macOS CGEvent Accessibility | Windows SendInput)

@@ -47,7 +47,7 @@ public final class HostController: ObservableObject {
             if forcePairMode {
                 advertiser.regeneratePairingCode(openPairing: true)
             } else {
-                advertiser.setPairingOpen(connectedDeviceId == nil)
+                advertiser.setPairingOpen(false)
             }
         }
     }
@@ -426,7 +426,9 @@ public final class HostController: ObservableObject {
             advertiser.sendDisconnectNotice()
         }
         advertiser.clearSessionKey()
-        advertiser.setPairingOpen(true)
+        // Rotate PIN/QR and stay closed; pairing reopens only from the UI.
+        advertiser.regeneratePairingCode(openPairing: false)
+        forcePairMode = false
         inputInjector.isAuthenticatedSessionActive = false
         inputInjector.releaseAllKeys()
         powerLogin.setConnected(false)
@@ -456,6 +458,8 @@ public final class HostController: ObservableObject {
     public func emergencyDisconnect() {
         advertiser.sendDisconnectNotice()
         advertiser.clearSessionKey()
+        advertiser.regeneratePairingCode(openPairing: false)
+        forcePairMode = false
         inputInjector.isAuthenticatedSessionActive = false
         inputInjector.releaseAllKeys()
         powerLogin.setConnected(false)
