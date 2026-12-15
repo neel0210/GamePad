@@ -49,6 +49,7 @@ struct FrameSnapshot {
     keep_awake: bool,
     mute_key_sound: bool,
     clipboard_sync: bool,
+    pairing_open: bool,
     trusted_devices: Vec<TrustedDeviceRecord>,
     last_error: Option<String>,
     latest_clipboard: Option<String>,
@@ -317,6 +318,7 @@ impl eframe::App for GamePadHostApp {
                 keep_awake: st.keep_awake,
                 mute_key_sound: st.mute_key_sound,
                 clipboard_sync: st.clipboard_sync,
+                pairing_open: st.pairing_open,
                 trusted_devices: st.trusted_devices.clone(),
                 last_error: st.last_error.clone(),
                 latest_clipboard: st.latest_clipboard.clone(),
@@ -766,6 +768,16 @@ impl GamePadHostApp {
                                 Some("Opened pairing & rotated PIN/QR"),
                             );
                         }
+                        let pair_lbl = if snap.pairing_open { "Close pairing" } else { "Open pairing" };
+                        if ui.add(outlined_button(pair_lbl)).clicked() {
+                            let mut st = lock_shared(&self.shared);
+                            if snap.pairing_open {
+                                st.pairing_open = false;
+                                st.push_log("Pairing closed".to_string());
+                            } else {
+                                st.rotate_pairing_secrets(true, Some("Opened pairing & rotated PIN/QR"));
+                            }
+                        }
                         if !self.rendered_qr_uri.is_empty() {
                             let copied = self.qr_copied_until.is_some_and(|t| t > Instant::now());
                             let copy_lbl = if copied { "Copied URI" } else { "Copy Pairing URI" };
@@ -818,6 +830,16 @@ impl GamePadHostApp {
                                     true,
                                     Some("Opened pairing & rotated PIN/QR"),
                                 );
+                            }
+                            let pair_lbl = if snap.pairing_open { "Close pairing" } else { "Open pairing" };
+                            if ui.add(outlined_button(pair_lbl)).clicked() {
+                                let mut st = lock_shared(&self.shared);
+                                if snap.pairing_open {
+                                    st.pairing_open = false;
+                                    st.push_log("Pairing closed".to_string());
+                                } else {
+                                    st.rotate_pairing_secrets(true, Some("Opened pairing & rotated PIN/QR"));
+                                }
                             }
                             if !self.rendered_qr_uri.is_empty() {
                                 let copied = self.qr_copied_until.is_some_and(|t| t > Instant::now());
@@ -932,7 +954,22 @@ impl GamePadHostApp {
                     let qr_lbl = if self.force_pair_hero { "Hide QR" } else { "Show QR" };
                     if ui.add(outlined_button(qr_lbl)).clicked() {
                         self.force_pair_hero = !self.force_pair_hero;
-                        lock_shared(&self.shared).pairing_open = self.force_pair_hero;
+                        if !self.force_pair_hero {
+                            lock_shared(&self.shared).pairing_open = false;
+                        }
+                    }
+                }
+                let pair_lbl = if snap.pairing_open { "Close pairing" } else { "Open pairing" };
+                if ui.add(outlined_button(pair_lbl)).clicked() {
+                    let mut st = lock_shared(&self.shared);
+                    if snap.pairing_open {
+                        st.pairing_open = false;
+                        st.push_log("Pairing closed".to_string());
+                    } else {
+                        st.rotate_pairing_secrets(true, Some("Opened pairing & rotated PIN/QR"));
+                        if snap.peer.is_some() {
+                            self.force_pair_hero = true;
+                        }
                     }
                 }
                 if ui.add(outlined_button("USB")).clicked() {
@@ -1490,21 +1527,22 @@ impl GamePadHostApp {
                 if ui.add(outlined_button("Refresh LAN IP")).clicked() {
                     lock_shared(&self.shared).refresh_lan_ip();
                 }
-                if snap.peer.is_some()
-                    && ui
-                        .add(outlined_button(if self.force_pair_hero {
-                            "Show controller"
-                        } else {
-                            "Open pairing QR"
-                        }))
-                        .clicked()
-                {
-                    self.force_pair_hero = !self.force_pair_hero;
-                    let mut st = lock_shared(&self.shared);
-                    if self.force_pair_hero {
-                        st.rotate_pairing_secrets(true, Some("Opened pairing QR window"));
+                if ui
+                    .add(outlined_button(if snap.pairing_open {
+                        "Close pairing"
                     } else {
+                        "Open pairing QR"
+                    }))
+                    .clicked()
+                {
+                    let mut st = lock_shared(&self.shared);
+                    if snap.pairing_open {
                         st.pairing_open = false;
+                        self.force_pair_hero = false;
+                        st.push_log("Pairing closed".to_string());
+                    } else {
+                        st.rotate_pairing_secrets(true, Some("Opened pairing QR window"));
+                        self.force_pair_hero = true;
                     }
                 }
             });

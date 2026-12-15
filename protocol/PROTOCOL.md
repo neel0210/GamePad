@@ -22,7 +22,7 @@ The entire 24-byte header is passed as AEAD Additional Authenticated Data (AAD).
 - Pairing QR carries a fresh random 128-bit secret (`secret=<32hex>`), **never** the 6-digit PIN:
   `gamepad://pair?v=2&name=<name>&host=<ip>&port=<port>&secret=<32hex>`
 - Manual 6-digit PIN is used only for manual PIN entry.
-- Pairing secrets expire after 300s, rotate on success and after 5 failures, and are accepted **only while pairing mode is open** (`pairing_open = true`).
+- Pairing is **closed by default** and opens only from an explicit host UI action ("Open pairing" / "New PIN"), which rotates the PIN/QR secret. Pairing secrets expire after 300s (expiry closes pairing), rotate on success, on disconnect/revoke, and after 5 failed verifications in one opening (which also closes pairing until the user reopens it). Disconnecting or revoking a device never reopens pairing. Trusted-device re-auth does not require pairing to be open.
 - Global pairing rate limit counts every challenge (`MSG_PAIR_CHALLENGE`) sent, enforcing a 30s lockout after 5 attempts across all peers.
 
 ## 3. TCP Initial Pairing (`SPAKE2-P256-SHA256-HKDF-HMAC`, RFC 9382)

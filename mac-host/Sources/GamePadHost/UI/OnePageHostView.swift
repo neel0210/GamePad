@@ -225,8 +225,19 @@ struct OnePageHostView: View {
 
             HStack(spacing: 10) {
                 Button("New PIN") {
-                    advertiser.regeneratePairingCode()
-                    HostLogger.shared.log("Regenerated pairing PIN")
+                    advertiser.regeneratePairingCode(openPairing: true)
+                    HostLogger.shared.log("Opened pairing & regenerated PIN")
+                }
+                .buttonStyle(CleanSecondaryButtonStyle())
+
+                Button(advertiser.isPairingOpen ? "Close pairing" : "Open pairing") {
+                    if advertiser.isPairingOpen {
+                        advertiser.setPairingOpen(false)
+                        HostLogger.shared.log("Pairing closed")
+                    } else {
+                        advertiser.regeneratePairingCode(openPairing: true)
+                        HostLogger.shared.log("Opened pairing & regenerated PIN")
+                    }
                 }
                 .buttonStyle(CleanSecondaryButtonStyle())
 
@@ -378,8 +389,19 @@ struct OnePageHostView: View {
 
                 HStack(spacing: 8) {
                     Button("New PIN") {
-                        advertiser.regeneratePairingCode()
-                        HostLogger.shared.log("Regenerated pairing PIN")
+                        advertiser.regeneratePairingCode(openPairing: true)
+                        HostLogger.shared.log("Opened pairing & regenerated PIN")
+                    }
+                    .buttonStyle(CleanSecondaryButtonStyle(compact: true))
+
+                    Button(advertiser.isPairingOpen ? "Close pairing" : "Open pairing") {
+                        if advertiser.isPairingOpen {
+                            advertiser.setPairingOpen(false)
+                            HostLogger.shared.log("Pairing closed")
+                        } else {
+                            advertiser.regeneratePairingCode(openPairing: true)
+                            HostLogger.shared.log("Opened pairing & regenerated PIN")
+                        }
                     }
                     .buttonStyle(CleanSecondaryButtonStyle(compact: true))
 

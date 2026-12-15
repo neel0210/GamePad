@@ -84,7 +84,7 @@ Every desktop host (`mac-host`, `host-rs`) and the Android app checks GitHub Rel
 ## Security Architecture (Protocol v2)
 
 - **PAKE Pairing (RFC 9382 `SPAKE2` P-256 + SHA-256 + HKDF + HMAC)**: Never exposes keys without secret knowledge; QR codes carry an independent 128-bit random secret (`authMode = 0x01`), separate from the 6-digit manual PIN (`authMode = 0x00`).
-- **Brute-Force Protection**: Pairing is active only while pairing UI/mode is open, expires after 300 seconds, and globally rotates/locks after 5 attempts.
+- **Brute-Force Protection**: Pairing is closed by default and opens only from an explicit host UI action; secrets expire after 300 seconds, and 5 failed verifications in one opening close pairing until it is reopened from the host UI.
 - **Re-Authentication & Fail-Closed Session Keys**: Reconnecting clients authenticate via `SESSION_HELLO` → `SESSION_CHALLENGE` → `SESSION_FINISH` HMAC mutual auth using the stored `root_psk` to derive fresh per-connection directional AEAD keys (`k_c2h`, `k_h2c`). No session keys or input injection activate on app boot.
 - **Secure Storage**: macOS Keychain (`SecItem`), Windows DPAPI (`CryptProtectData`), and Android Keystore AES-256-GCM (no plaintext fallback).
 - **Minimal Permissions**: Android requests `CAMERA` only when scanning QR (with manual PIN fallback on denial); macOS host requires only Accessibility input permission.
