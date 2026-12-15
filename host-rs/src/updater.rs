@@ -182,10 +182,16 @@ fn fetch_latest_release() -> Result<Option<(String, String, String, String)>, St
     let out = Command::new(curl_path())
         .args([
             "-sL",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--max-filesize",
+            "2097152",
             "--max-time",
             "15",
             "-w",
-            "\n%{http_code}",
+            "\n%{http_code}\n%{url_effective}",
             "-H",
             "Accept: application/vnd.github+json",
             "-H",
@@ -200,7 +206,12 @@ fn fetch_latest_release() -> Result<Option<(String, String, String, String)>, St
     }
 
     let raw = String::from_utf8_lossy(&out.stdout);
-    let (json_body, code_str) = raw.rsplit_once('\n').unwrap_or(("", ""));
+    let (rest, effective_url) = raw.rsplit_once('\n').unwrap_or(("", ""));
+    // Re-validate where redirects actually landed.
+    if !effective_url.trim().starts_with("https://api.github.com/") {
+        return Err("Update check redirected to an untrusted host".to_string());
+    }
+    let (json_body, code_str) = rest.rsplit_once('\n').unwrap_or(("", ""));
     let status_code = code_str.trim().parse::<u16>().unwrap_or(0);
     if status_code == 404 {
         return Err("No public release (HTTP 404)".to_string());
@@ -286,23 +297,62 @@ fn is_allowed_download_url(url: &str) -> bool {
         || host.ends_with(".githubusercontent.com")
 }
 
-fn download_bytes(url: &str, max_secs: &str) -> Result<Vec<u8>, String> {
+fn download_bytes(url: &str, max_secs: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
     if !is_allowed_download_url(url) {
         return Err("Untrusted update download URL".to_string());
     }
+    // Download to a temp file so curl's write-out can report the effective
+    // (post-redirect) URL for allowlist re-validation, and cap the size
+    // during transfer with --max-filesize.
+    let tmp = std::env::temp_dir().join(format!(
+        "gamepad-update-dl-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
     let out = Command::new(curl_path())
-        .args(["-sfL", "--proto", "=https", "--max-time", max_secs, "--", url])
+        .args([
+            "-sfL",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--max-filesize",
+            &max_bytes.to_string(),
+            "--max-time",
+            max_secs,
+            "-o",
+            &tmp.to_string_lossy(),
+            "-w",
+            "%{url_effective}",
+            "--",
+            url,
+        ])
         .output()
         .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(format!("Download failed (exit {:?})", out.status.code()));
-    }
-    Ok(out.stdout)
+    let result = (|| {
+        if !out.status.success() {
+            return Err(format!("Download failed (exit {:?})", out.status.code()));
+        }
+        let effective = String::from_utf8_lossy(&out.stdout);
+        if !is_allowed_download_url(effective.trim()) {
+            return Err("Update download redirected to an untrusted host".to_string());
+        }
+        let bytes = std::fs::read(&tmp).map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > max_bytes {
+            return Err("Update download exceeds size limit".to_string());
+        }
+        Ok(bytes)
+    })();
+    let _ = std::fs::remove_file(&tmp);
+    result
 }
 
 fn perform_install(url: &str, sig_url: &str) -> Result<String, String> {
-    let sig_bytes = download_bytes(sig_url, "20")?;
-    let artifact_bytes = download_bytes(url, "90")?;
+    let sig_bytes = download_bytes(sig_url, "20", 1024)?;
+    let artifact_bytes = download_bytes(url, "90", 150 * 1024 * 1024)?;
     verify_ed25519_sig(&artifact_bytes, &sig_bytes)?;
 
     if cfg!(target_os = "windows") {
