@@ -454,25 +454,25 @@ impl SharedHostState {
 }
 
 /// The host only ever serves the local network: reject TCP/UDP sources
-/// that are not private, link-local, or loopback before any parsing,
-/// decryption, or rate-limit accounting.
-pub fn is_private_or_loopback_source(ip: IpAddr) -> bool {
+/// that are not private or link-local before any parsing, decryption, or
+/// rate-limit accounting. Loopback is rejected too: no local process is
+/// a legitimate client, so it gets no pairing or session path at all
+/// (the pairing window, TTL, and rate limiters apply to every peer).
+pub fn is_private_lan_source(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             let o = v4.octets();
-            v4.is_loopback()
-                || o[0] == 10
+            o[0] == 10
                 || (o[0] == 172 && (16..=31).contains(&o[1]))
                 || (o[0] == 192 && o[1] == 168)
                 || (o[0] == 169 && o[1] == 254)
         }
         IpAddr::V6(v6) => {
             if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_private_or_loopback_source(IpAddr::V4(v4));
+                return is_private_lan_source(IpAddr::V4(v4));
             }
             let seg = v6.segments();
-            v6.is_loopback()
-                || (seg[0] & 0xfe00) == 0xfc00 // unique-local fc00::/7
+            (seg[0] & 0xfe00) == 0xfc00 // unique-local fc00::/7
                 || (seg[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
         }
     }
@@ -534,7 +534,7 @@ fn tcp_loop(shared: Arc<Mutex<SharedHostState>>) {
             }
         };
         match stream.peer_addr() {
-            Ok(addr) if is_private_or_loopback_source(addr.ip()) => {}
+            Ok(addr) if is_private_lan_source(addr.ip()) => {}
             _ => {
                 drop(stream);
                 continue;
@@ -1016,7 +1016,7 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
         let Ok((len, addr)) = sock.recv_from(&mut buf) else {
             continue;
         };
-        if !is_private_or_loopback_source(addr.ip()) {
+        if !is_private_lan_source(addr.ip()) {
             continue;
         }
         if len < HEADER_SIZE + 16 {
@@ -1318,12 +1318,12 @@ mod tests {
     }
 
     #[test]
-    fn source_filter_allows_only_private_link_local_loopback() {
-        for ok in ["192.168.1.5", "10.0.0.5", "172.16.0.5", "172.31.255.1", "169.254.1.5", "127.0.0.1", "::1", "fe80::1", "fd00::1", "::ffff:192.168.1.5"] {
-            assert!(is_private_or_loopback_source(ok.parse().unwrap()), "{ok}");
+    fn source_filter_allows_only_private_link_local() {
+        for ok in ["192.168.1.5", "10.0.0.5", "172.16.0.5", "172.31.255.1", "169.254.1.5", "fe80::1", "fd00::1", "::ffff:192.168.1.5"] {
+            assert!(is_private_lan_source(ok.parse().unwrap()), "{ok}");
         }
-        for bad in ["8.8.8.8", "1.1.1.1", "172.32.0.5", "100.64.0.5", "0.0.0.0", "2606:4700:4700::1111", "::ffff:8.8.8.8"] {
-            assert!(!is_private_or_loopback_source(bad.parse().unwrap()), "{bad}");
+        for bad in ["8.8.8.8", "1.1.1.1", "172.32.0.5", "100.64.0.5", "0.0.0.0", "127.0.0.1", "127.5.0.9", "::1", "::ffff:127.0.0.1", "2606:4700:4700::1111", "::ffff:8.8.8.8"] {
+            assert!(!is_private_lan_source(bad.parse().unwrap()), "{bad}");
         }
     }
 
