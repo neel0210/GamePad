@@ -1,0 +1,15 @@
+GamePad Remote turns your Android phone into a gamepad and keyboard remote for your Windows or macOS computer over your local Wi-Fi network.
+
+Pairing is encrypted end to end: scan the host's QR code or enter a 6-digit PIN, and input travels over an authenticated, encrypted session (SPAKE2-P256 pairing with ChaCha20-Poly1305). No account, no ads, no analytics, and no telemetry. The app forwards controller and keyboard/mouse input only — it never captures your screen, audio, or files.
+
+Features:
+* Console-style layouts: Switch, PlayStation, PC/Xbox, DS/3DS, GBA, and GB/GBC
+* Pre-configured keymaps for popular emulators, with click-to-remap buttons and sticks on the host
+* Host detects the focused emulator and switches keymaps automatically
+* USB connect option for wired play with no Wi-Fi needed
+* Haptic feedback, stick dead-zone and sensitivity tuning
+* Optional, user-triggered clipboard text sharing to your paired computer
+
+You also need the GamePad Host app running on your computer; it is open source and available from the project repository.
+
+GamePad Remote is open source under the MIT License. This edition receives security updates; see the repository for details.
