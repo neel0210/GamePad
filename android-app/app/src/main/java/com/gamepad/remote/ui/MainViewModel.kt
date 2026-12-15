@@ -483,13 +483,43 @@ class MainViewModel @Inject constructor(
         sessionClient.sendClipboard(text)
     }
 
+    // Auto-reconnect backoff state: exponential delay with an attempt cap
+    // per discovered-host set, so a flapping/unreachable host is not
+    // retried on every discovery emission.
+    private var autoReconnectHostSet: Set<String> = emptySet()
+    private var autoReconnectAttempts = 0
+    private var autoReconnectNextAtMs = 0L
+
     fun attemptAutoReconnect() {
         if (!settings.value.autoReconnect || connectionState.value != ConnectionState.DISCONNECTED) return
+        val hostSet = hosts.value.map { "${it.address}:${it.port}" }.toSet()
+        if (hostSet != autoReconnectHostSet) {
+            // Host set changed: fresh budget for the new set.
+            autoReconnectHostSet = hostSet
+            autoReconnectAttempts = 0
+            autoReconnectNextAtMs = 0L
+        }
         val trusted = _trustedHosts.value
         val match = hosts.value.firstOrNull { d ->
             trusted.any { t -> t.address == d.address && (d.port <= 0 || t.port == d.port) }
         } ?: return
+        val now = System.currentTimeMillis()
+        if (autoReconnectAttempts >= MAX_AUTO_RECONNECT_ATTEMPTS) return
+        if (now < autoReconnectNextAtMs) return
+        autoReconnectAttempts += 1
+        // 5s, 10s, 20s, 40s, 80s, 160s (capped at 5 minutes).
+        val delayMs = minOf(
+            AUTO_RECONNECT_BASE_DELAY_MS shl (autoReconnectAttempts - 1),
+            AUTO_RECONNECT_MAX_DELAY_MS
+        )
+        autoReconnectNextAtMs = now + delayMs
         connectToHost(match)
+    }
+
+    private companion object {
+        const val MAX_AUTO_RECONNECT_ATTEMPTS = 6
+        const val AUTO_RECONNECT_BASE_DELAY_MS = 5_000L
+        const val AUTO_RECONNECT_MAX_DELAY_MS = 300_000L
     }
 
     private fun handleRemoteDisconnect(reason: String) {
