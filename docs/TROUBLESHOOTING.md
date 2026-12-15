@@ -12,7 +12,7 @@
 - Verify the active host **Keymap** matches your emulator's keyboard bindings.
 
 ## Pairing rejected / Locked out
-- Pairing mode must be open on the host; secrets expire after **300 seconds**.
+- Pairing is closed by default — click **Open pairing** (or **New PIN**) on the host; secrets expire after **300 seconds** and pairing closes after 5 failed attempts.
 - After **5 failed attempts**, pairing rotates secrets and locks for **30 seconds**. Refresh the QR/PIN on the host before retrying.
 - QR codes from older Protocol v1 hosts (`pin=` only) are rejected; ensure both desktop host and Android app are on Protocol v2 (`v0.10+`).
 

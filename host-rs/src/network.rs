@@ -165,7 +165,7 @@ impl SharedHostState {
         Self {
             pin,
             qr_secret,
-            pairing_open: true,
+            pairing_open: false,
             pairing_issued_at: Instant::now(),
             port,
             lan_ip,
@@ -360,7 +360,9 @@ impl SharedHostState {
         self.last_input_at = None;
         self.last_buttons = 0;
         self.last_gamepad = GamepadState::default();
-        self.pairing_open = true;
+        // Rotate pairing secrets and stay closed: pairing reopens only
+        // from an explicit UI action, never on disconnect/revoke.
+        self.rotate_pairing_secrets(false, None);
         self.push_log(reason.to_string());
     }
 
@@ -874,13 +876,13 @@ fn handle_pake_pairing(
             return;
         }
         if !is_loopback_usb && st.pairing_issued_at.elapsed() > Duration::from_secs(PAIRING_TTL_SECS) {
-            st.rotate_pairing_secrets(true, Some("Pairing code expired — rotated PIN/QR"));
+            st.rotate_pairing_secrets(false, Some("Pairing code expired — pairing closed, rotated PIN/QR"));
             send_pair_result(stream, 1, &[]);
             return;
         }
         if let Err(should_rotate) = st.global_limiter.check_and_count(Instant::now()) {
             if should_rotate {
-                st.rotate_pairing_secrets(true, Some("Global pairing limit reached — rotated PIN/QR"));
+                st.rotate_pairing_secrets(false, Some("Global pairing limit reached — pairing closed, rotated PIN/QR"));
             } else {
                 st.push_log("Pairing globally rate-limited".to_string());
             }
@@ -933,7 +935,7 @@ fn handle_pake_pairing(
         send_pair_result(stream, 1, &[]);
         let mut st = lock_shared(shared);
         if st.global_limiter.note_failure(Instant::now()) {
-            st.rotate_pairing_secrets(true, Some("Too many wrong pairing codes — rotated PIN/QR"));
+            st.rotate_pairing_secrets(false, Some("Too many wrong pairing codes — pairing closed, rotated PIN/QR"));
         } else {
             st.push_log(format!("Pairing rejected (bad code) from {peer}"));
         }
@@ -1487,6 +1489,13 @@ mod tests {
         assert!(st.connected_peer.is_none());
         assert!(st.connected_device_id.is_none());
         assert_eq!(st.last_buttons, 0);
+        assert!(!st.pairing_open, "revoke/disconnect must not reopen pairing");
+    }
+
+    #[test]
+    fn pairing_is_closed_by_default() {
+        let st = SharedHostState::new(47890);
+        assert!(!st.pairing_open);
     }
 
     #[test]

@@ -43,7 +43,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
             UserDefaults.standard.set(fresh, forKey: hostIdKey)
             hostId = fresh
         }
-        regeneratePairingCode(openPairing: true)
+        regeneratePairingCode(openPairing: false)
     }
 
     private var tcpListener: NWListener?
@@ -53,7 +53,8 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     private var hostId = Data(count: 16)
     private var activePin: String = ""
     private var activeQrSecret = Data(count: 16)
-    private var pairingOpen: Bool = true
+    private var pairingOpen: Bool = false
+    @Published public private(set) var isPairingOpen: Bool = false
     private var pairingIssuedAt = Date()
     private var globalAttempts: [Date] = []
     private var globalLockedUntil: Date?
@@ -76,12 +77,13 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         stateLock.lock()
         pairingOpen = open
         stateLock.unlock()
+        DispatchQueue.main.async { self.isPairingOpen = open }
     }
 
     public func start(port: UInt16 = 47890, hostName: String = Host.current().localizedName ?? "Mac") {
         stop()
         lastHostName = hostName
-        regeneratePairingCode(hostName: hostName, openPairing: true)
+        regeneratePairingCode(hostName: hostName, openPairing: false)
         startBonjour(port: port, hostName: hostName)
         startUdpServer(port: port)
     }
@@ -162,7 +164,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
 
     public func regeneratePairingCode(
         hostName: String = Host.current().localizedName ?? "Mac",
-        openPairing: Bool = true
+        openPairing: Bool = false
     ) {
         let pin = String(format: "%06d", Int.random(in: 0...999_999))
         let qrSecret = CryptoEngine.randomBytes(16)
@@ -176,6 +178,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         pairingOpen = openPairing
         stateLock.unlock()
         DispatchQueue.main.async {
+            self.isPairingOpen = openPairing
             self.currentPin = pin
             self.lanIp = localIp
             let encodedName = hostName.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "Mac"
@@ -564,9 +567,9 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         }
         if expired && !isLoopbackUsb {
             stateLock.unlock()
-            regeneratePairingCode(hostName: lastHostName, openPairing: true)
+            regeneratePairingCode(hostName: lastHostName, openPairing: false)
             sendPairResult(conn, status: 1, completion: finish)
-            HostLogger.shared.log("Pairing code expired — rotated PIN/QR", level: .warn)
+            HostLogger.shared.log("Pairing code expired — pairing closed, rotated PIN/QR", level: .warn)
             return
         }
 
@@ -587,7 +590,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
             globalLockedUntil = now.addingTimeInterval(Self.pairLockoutSeconds)
             globalAttempts.removeAll()
             stateLock.unlock()
-            regeneratePairingCode(hostName: lastHostName, openPairing: true)
+            regeneratePairingCode(hostName: lastHostName, openPairing: false)
             sendPairResult(conn, status: 1, completion: finish)
             HostLogger.shared.log("Global pairing limit reached — rotated PIN/QR", level: .warn)
             return
@@ -641,8 +644,8 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                     }
                     self.stateLock.unlock()
                     if shouldRotate {
-                        self.regeneratePairingCode(hostName: self.lastHostName, openPairing: true)
-                        HostLogger.shared.log("Too many wrong pairing attempts — rotated PIN/QR", level: .warn)
+                        self.regeneratePairingCode(hostName: self.lastHostName, openPairing: false)
+                        HostLogger.shared.log("Too many wrong pairing attempts — pairing closed, rotated PIN/QR", level: .warn)
                     } else {
                         HostLogger.shared.log("Pairing rejected (bad code) from \(peerIp)", level: .warn)
                     }
@@ -784,6 +787,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                 self.h2cTxSeq = 0
                 self.lastPeerAddrData = nil
                 self.pairingOpen = false
+                DispatchQueue.main.async { self.isPairingOpen = false }
                 let hId = self.hostId
                 self.stateLock.unlock()
 
