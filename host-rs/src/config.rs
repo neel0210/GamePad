@@ -231,13 +231,13 @@ impl HostConfig {
             let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
             let status = if enable {
                 let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-                std::process::Command::new("reg")
+                std::process::Command::new(crate::win_sys::system32_tool("reg.exe"))
                     .args(["add", key, "/v", "GamePadHost", "/t", "REG_SZ", "/d", &format!("\"{}\"", exe.display()), "/f"])
                     .creation_flags(CREATE_NO_WINDOW)
                     .status()
                     .map_err(|e| e.to_string())?
             } else {
-                std::process::Command::new("reg")
+                std::process::Command::new(crate::win_sys::system32_tool("reg.exe"))
                     .args(["delete", key, "/v", "GamePadHost", "/f"])
                     .creation_flags(CREATE_NO_WINDOW)
                     .status()
