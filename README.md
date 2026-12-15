@@ -5,12 +5,12 @@
 <h1 align="center">GamePad Remote</h1>
 
 <p align="center">
-  Open-source, non-profit Wi-Fi gamepad and keyboard remote controller from Android to Windows &amp; macOS.<br/>
+  Free and open-source Wi-Fi gamepad and keyboard remote controller from Android to Windows &amp; macOS.<br/>
   Encrypted end-to-end with Protocol v2 (<code>SPAKE2-P256</code> PAKE pairing + directional <code>ChaCha20-Poly1305</code> AEAD).
 </p>
 
-- **100% Free & Open Source** ([MIT License](LICENSE))
-- **Strictly Non-Profit** — no ads, no subscriptions, no paywalls, no telemetry, and zero accounts or analytics
+- **100% Free & Open Source** ([MIT License](LICENSE)) — GamePad is free and open source under the MIT License. New features are developed in the paid GamePad Pro edition.
+- **Maintenance Mode** — this free edition receives bug fixes and compatibility updates only; all new features land in GamePad Pro (see [PRO.md](PRO.md)). No ads, no telemetry, and zero accounts or analytics
 - **Local Wi-Fi Input-Only** — pairs via v2 128-bit QR code (`gamepad://pair?v=2&...&secret=...`) or 6-digit PIN over local Wi-Fi UDP (`< 40 ms` target latency)
 - **Zero Recording / Screen Permissions** — forwards controller & keyboard/mouse input only; does **not** capture or stream screen video, audio, or BLE
 
@@ -129,7 +129,7 @@ SECURITY.md    # Coordinated vulnerability disclosure policy
 
 ## Disclaimer
 
-- **Non-Profit & Open-Source Software:** GamePad Remote is an independent, non-profit hobbyist and open-source project released free of charge under the MIT License. No commercial entity, paid features, advertisements, or monetization exist anywhere in this project.
+- **Free & Open-Source Software:** GamePad Remote (this repository) is free and open source under the MIT License and is in maintenance mode: only bug fixes and compatibility updates will be released here. All new features are developed in the paid GamePad Pro edition, whose source code is private. GamePad Pro is a separate product with its own license. See [PRO.md](PRO.md).
 - **No Affiliation:** GamePad Remote is **not** affiliated with, endorsed by, sponsored by, or connected in any way to any console manufacturer or emulator author.
 - **No ROMs, Keys, BIOS, or Game Assets:** This repository contains input-forwarding and local pairing software only.
 - **As-Is Software:** This software is provided "AS IS", without warranty of any kind, express or implied. Use at your own responsibility.
