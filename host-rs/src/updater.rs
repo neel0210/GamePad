@@ -9,6 +9,18 @@ use crate::network::{lock_shared, SharedHostState};
 
 const RELEASES_URL: &str = "https://api.github.com/repos/neel0210/GamePad/releases";
 
+/// Absolute curl path: never resolve tools through PATH/CWD.
+fn curl_path() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        crate::win_sys::system32_tool("curl.exe")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        PathBuf::from("/usr/bin/curl")
+    }
+}
+
 // Raw 32-byte Ed25519 verifying key for official GamePad releases.
 const RELEASE_PUBKEY: [u8; 32] = [
     0xc6, 0xaa, 0x41, 0xcc, 0x6a, 0x77, 0x37, 0x22, 0xf9, 0xff, 0x19, 0xfb, 0x5c, 0xdd, 0x4a, 0xa9,
@@ -165,7 +177,7 @@ pub fn check_for_updates(state: Arc<Mutex<UpdateState>>, shared: Arc<Mutex<Share
 }
 
 fn fetch_latest_release() -> Result<Option<(String, String, String, String)>, String> {
-    let out = Command::new("curl")
+    let out = Command::new(curl_path())
         .args([
             "-sL",
             "--max-time",
@@ -267,7 +279,7 @@ fn download_bytes(url: &str, max_secs: &str) -> Result<Vec<u8>, String> {
     if !is_allowed_download_url(url) {
         return Err("Untrusted update download URL".to_string());
     }
-    let out = Command::new("curl")
+    let out = Command::new(curl_path())
         .args(["-sfL", "--proto", "=https", "--max-time", max_secs, "--", url])
         .output()
         .map_err(|e| e.to_string())?;
@@ -312,7 +324,7 @@ fn perform_install(url: &str, sig_url: &str) -> Result<String, String> {
     let zip_path = tmp_dir.join("GamePadHost-RS-macOS.zip");
     std::fs::write(&zip_path, &artifact_bytes).map_err(|e| e.to_string())?;
 
-    let unzip = Command::new("ditto")
+    let unzip = Command::new("/usr/bin/ditto")
         .args(["-x", "-k", &zip_path.to_string_lossy(), &tmp_dir.to_string_lossy()])
         .status()
         .map_err(|e| e.to_string())?;
@@ -326,7 +338,7 @@ fn perform_install(url: &str, sig_url: &str) -> Result<String, String> {
     }
 
     if extracted_app.join("Contents/_CodeSignature").exists() {
-        let sig_ok = Command::new("codesign")
+        let sig_ok = Command::new("/usr/bin/codesign")
             .args(["--verify", "--deep", "--strict", &extracted_app.to_string_lossy()])
             .status()
             .is_ok_and(|s| s.success());
@@ -343,7 +355,7 @@ fn perform_install(url: &str, sig_url: &str) -> Result<String, String> {
         let staged = bundle.with_extension("app.new");
         let _ = std::fs::remove_dir_all(&staged);
 
-        let ditto_ok = Command::new("ditto")
+        let ditto_ok = Command::new("/usr/bin/ditto")
             .args([
                 extracted_app.to_string_lossy().as_ref(),
                 staged.to_string_lossy().as_ref(),
@@ -374,12 +386,12 @@ fn perform_install(url: &str, sig_url: &str) -> Result<String, String> {
     let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("HOME missing")?;
     let dst = home.join("Downloads").join("GamePadHost-RS.app");
     let _ = std::fs::remove_dir_all(&dst);
-    Command::new("ditto")
+    Command::new("/usr/bin/ditto")
         .args([&extracted_app.to_string_lossy().as_ref(), &dst.to_string_lossy().as_ref()])
         .status()
         .map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(&tmp_dir);
-    let _ = Command::new("open").args(["-R", &dst.to_string_lossy()]).spawn();
+    let _ = Command::new("/usr/bin/open").args(["-R", &dst.to_string_lossy()]).spawn();
     Ok("Saved to Downloads".to_string())
 }
 
