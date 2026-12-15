@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -40,6 +41,10 @@ fun PairingScreen(
     var pin by remember { mutableStateOf("") }
     var isPairing by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose { viewModel.cancelPairing() }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
@@ -88,7 +93,10 @@ fun PairingScreen(
                         Text(it, color = AppPalette.AccentRed, style = MaterialTheme.typography.bodySmall)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedButton(enabled = !isPairing, onClick = onDone) { Text("Cancel", maxLines = 1) }
+                        OutlinedButton(onClick = {
+                            viewModel.cancelPairing()
+                            onDone()
+                        }) { Text("Cancel", maxLines = 1) }
                         Button(
                             enabled = pin.length == 6 && !isPairing,
                             onClick = submitPin
