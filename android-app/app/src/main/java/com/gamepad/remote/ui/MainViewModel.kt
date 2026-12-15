@@ -38,6 +38,7 @@ import com.gamepad.remote.update.UpdateState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -314,10 +315,19 @@ class MainViewModel @Inject constructor(
         hostName: String,
         onResult: (Result<TrustedHost>) -> Unit
     ) {
-        viewModelScope.launch {
+        pairingJob?.cancel()
+        pairingJob = viewModelScope.launch {
             val res = sessionClient.pairWithPin(address, port, pin, hostName)
             finalizePairing(hostName, res, onResult)
         }
+    }
+
+    private var pairingJob: Job? = null
+
+    /** Cancels an in-flight pairing attempt (screen exit / Cancel button). */
+    fun cancelPairing() {
+        pairingJob?.cancel()
+        pairingJob = null
     }
 
     fun pairWithQrSecret(
@@ -327,7 +337,8 @@ class MainViewModel @Inject constructor(
         hostName: String,
         onResult: (Result<TrustedHost>) -> Unit
     ) {
-        viewModelScope.launch {
+        pairingJob?.cancel()
+        pairingJob = viewModelScope.launch {
             val res = sessionClient.pairWithQrSecret(address, port, secretHex, hostName)
             finalizePairing(hostName, res, onResult)
         }

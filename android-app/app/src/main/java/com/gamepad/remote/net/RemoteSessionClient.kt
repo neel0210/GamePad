@@ -45,6 +45,8 @@ class RemoteSessionClient @Inject constructor(
 ) {
     private companion object {
         const val HANDSHAKE_TIMEOUT_MS = 5_000
+        /** Overall wall-clock budget for a whole pairing/re-auth handshake. */
+        const val HANDSHAKE_DEADLINE_MS = 10_000L
         const val MAX_CLIPBOARD_BYTES = 4096
         const val MAX_DEVICE_NAME_BYTES = 48
         const val UDP_RX_BUF_BYTES = 4096
@@ -130,9 +132,10 @@ class RemoteSessionClient @Inject constructor(
 
             var resolvedPeer: InetAddress? = null
             var sessionKeys: DirectionalKeys? = null
+            val deadlineMs = System.currentTimeMillis() + HANDSHAKE_DEADLINE_MS
             val trusted = Socket().use { sock ->
-                sock.soTimeout = HANDSHAKE_TIMEOUT_MS
-                sock.connect(InetSocketAddress(address, port), HANDSHAKE_TIMEOUT_MS)
+                sock.soTimeout = handshakeRemainingMs(deadlineMs)
+                sock.connect(InetSocketAddress(address, port), handshakeRemainingMs(deadlineMs))
                 val out = DataOutputStream(sock.getOutputStream())
                 val inp = DataInputStream(sock.getInputStream())
 
@@ -148,7 +151,7 @@ class RemoteSessionClient @Inject constructor(
                 sendTcpFrame(out, ControlMsg.PAIR_REQUEST, 0L, reqPayload)
 
                 // 2. PAIR_CHALLENGE: hostNonce(16) || pB(65)
-                val chFrame = readTcpFrame(inp)
+                val chFrame = readTcpFrame(inp, sock, deadlineMs)
                 val chHdr = PacketHeader.readFrom(ByteBuffer.wrap(chFrame))
                 if (chHdr.channel == Channel.CONTROL && chHdr.msgType == ControlMsg.PAIR_RESULT) {
                     val status = chFrame.getOrNull(ProtocolConstants.HEADER_SIZE)?.toInt() ?: 1
@@ -179,7 +182,7 @@ class RemoteSessionClient @Inject constructor(
                 sendTcpFrame(out, ControlMsg.PAIR_VERIFY, 1L, verPayload)
 
                 // 4. PAIR_RESULT: status(1) || [hostId(16) || cB(32)]
-                val resFrame = readTcpFrame(inp)
+                val resFrame = readTcpFrame(inp, sock, deadlineMs)
                 val resHdr = PacketHeader.readFrom(ByteBuffer.wrap(resFrame))
                 require(resHdr.channel == Channel.CONTROL && resHdr.msgType == ControlMsg.PAIR_RESULT) {
                     "Unexpected result frame"
@@ -230,9 +233,13 @@ class RemoteSessionClient @Inject constructor(
                 val clientNonce = CryptoEngine.randomBytes(16)
                 val nameBytes = deviceNameBytes()
 
+                val deadlineMs = System.currentTimeMillis() + HANDSHAKE_DEADLINE_MS
                 Socket().use { sock ->
-                    sock.soTimeout = HANDSHAKE_TIMEOUT_MS
-                    sock.connect(InetSocketAddress(host.address, host.port), HANDSHAKE_TIMEOUT_MS)
+                    sock.soTimeout = handshakeRemainingMs(deadlineMs)
+                    sock.connect(
+                        InetSocketAddress(host.address, host.port),
+                        handshakeRemainingMs(deadlineMs)
+                    )
                     val out = DataOutputStream(sock.getOutputStream())
                     val inp = DataInputStream(sock.getInputStream())
 
@@ -247,7 +254,7 @@ class RemoteSessionClient @Inject constructor(
                     sendTcpFrame(out, ControlMsg.SESSION_HELLO, 0L, helloPayload)
 
                     // 2. SESSION_CHALLENGE: hostNonce(16) || HMAC(root_psk, "gamepad-v2-reauth-host" || devId || cNonce || hNonce)
-                    val chFrame = readTcpFrame(inp)
+                    val chFrame = readTcpFrame(inp, sock, deadlineMs)
                     val chHdr = PacketHeader.readFrom(ByteBuffer.wrap(chFrame))
                     if (chHdr.msgType == ControlMsg.PAIR_RESULT) {
                         error("Host revoked trust for this device. Please re-pair.")
@@ -280,7 +287,7 @@ class RemoteSessionClient @Inject constructor(
                     sendTcpFrame(out, ControlMsg.SESSION_FINISH, 1L, clientFinishMac)
 
                     // 4. PAIR_RESULT
-                    val resFrame = readTcpFrame(inp)
+                    val resFrame = readTcpFrame(inp, sock, deadlineMs)
                     val resHdr = PacketHeader.readFrom(ByteBuffer.wrap(resFrame))
                     require(resHdr.channel == Channel.CONTROL && resHdr.msgType == ControlMsg.PAIR_RESULT) {
                         "Expected PAIR_RESULT ack"
@@ -594,8 +601,17 @@ class RemoteSessionClient @Inject constructor(
         out.flush()
     }
 
-    private fun readTcpFrame(inp: DataInputStream): ByteArray {
+    /** Milliseconds left before [deadlineMs]; throws once it has passed. */
+    private fun handshakeRemainingMs(deadlineMs: Long): Int {
+        val remaining = deadlineMs - System.currentTimeMillis()
+        if (remaining <= 0) error("Handshake timed out")
+        return remaining.coerceAtMost(HANDSHAKE_TIMEOUT_MS.toLong()).toInt()
+    }
+
+    private fun readTcpFrame(inp: DataInputStream, sock: Socket, deadlineMs: Long): ByteArray {
+        sock.soTimeout = handshakeRemainingMs(deadlineMs)
         val totalLen = inp.readInt()
+        sock.soTimeout = handshakeRemainingMs(deadlineMs)
         require(totalLen in ProtocolConstants.HEADER_SIZE..65_536) {
             "Invalid TCP frame size: $totalLen"
         }
