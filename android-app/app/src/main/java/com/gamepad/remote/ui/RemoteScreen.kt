@@ -161,6 +161,9 @@ fun RemoteViewScreen(
             editMode = editLayoutMode,
             linkLost = linkLost,
             showAssistBar = showAssistBar,
+            // Reserve the HUD strip (12dp padding + 48dp row + gap) so
+            // controls never render underneath it on any screen size.
+            topInset = 64.dp,
             onPlacementMoved = viewModel::moveControlPlacement,
             onButtonMaskChanged = viewModel::sendButtonMask,
             onStickChanged = viewModel::sendStickAxes,
