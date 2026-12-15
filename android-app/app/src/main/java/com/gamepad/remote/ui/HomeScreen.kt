@@ -209,7 +209,7 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (notice.localIsOlder) {
+                            if (notice.localIsOlder && viewModel.updaterEnabled) {
                                 val avail = updateState as? UpdateState.Available
                                 Button(
                                     onClick = {
@@ -225,7 +225,7 @@ fun HomeScreen(
                                 }
                             } else {
                                 Text(
-                                    text = "Update GamePad Host on your computer to match.",
+                                    text = if (notice.localIsOlder) "Update GamePad Remote from your app store to match." else "Update GamePad Host on your computer to match.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f)
