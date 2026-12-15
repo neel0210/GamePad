@@ -1,4 +1,9 @@
-name: Build Artifacts (Mac, Android, Windows)
+name: CI
+
+# CI only: builds and tests, never publishes and never receives signing
+# secrets. Releases are published solely by release.yml on v* tags.
+# Push/PR runs are Linux-only; macOS/Windows builds run on manual
+# dispatch so their runner time is spent deliberately.
 
 on:
   push:
@@ -26,7 +31,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          IS_MAIN_PUSH: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'workflow_dispatch' }}
+          IS_MAIN_PUSH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') }}
           TAG_NAME: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
@@ -90,32 +95,10 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      # Signing material is only decoded on main/tag pushes and manual
-      # dispatch — never for pull requests or other branches, whose code
-      # must not run with release secrets present.
-      - name: Decode Signing Keystore (release paths only)
-        if: ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch')
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          set +x
-          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ startsWith(github.ref, 'refs/tags/') }}" = "true" ]; then
-              echo "::error::ANDROID_KEYSTORE_BASE64 secret is required on release paths"
-              exit 1
-            fi
-            echo "::warning::No keystore secret; building unsigned"
-            exit 0
-          fi
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android-app/release.jks
-          chmod 600 android-app/release.jks
-          echo "KEYSTORE_PATH=release.jks" >> "$GITHUB_ENV"
-
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
 
-      - name: Test & build unsigned debug APK (PR/branch)
-        if: ${{ !((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch') }}
+      - name: Test & build unsigned debug APK
         working-directory: android-app
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
@@ -125,40 +108,16 @@ jobs:
           chmod +x gradlew
           ./gradlew testGithubDebugUnitTest assembleGithubDebug
 
-      - name: Test & build signed release APK
-        if: ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch')
-        working-directory: android-app
-        env:
-          GAMEPAD_BUILD_SHA: ${{ github.sha }}
-          GAMEPAD_VERSION_CODE: ${{ github.run_number }}
-          GAMEPAD_VERSION_NAME: ${{ needs.resolve-version.outputs.version }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set +x
-          chmod +x gradlew
-          if [ -n "${KEYSTORE_PATH:-}" ]; then
-            ./gradlew testGithubDebugUnitTest assembleGithubRelease
-            cp app/build/outputs/apk/github/release/app-github-release.apk app/build/outputs/apk/github/release/app-release.apk
-          else
-            ./gradlew testGithubDebugUnitTest
-          fi
-
-      - name: Remove keystore from runner workspace
-        if: always()
-        run: rm -f android-app/release.jks
-
-      - name: Upload Android Release APK
-        if: env.KEYSTORE_PATH != ''
+      - name: Upload Android Debug APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: gamepad-android-apk
-          path: android-app/app/build/outputs/apk/github/release/app-release.apk
+          name: gamepad-android-debug-apk
+          path: android-app/app/build/outputs/apk/github/debug/app-github-debug.apk
           if-no-files-found: error
 
   macos-app:
     name: macOS Apps (Swift & Rust)
+    if: github.event_name == 'workflow_dispatch'
     needs: [resolve-version]
     runs-on: macos-15
     timeout-minutes: 45
@@ -171,42 +130,11 @@ jobs:
         working-directory: mac-host
         run: swift test
 
-      - name: Import macOS signing cert (release paths only)
-        if: ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch')
-        env:
-          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
-          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-        run: |
-          set +x
-          if [ -z "${MACOS_CERT_P12_BASE64:-}" ]; then
-            if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ startsWith(github.ref, 'refs/tags/') }}" = "true" ]; then
-              echo "::error::MACOS_CERT_P12_BASE64 secret is required on release paths"
-              exit 1
-            fi
-            echo "::warning::No macOS cert secret; ad-hoc signing"
-            exit 0
-          fi
-          if [ -n "${MACOS_CERT_P12_BASE64:-}" ]; then
-            KC_PATH="$RUNNER_TEMP/gamepad-signing.keychain-db"
-            KC_PASS="gamepad-ci-kc"
-            P12_PATH="$RUNNER_TEMP/cert.p12"
-            trap 'rm -f "$P12_PATH"' EXIT
-            echo "$MACOS_CERT_P12_BASE64" | base64 -d > "$P12_PATH"
-            chmod 600 "$P12_PATH"
-            security create-keychain -p "$KC_PASS" "$KC_PATH" >/dev/null
-            security set-keychain-settings -lut 21600 "$KC_PATH" >/dev/null
-            security unlock-keychain -p "$KC_PASS" "$KC_PATH" >/dev/null
-            security import "$P12_PATH" -k "$KC_PATH" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign >/dev/null
-            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC_PATH" >/dev/null
-            security list-keychains -d user -s "$KC_PATH" $(security list-keychains -d user | tr -d '"') >/dev/null
-          fi
-
-      - name: Build & sign GamePadHost.app & DMG
+      - name: Build GamePadHost.app & DMG (ad-hoc signed)
         working-directory: mac-host
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
           GAMEPAD_VERSION_NAME: ${{ needs.resolve-version.outputs.version }}
-          DEVELOPER_ID_APP: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch') && secrets.DEVELOPER_ID_APP || '' }}
         run: |
           chmod +x scripts/build_dmg.sh
           ./scripts/build_dmg.sh --dmg
@@ -225,7 +153,6 @@ jobs:
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
           GAMEPAD_APP_VERSION: ${{ needs.resolve-version.outputs.version }}
-          DEVELOPER_ID_APP: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch') && secrets.DEVELOPER_ID_APP || '' }}
           RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=.
         run: |
           SHA_SHORT="${GITHUB_SHA:0:7}"
@@ -270,12 +197,6 @@ jobs:
           codesign --force --deep --sign "$SIGN_ID" dist/GamePadHost-RS.app
           ditto -c -k --keepParent dist/GamePadHost-RS.app dist/GamePadHost-RS-macOS.zip
 
-      - name: Clean up temporary signing keychain
-        if: always()
-        run: |
-          security delete-keychain "$RUNNER_TEMP/gamepad-signing.keychain-db" 2>/dev/null || true
-          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/gamepad-signing.keychain-db"
-
       - name: Upload macOS Swift App
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -294,6 +215,7 @@ jobs:
 
   windows-exe:
     name: Windows Binary (Rust)
+    if: github.event_name == 'workflow_dispatch'
     needs: [resolve-version]
     runs-on: windows-latest
     timeout-minutes: 30
@@ -324,109 +246,3 @@ jobs:
           name: gamepad-windows-exe
           path: host-rs/target/release/gamepad-host.exe
           if-no-files-found: error
-
-  publish-continuous:
-    name: Publish Release ${{ needs.resolve-version.outputs.tag }}
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
-    needs: [resolve-version, cargo-audit, android-apk, macos-app, windows-exe]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          path: artifacts
-
-      - name: Sign Release Artifacts (Ed25519)
-        env:
-          RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
-        run: |
-          set +x
-          if [ -z "${RELEASE_SIGNING_PRIVATE_KEY:-}" ]; then
-            echo "::error::RELEASE_SIGNING_PRIVATE_KEY secret is required to publish"
-            exit 1
-          fi
-          PEM="$RUNNER_TEMP/release_signing.pem"
-          trap 'rm -f "$PEM"' EXIT
-          echo "$RELEASE_SIGNING_PRIVATE_KEY" | base64 -d > "$PEM"
-          chmod 600 "$PEM"
-          for f in \
-            artifacts/gamepad-android-apk/app-release.apk \
-            artifacts/gamepad-macos-app/GamePadHost-macOS.zip \
-            artifacts/gamepad-macos-app/GamePadHost.dmg \
-            artifacts/gamepad-macos-rust-app/GamePadHost-RS-macOS.zip \
-            artifacts/gamepad-windows-exe/gamepad-host.exe; do
-            if [ ! -s "$f" ]; then
-              echo "::error::Expected release artifact missing or empty: $f"
-              exit 1
-            fi
-            openssl pkeyutl -sign -inkey "$PEM" -rawin -in "$f" -out "${f}.sig"
-            if [ ! -s "${f}.sig" ]; then
-              echo "::error::Signature missing or empty: ${f}.sig"
-              exit 1
-            fi
-          done
-          python3 - "${{ needs.resolve-version.outputs.version }}" "${{ github.sha }}" <<'PY'
-          import hashlib, json, os, sys
-          version, commit = sys.argv[1], sys.argv[2]
-          files = [
-              "artifacts/gamepad-android-apk/app-release.apk",
-              "artifacts/gamepad-macos-app/GamePadHost-macOS.zip",
-              "artifacts/gamepad-macos-app/GamePadHost.dmg",
-              "artifacts/gamepad-macos-rust-app/GamePadHost-RS-macOS.zip",
-              "artifacts/gamepad-windows-exe/gamepad-host.exe",
-          ]
-          artifacts = {}
-          for path in files:
-              if not os.path.isfile(path):
-                  raise SystemExit(f"expected release artifact missing: {path}")
-              if True:
-                  h = hashlib.sha256()
-                  with open(path, "rb") as fp:
-                      for chunk in iter(lambda: fp.read(65536), b""):
-                          h.update(chunk)
-                  artifacts[os.path.basename(path)] = {
-                      "sha256": h.hexdigest(),
-                      "size": os.path.getsize(path),
-                  }
-          with open("artifacts/manifest.json", "w") as out:
-              json.dump({"version": version, "commit": commit, "artifacts": artifacts}, out, indent=2)
-          PY
-          openssl pkeyutl -sign -inkey "$PEM" -rawin -in artifacts/manifest.json -out artifacts/manifest.json.sig
-          test -s artifacts/manifest.json.sig
-
-      - name: Remove legacy rolling latest tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release delete latest --repo "${{ github.repository }}" --yes --cleanup-tag 2>/dev/null || true
-
-      - name: Publish ${{ needs.resolve-version.outputs.tag }} release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
-        with:
-          tag_name: ${{ needs.resolve-version.outputs.tag }}
-          name: GamePad ${{ needs.resolve-version.outputs.tag }}
-          prerelease: false
-          make_latest: true
-          fail_on_unmatched_files: true
-          body: |
-            ### macOS Installer
-            ```bash
-            curl -fsSL https://raw.githubusercontent.com/neel0210/GamePad/main/install.sh | bash
-            ```
-
-            Release `${{ needs.resolve-version.outputs.tag }}` from `${{ github.ref_name }}`
-            commit:${{ github.sha }}
-          files: |
-            artifacts/gamepad-android-apk/app-release.apk
-            artifacts/gamepad-android-apk/app-release.apk.sig
-            artifacts/gamepad-macos-app/GamePadHost-macOS.zip
-            artifacts/gamepad-macos-app/GamePadHost-macOS.zip.sig
-            artifacts/gamepad-macos-app/GamePadHost.dmg
-            artifacts/gamepad-macos-app/GamePadHost.dmg.sig
-            artifacts/gamepad-macos-rust-app/GamePadHost-RS-macOS.zip
-            artifacts/gamepad-macos-rust-app/GamePadHost-RS-macOS.zip.sig
-            artifacts/gamepad-windows-exe/gamepad-host.exe
-            artifacts/gamepad-windows-exe/gamepad-host.exe.sig
-            artifacts/manifest.json
-            artifacts/manifest.json.sig

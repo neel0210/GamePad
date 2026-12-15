@@ -1,21 +1,44 @@
 name: Release
 
+# The single publish path. Tag-triggered only: no manual dispatch, so
+# signing secrets are only ever used for a version tag on this repo.
+# Every required secret is checked up front and the run fails closed
+# rather than publishing unsigned or ad-hoc-signed artifacts.
+
 on:
   push:
     tags:
       - 'v*'
-  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  resolve-version:
+    name: Resolve Release Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - name: Validate tag and derive version
+        id: ver
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if ! printf '%s' "$TAG_NAME" | grep -Eq '^v0\.[0-9]+$'; then
+            echo "::error::Release tag must look like v0.<number>, got: $TAG_NAME"
+            exit 1
+          fi
+          echo "version=${TAG_NAME#v}" >> "$GITHUB_OUTPUT"
+
   build-android-release:
     name: Build Android APK
+    needs: [resolve-version]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -35,12 +58,17 @@ jobs:
       - name: Decode Keystore (required on release paths)
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set +x
-          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            echo "::error::ANDROID_KEYSTORE_BASE64 secret is required on release paths"
-            exit 1
-          fi
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "$(eval "printf '%s' \"\${$name:-}\"")" ]; then
+              echo "::error::$name secret is required to publish a release"
+              exit 1
+            fi
+          done
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android-app/release.jks
           chmod 600 android-app/release.jks
           echo "KEYSTORE_PATH=release.jks" >> "$GITHUB_ENV"
@@ -50,7 +78,7 @@ jobs:
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
           GAMEPAD_VERSION_CODE: ${{ github.run_number }}
-          GAMEPAD_VERSION_NAME: ${{ startsWith(github.ref_name, 'v') && format('{0}', github.ref_name) || '0.21' }}
+          GAMEPAD_VERSION_NAME: ${{ needs.resolve-version.outputs.version }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -73,6 +101,7 @@ jobs:
 
   build-macos-release:
     name: Build macOS Apps & DMGs (Swift & Rust)
+    needs: [resolve-version]
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -88,12 +117,15 @@ jobs:
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          DEVELOPER_ID_APP: ${{ secrets.DEVELOPER_ID_APP }}
         run: |
           set +x
-          if [ -z "${MACOS_CERT_P12_BASE64:-}" ]; then
-            echo "::error::MACOS_CERT_P12_BASE64 secret is required on release paths"
-            exit 1
-          fi
+          for name in MACOS_CERT_P12_BASE64 MACOS_CERT_PASSWORD DEVELOPER_ID_APP; do
+            if [ -z "$(eval "printf '%s' \"\${$name:-}\"")" ]; then
+              echo "::error::$name secret is required to publish a release"
+              exit 1
+            fi
+          done
           if [ -n "${MACOS_CERT_P12_BASE64:-}" ]; then
             KC_PATH="$RUNNER_TEMP/gamepad-signing.keychain-db"
             KC_PASS="gamepad-ci-kc"
@@ -113,6 +145,7 @@ jobs:
         working-directory: mac-host
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
+          GAMEPAD_VERSION_NAME: ${{ needs.resolve-version.outputs.version }}
           DEVELOPER_ID_APP: ${{ secrets.DEVELOPER_ID_APP }}
         run: |
           chmod +x scripts/build_dmg.sh
@@ -131,12 +164,12 @@ jobs:
         working-directory: host-rs
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
+          GAMEPAD_APP_VERSION: ${{ needs.resolve-version.outputs.version }}
           DEVELOPER_ID_APP: ${{ secrets.DEVELOPER_ID_APP }}
           RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=.
         run: |
           SHA_SHORT="${GITHUB_SHA:0:7}"
-          APP_VERSION="${GITHUB_REF_NAME#v}"
-          if [ -z "$APP_VERSION" ] || [ "$APP_VERSION" = "main" ]; then APP_VERSION="0.21"; fi
+          APP_VERSION="${GAMEPAD_APP_VERSION:?release version not resolved}"
           export GAMEPAD_APP_VERSION="$APP_VERSION"
           cargo test --locked
           cargo build --locked --release --target aarch64-apple-darwin
@@ -174,8 +207,11 @@ jobs:
           </dict></plist>
           PLIST
           strip -x dist/GamePadHost-RS.app/Contents/MacOS/gamepad-host 2>/dev/null || true
-          SIGN_ID="${DEVELOPER_ID_APP:--}"
-          codesign --force --deep --sign "$SIGN_ID" dist/GamePadHost-RS.app
+          if [ -z "${DEVELOPER_ID_APP:-}" ]; then
+            echo "::error::DEVELOPER_ID_APP secret is required to publish a release"
+            exit 1
+          fi
+          codesign --force --deep --sign "$DEVELOPER_ID_APP" dist/GamePadHost-RS.app
           ditto -c -k --keepParent dist/GamePadHost-RS.app dist/GamePadHost-RS-macOS.zip
           hdiutil create -volname "GamePad Host RS" -srcfolder dist/GamePadHost-RS.app -ov -format UDZO dist/GamePadHost-RS.dmg
 
@@ -198,6 +234,7 @@ jobs:
 
   build-windows-exe:
     name: Build Windows Binary (Rust)
+    needs: [resolve-version]
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -215,6 +252,7 @@ jobs:
         working-directory: host-rs
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
+          GAMEPAD_APP_VERSION: ${{ needs.resolve-version.outputs.version }}
           RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=.
         run: |
           cargo test --locked
@@ -229,8 +267,7 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [build-android-release, build-macos-release, build-windows-exe]
+    needs: [resolve-version, build-android-release, build-macos-release, build-windows-exe]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -270,6 +307,34 @@ jobs:
               exit 1
             fi
           done
+          python3 - "${{ needs.resolve-version.outputs.version }}" "${{ github.sha }}" <<'PYEOF'
+          import hashlib, json, os, sys
+          version, commit = sys.argv[1], sys.argv[2]
+          files = [
+              "artifacts/gamepad-android-release/app-release.apk",
+              "artifacts/gamepad-macos/GamePadHost.dmg",
+              "artifacts/gamepad-macos/GamePadHost-macOS.zip",
+              "artifacts/gamepad-macos/GamePadHost-RS.dmg",
+              "artifacts/gamepad-macos/GamePadHost-RS-macOS.zip",
+              "artifacts/gamepad-windows-exe/gamepad-host.exe",
+          ]
+          artifacts = {}
+          for path in files:
+              if not os.path.isfile(path) or os.path.getsize(path) == 0:
+                  raise SystemExit(f"expected release artifact missing or empty: {path}")
+              h = hashlib.sha256()
+              with open(path, "rb") as fp:
+                  for chunk in iter(lambda: fp.read(65536), b""):
+                      h.update(chunk)
+              artifacts[os.path.basename(path)] = {
+                  "sha256": h.hexdigest(),
+                  "size": os.path.getsize(path),
+              }
+          with open("artifacts/manifest.json", "w") as out:
+              json.dump({"version": version, "commit": commit, "artifacts": artifacts}, out, indent=2)
+          PYEOF
+          openssl pkeyutl -sign -inkey "$PEM" -rawin -in artifacts/manifest.json -out artifacts/manifest.json.sig
+          test -s artifacts/manifest.json.sig
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
@@ -295,3 +360,5 @@ jobs:
             artifacts/gamepad-macos/GamePadHost-RS-macOS.zip.sig
             artifacts/gamepad-windows-exe/gamepad-host.exe
             artifacts/gamepad-windows-exe/gamepad-host.exe.sig
+            artifacts/manifest.json
+            artifacts/manifest.json.sig
