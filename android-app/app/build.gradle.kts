@@ -24,16 +24,16 @@ android {
         minSdk = 26
         targetSdk = 36
         // Deterministic release version in source (bump both per release:
-        // 0.31 -> versionCode 310). CI may still override via env.
+        // 0.02 -> versionCode 20). CI may still override via env.
         versionCode = System.getenv("GAMEPAD_VERSION_CODE")
             ?.trim()
             ?.toIntOrNull()
             ?.coerceAtLeast(1)
-            ?: 300
+            ?: 10
         versionName = System.getenv("GAMEPAD_VERSION_NAME")
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-            ?: "0.30"
+            ?: "0.01"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

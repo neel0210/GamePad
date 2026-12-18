@@ -1,0 +1,3 @@
+* First F-Droid release
+* Turn your Android phone into an encrypted Wi-Fi gamepad for PC and Mac
+* Store build without the self-updater; updates come through F-Droid
