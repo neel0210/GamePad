@@ -29,11 +29,11 @@ android {
             ?.trim()
             ?.toIntOrNull()
             ?.coerceAtLeast(1)
-            ?: 10
+            ?: 20
         versionName = System.getenv("GAMEPAD_VERSION_NAME")
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-            ?: "0.01"
+            ?: "0.02"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -102,6 +102,12 @@ android {
             buildConfigField("boolean", "UPDATER_ENABLED", "false")
         }
     }
+    dependenciesInfo {
+        // Required by F-Droid: strip Google's encrypted DependencyInfoBlock from APK/AAB.
+        includeInApk = false
+        includeInBundle = false
+    }
+
     packaging {
         resources {
             excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"

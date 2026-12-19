@@ -1,0 +1,4 @@
+* First F-Droid release (v0.02)
+* Reproducible FOSS build without Google DependencyInfoBlock or self-updater
+* Turn your Android phone into an encrypted Wi-Fi gamepad for Windows & macOS
+* Updated store screenshots and feature graphic
