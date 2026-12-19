@@ -5,7 +5,7 @@
 <h1 align="center">GamePad Remote</h1>
 
 <p align="center">
-  Free and open-source Wi-Fi gamepad and keyboard remote controller from Android to Windows &amp; macOS.<br/>
+  Free and open-source Wi-Fi gamepad and keyboard remote controller from Android and iOS (iPhone &amp; iPad) to Windows &amp; macOS.<br/>
   Encrypted end-to-end with Protocol v2 (<code>SPAKE2-P256</code> PAKE pairing + directional <code>ChaCha20-Poly1305</code> AEAD).
 </p>
 
@@ -29,7 +29,7 @@ Pre-configured keymaps (all buttons & sticks click-to-remap on macOS and Windows
 | **Multi-System** | RetroArch, OpenEmu |
 | **PC Games** | PC Games (WASD + custom bindings) |
 
-Android layouts: **Switch**, **PlayStation**, **PC / Xbox**, **DS / 3DS**, **GBA**, **GB / GBC**.
+Android & iOS layouts: **Switch**, **PlayStation**, **PC / Xbox**, **DS / 3DS**, **GBA**, **GB / GBC**.
 
 - **Auto-Switch by Active App**: macOS & Windows hosts detect the focused emulator and switch keymaps automatically (per-profile custom bindings + JSON import/export on macOS).
 - **Signed Release Manifest**: Every release publishes Ed25519-signed `manifest.json` + `.sig` checksums.
@@ -70,6 +70,7 @@ Download signed release artifacts from [GitHub Releases](https://github.com/neel
 | **macOS (Rust)** | `GamePadHost-RS-macOS.zip` | + `.sig` Ed25519 signature, Universal (`eframe`/`egui`), macOS 13+ |
 | **Windows (Rust)** | `gamepad-host.exe` | + `.sig` Ed25519 signature, Standalone x64 executable |
 | **Android** | `app-release.apk` | + `.sig` Ed25519 signature, Release-signed APK (Min SDK 26 / Target SDK 36) |
+| **iOS** | Build from source (`ios-app/`) | Xcode project for iPhone & iPad (iOS 16+); no App Store/TestFlight build yet, no CI coverage — see [ios-app/README.md](ios-app/README.md) |
 
 ### In-App Auto-Updater (Ed25519 Verified)
 
@@ -85,8 +86,8 @@ Every desktop host (`mac-host`, `host-rs`) and the Android app checks GitHub Rel
 - **PAKE Pairing (RFC 9382 `SPAKE2` P-256 + SHA-256 + HKDF + HMAC)**: Never exposes keys without secret knowledge; QR codes carry an independent 128-bit random secret (`authMode = 0x01`), separate from the 6-digit manual PIN (`authMode = 0x00`).
 - **Brute-Force Protection**: Pairing is closed by default and opens only from an explicit host UI action; secrets expire after 300 seconds, and 5 failed verifications in one opening close pairing until it is reopened from the host UI. Hosts accept only private/link-local LAN sources — loopback included in the rejection, with no exceptions to the pairing window, expiry, or rate limits.
 - **Re-Authentication & Fail-Closed Session Keys**: Reconnecting clients authenticate via `SESSION_HELLO` → `SESSION_CHALLENGE` → `SESSION_FINISH` HMAC mutual auth using the stored `root_psk` to derive fresh per-connection directional AEAD keys (`k_c2h`, `k_h2c`). No session keys or input injection activate on app boot.
-- **Secure Storage**: macOS Keychain (`SecItem`), Windows DPAPI (`CryptProtectData`), and Android Keystore AES-256-GCM (no plaintext fallback).
-- **Minimal Permissions**: Android requests `CAMERA` only when scanning QR (with manual PIN fallback on denial); macOS host requires only Accessibility input permission.
+- **Secure Storage**: macOS Keychain (`SecItem`), Windows DPAPI (`CryptProtectData`), and Android Keystore AES-256-GCM, and iOS Keychain (no plaintext fallback).
+- **Minimal Permissions**: Android and iOS request camera access only when scanning QR (with manual PIN fallback on denial); macOS host requires only Accessibility input permission.
 
 ---
 
@@ -103,6 +104,7 @@ See [Install Guide](docs/INSTALL.md) for local build commands.
 
 ```text
 /android-app   # Android client (Kotlin + Jetpack Compose + BouncyCastle SPAKE2-P256)
+/ios-app       # iOS client for iPhone & iPad (SwiftUI + CryptoKit + vendored CBearSSL SPAKE2-P256)
 /host-rs       # Cross-platform Rust desktop host (Windows .exe + macOS .app)
 /mac-host      # Native macOS host (Swift + SwiftUI + CBearSSL P-256)
 /protocol      # Protocol v2 specification (PROTOCOL.md) + shared keymap presets (keymaps.json)

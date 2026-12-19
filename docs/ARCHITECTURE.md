@@ -1,15 +1,15 @@
 # Architecture Overview
 
-GamePad Remote is an **input-only** low-latency Wi-Fi controller and keyboard/mouse forwarder linking an Android client (`com.gamepad.remote`) to a macOS (`GamePadHost` Swift or `GamePadHost-RS` Rust) or Windows (`gamepad-host.exe`) desktop host. It performs **no** screen recording, video encoding, audio capture, or Bluetooth transport.
+GamePad Remote is an **input-only** low-latency Wi-Fi controller and keyboard/mouse forwarder linking an Android client (`com.gamepad.remote`) or iOS client (`com.gamepad.remote.ios`, iPhone & iPad, `ios-app/`) to a macOS (`GamePadHost` Swift or `GamePadHost-RS` Rust) or Windows (`gamepad-host.exe`) desktop host. It performs **no** screen recording, video encoding, audio capture, or Bluetooth transport.
 
 ## Components
 
 ```text
-Android Client (Kotlin / Jetpack Compose)
+Android Client (Kotlin / Jetpack Compose) / iOS Client (SwiftUI)
  ├── HostDiscoveryManager (Bonjour/mDNS _gamepad._tcp + subnet probe)
  ├── QrScannerScreen (CameraX + ZXing; permission requested only on scan)
  ├── CryptoEngine (BouncyCastle SPAKE2-P256, HKDF-SHA256, ChaCha20-Poly1305, Ed25519 verify)
- ├── TrustedHostStore (Android Keystore AES-256-GCM; fail-closed)
+ ├── TrustedHostStore (Android Keystore AES-256-GCM / iOS Keychain; fail-closed)
  └── RemoteSessionClient (TCP handshake + single-counter UDP TX/RX + 128-pkt ReplayGuard)
         │
         │  TCP (port 47890): SPAKE2-P256 Pairing / SESSION_HELLO Mutual Re-Auth
