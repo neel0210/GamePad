@@ -13,14 +13,14 @@ RepoType: git
 Repo: https://github.com/neel0210/GamePad.git
 
 Builds:
-  - versionName: '0.02'
-    versionCode: 20
-    commit: v0.02
+  - versionName: '0.03'
+    versionCode: 30
+    commit: v0.03
     subdir: android-app/app
     gradle:
       - fdroid
 
 AutoUpdateMode: Version v%v
 UpdateCheckMode: Tags ^v0\.[0-9]+$
-CurrentVersion: '0.02'
-CurrentVersionCode: 20
+CurrentVersion: '0.03'
+CurrentVersionCode: 30

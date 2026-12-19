@@ -73,7 +73,7 @@ jobs:
           chmod 600 android-app/release.jks
           echo "KEYSTORE_PATH=release.jks" >> "$GITHUB_ENV"
 
-      - name: Test & build signed Android Release APK
+      - name: Test & build signed Android Release APKs (GitHub + F-Droid)
         working-directory: android-app
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
@@ -85,18 +85,21 @@ jobs:
         run: |
           set +x
           chmod +x gradlew
-          ./gradlew testGithubDebugUnitTest assembleGithubRelease
+          ./gradlew testGithubDebugUnitTest testFdroidDebugUnitTest assembleGithubRelease assembleFdroidRelease
           cp app/build/outputs/apk/github/release/app-github-release.apk app/build/outputs/apk/github/release/app-release.apk
+          cp app/build/outputs/apk/fdroid/release/app-fdroid-release.apk app/build/outputs/apk/github/release/app-fdroid-release.apk
 
       - name: Remove keystore from runner workspace
         if: always()
         run: rm -f android-app/release.jks
 
-      - name: Upload Android Release APK
+      - name: Upload Android Release APKs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: gamepad-android-release
-          path: android-app/app/build/outputs/apk/github/release/app-release.apk
+          path: |
+            android-app/app/build/outputs/apk/github/release/app-release.apk
+            android-app/app/build/outputs/apk/github/release/app-fdroid-release.apk
           if-no-files-found: error
 
   build-macos-release:
@@ -292,6 +295,7 @@ jobs:
           chmod 600 "$PEM"
           for f in \
             artifacts/gamepad-android-release/app-release.apk \
+            artifacts/gamepad-android-release/app-fdroid-release.apk \
             artifacts/gamepad-macos/GamePadHost.dmg \
             artifacts/gamepad-macos/GamePadHost-macOS.zip \
             artifacts/gamepad-macos/GamePadHost-RS.dmg \
@@ -312,6 +316,7 @@ jobs:
           version, commit = sys.argv[1], sys.argv[2]
           files = [
               "artifacts/gamepad-android-release/app-release.apk",
+              "artifacts/gamepad-android-release/app-fdroid-release.apk",
               "artifacts/gamepad-macos/GamePadHost.dmg",
               "artifacts/gamepad-macos/GamePadHost-macOS.zip",
               "artifacts/gamepad-macos/GamePadHost-RS.dmg",
@@ -350,6 +355,8 @@ jobs:
           files: |
             artifacts/gamepad-android-release/app-release.apk
             artifacts/gamepad-android-release/app-release.apk.sig
+            artifacts/gamepad-android-release/app-fdroid-release.apk
+            artifacts/gamepad-android-release/app-fdroid-release.apk.sig
             artifacts/gamepad-macos/GamePadHost.dmg
             artifacts/gamepad-macos/GamePadHost.dmg.sig
             artifacts/gamepad-macos/GamePadHost-macOS.zip

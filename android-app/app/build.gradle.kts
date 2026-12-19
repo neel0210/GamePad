@@ -29,11 +29,11 @@ android {
             ?.trim()
             ?.toIntOrNull()
             ?.coerceAtLeast(1)
-            ?: 20
+            ?: 30
         versionName = System.getenv("GAMEPAD_VERSION_NAME")
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-            ?: "0.02"
+            ?: "0.03"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
