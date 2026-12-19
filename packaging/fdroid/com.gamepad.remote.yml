@@ -1,0 +1,26 @@
+Categories:
+  - Games
+  - Connectivity
+License: MIT
+AuthorName: neel0210
+SourceCode: https://github.com/neel0210/GamePad
+IssueTracker: https://github.com/neel0210/GamePad/issues
+Changelog: https://github.com/neel0210/GamePad/releases
+
+AutoName: GamePad
+
+RepoType: git
+Repo: https://github.com/neel0210/GamePad.git
+
+Builds:
+  - versionName: '0.02'
+    versionCode: 20
+    commit: v0.02
+    subdir: android-app/app
+    gradle:
+      - fdroid
+
+AutoUpdateMode: Version v%v
+UpdateCheckMode: Tags ^v0\.[0-9]+$
+CurrentVersion: '0.02'
+CurrentVersionCode: 20
