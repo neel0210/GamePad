@@ -155,16 +155,96 @@ public struct ControllerProfileConfig: Codable, Equatable, Sendable {
 
 public enum ControllerLayoutEngine {
     public static func defaultPlacements(for type: ConsoleLayoutType, portrait: Bool = false, isPad: Bool = false) -> [ControlPlacement] {
-        // On iPad landscape, keep controls comfortably inside thumb reach along the sides
-        let stickLX: CGFloat = isPad ? 0.11 : (portrait ? 0.18 : 0.13)
-        let dpadDualX: CGFloat = isPad ? 0.21 : (portrait ? 0.24 : 0.24)
-        let rightStickX: CGFloat = isPad ? 0.79 : (portrait ? 0.71 : 0.71)
-        let faceScale: CGFloat = isPad ? 1.12 : 1.0
+        if isPad {
+            return padDefaultPlacements(for: type, portrait: portrait)
+        }
+        return phoneDefaultPlacements(for: type, portrait: portrait)
+    }
+
+    private static func padDefaultPlacements(for type: ConsoleLayoutType, portrait: Bool) -> [ControlPlacement] {
+        let isDualStick = type == .switch || type == .playstation || type == .pcXbox
+
+        // Utility trio sits cleanly below the top HUD bar
+        let utilY: CGFloat = portrait ? 0.44 : 0.14
+        let menuY: CGFloat = portrait ? 0.93 : 0.90
+        let shoulderY: CGFloat = portrait ? 0.56 : 0.30
 
         var base: [ControlPlacement] = [
-            ControlPlacement(id: .dpad, xNorm: portrait ? 0.24 : (isPad ? 0.12 : 0.14), yNorm: portrait ? 0.77 : 0.66, scale: portrait ? 0.88 : faceScale),
-            ControlPlacement(id: .a, xNorm: portrait ? 0.89 : (isPad ? 0.93 : 0.92), yNorm: portrait ? 0.58 : 0.52, scale: faceScale),
-            ControlPlacement(id: .b, xNorm: portrait ? 0.78 : (isPad ? 0.86 : 0.84), yNorm: portrait ? 0.68 : 0.64, scale: faceScale),
+            ControlPlacement(id: .saveState, xNorm: 0.42, yNorm: utilY, scale: 0.85),
+            ControlPlacement(id: .fastForward, xNorm: 0.50, yNorm: utilY, scale: 0.85),
+            ControlPlacement(id: .loadState, xNorm: 0.58, yNorm: utilY, scale: 0.85),
+            ControlPlacement(id: .select, xNorm: isDualStick ? 0.415 : 0.425, yNorm: menuY, scale: 0.92),
+            ControlPlacement(id: .start, xNorm: isDualStick ? 0.585 : 0.575, yNorm: menuY, scale: 0.92)
+        ]
+
+        if isDualStick {
+            // Symmetric thumb-reachable handheld clusters with a true square ABXY diamond
+            let clusterY: CGFloat = portrait ? 0.68 : 0.55
+            let secondaryY: CGFloat = portrait ? 0.84 : 0.77
+            let dxFace: CGFloat = portrait ? 0.088 : 0.066
+            let dyFace: CGFloat = portrait ? 0.062 : 0.100
+            let faceCX: CGFloat = portrait ? 0.845 : 0.855
+            let primaryLX: CGFloat = portrait ? 0.155 : 0.135
+            let secondaryLX: CGFloat = portrait ? 0.275 : 0.245
+            let secondaryRX: CGFloat = portrait ? 0.725 : 0.745
+
+            // Right face buttons (X top, B bottom, Y left, A right)
+            base.append(ControlPlacement(id: .x, xNorm: faceCX, yNorm: clusterY - dyFace, scale: 1.0))
+            base.append(ControlPlacement(id: .b, xNorm: faceCX, yNorm: clusterY + dyFace, scale: 1.0))
+            base.append(ControlPlacement(id: .y, xNorm: faceCX - dxFace, yNorm: clusterY, scale: 1.0))
+            base.append(ControlPlacement(id: .a, xNorm: faceCX + dxFace, yNorm: clusterY, scale: 1.0))
+
+            // Left primary / secondary swap for PlayStation vs Switch/Xbox
+            if type == .playstation {
+                base.append(ControlPlacement(id: .dpad, xNorm: primaryLX, yNorm: clusterY, scale: 1.0))
+                base.append(ControlPlacement(id: .leftStick, xNorm: secondaryLX, yNorm: secondaryY, scale: 1.0))
+            } else {
+                base.append(ControlPlacement(id: .leftStick, xNorm: primaryLX, yNorm: clusterY, scale: 1.05))
+                base.append(ControlPlacement(id: .dpad, xNorm: secondaryLX, yNorm: secondaryY, scale: 0.96))
+            }
+            base.append(ControlPlacement(id: .rightStick, xNorm: secondaryRX, yNorm: secondaryY, scale: 1.0))
+
+            // Shoulder triggers
+            base.append(ControlPlacement(id: .l, xNorm: portrait ? 0.10 : 0.095, yNorm: shoulderY, scale: 0.95))
+            base.append(ControlPlacement(id: .zl, xNorm: portrait ? 0.235 : 0.205, yNorm: shoulderY, scale: 0.95))
+            base.append(ControlPlacement(id: .zr, xNorm: portrait ? 0.765 : 0.795, yNorm: shoulderY, scale: 0.95))
+            base.append(ControlPlacement(id: .r, xNorm: portrait ? 0.90 : 0.905, yNorm: shoulderY, scale: 0.95))
+
+            // Center-lower controls
+            base.append(ControlPlacement(id: .home, xNorm: 0.50, yNorm: menuY, scale: 0.85))
+            base.append(ControlPlacement(id: .l3, xNorm: portrait ? 0.39 : 0.365, yNorm: portrait ? 0.85 : 0.80, scale: 0.82))
+            base.append(ControlPlacement(id: .r3, xNorm: portrait ? 0.61 : 0.635, yNorm: portrait ? 0.85 : 0.80, scale: 0.82))
+            return base
+        }
+
+        // Handhelds: NDS, GBA, GB/GBC
+        base.append(ControlPlacement(id: .dpad, xNorm: portrait ? 0.175 : 0.15, yNorm: portrait ? 0.74 : 0.64, scale: 1.02))
+        if type == .gba || type == .nds {
+            base.append(ControlPlacement(id: .l, xNorm: portrait ? 0.12 : 0.11, yNorm: shoulderY, scale: 0.96))
+            base.append(ControlPlacement(id: .r, xNorm: portrait ? 0.88 : 0.89, yNorm: shoulderY, scale: 0.96))
+        }
+        if type == .nds {
+            let cy: CGFloat = portrait ? 0.74 : 0.63
+            let cx: CGFloat = portrait ? 0.835 : 0.85
+            let dx: CGFloat = portrait ? 0.088 : 0.066
+            let dy: CGFloat = portrait ? 0.062 : 0.100
+            base.append(ControlPlacement(id: .x, xNorm: cx, yNorm: cy - dy, scale: 1.0))
+            base.append(ControlPlacement(id: .b, xNorm: cx, yNorm: cy + dy, scale: 1.0))
+            base.append(ControlPlacement(id: .y, xNorm: cx - dx, yNorm: cy, scale: 1.0))
+            base.append(ControlPlacement(id: .a, xNorm: cx + dx, yNorm: cy, scale: 1.0))
+            base.append(ControlPlacement(id: .ndsTouch, xNorm: 0.50, yNorm: portrait ? 0.64 : 0.50, scale: portrait ? 1.15 : 1.35, opacity: 0.55))
+        } else {
+            base.append(ControlPlacement(id: .a, xNorm: portrait ? 0.88 : 0.89, yNorm: portrait ? 0.70 : 0.58, scale: 1.08))
+            base.append(ControlPlacement(id: .b, xNorm: portrait ? 0.765 : 0.795, yNorm: portrait ? 0.77 : 0.68, scale: 1.08))
+        }
+        return base
+    }
+
+    private static func phoneDefaultPlacements(for type: ConsoleLayoutType, portrait: Bool) -> [ControlPlacement] {
+        var base: [ControlPlacement] = [
+            ControlPlacement(id: .dpad, xNorm: portrait ? 0.24 : 0.14, yNorm: portrait ? 0.77 : 0.66, scale: portrait ? 0.88 : 1.0),
+            ControlPlacement(id: .a, xNorm: portrait ? 0.89 : 0.92, yNorm: portrait ? 0.58 : 0.52, scale: 1.0),
+            ControlPlacement(id: .b, xNorm: portrait ? 0.78 : 0.84, yNorm: portrait ? 0.68 : 0.64, scale: 1.0),
             ControlPlacement(id: .select, xNorm: 0.42, yNorm: portrait ? 0.90 : 0.89, scale: 0.88),
             ControlPlacement(id: .start, xNorm: 0.58, yNorm: portrait ? 0.90 : 0.89, scale: 0.88),
             ControlPlacement(id: .saveState, xNorm: 0.38, yNorm: 0.18, scale: 0.80),
@@ -178,34 +258,39 @@ public enum ControllerLayoutEngine {
             base.append(ControlPlacement(id: .r, xNorm: portrait ? 0.90 : 0.91, yNorm: portrait ? 0.27 : 0.20, scale: 0.92))
         }
         if type == .nds || isDualStick {
-            base.append(ControlPlacement(id: .x, xNorm: portrait ? 0.78 : (isPad ? 0.86 : 0.84), yNorm: portrait ? 0.48 : 0.40, scale: faceScale))
-            base.append(ControlPlacement(id: .y, xNorm: portrait ? 0.67 : (isPad ? 0.79 : 0.76), yNorm: portrait ? 0.58 : 0.52, scale: faceScale))
+            base.append(ControlPlacement(id: .x, xNorm: portrait ? 0.78 : 0.84, yNorm: portrait ? 0.48 : 0.40, scale: 1.0))
+            base.append(ControlPlacement(id: .y, xNorm: portrait ? 0.67 : 0.76, yNorm: portrait ? 0.58 : 0.52, scale: 1.0))
         }
         if type == .nds {
-            base.append(ControlPlacement(id: .ndsTouch, xNorm: 0.50, yNorm: portrait ? 0.42 : 0.52, scale: isPad ? 1.25 : 1.0, opacity: 0.55))
+            base.append(ControlPlacement(id: .ndsTouch, xNorm: 0.50, yNorm: portrait ? 0.42 : 0.52, scale: 1.0, opacity: 0.55))
         }
         if isDualStick {
             base.removeAll { $0.id == .dpad }
             if type == .playstation {
-                base.append(ControlPlacement(id: .dpad, xNorm: stickLX, yNorm: portrait ? 0.54 : 0.48, scale: portrait ? 0.92 : faceScale))
-                base.append(ControlPlacement(id: .leftStick, xNorm: dpadDualX, yNorm: portrait ? 0.78 : 0.75, scale: portrait ? 0.92 : faceScale))
+                base.append(ControlPlacement(id: .dpad, xNorm: portrait ? 0.18 : 0.13, yNorm: portrait ? 0.54 : 0.48, scale: portrait ? 0.92 : 1.0))
+                base.append(ControlPlacement(id: .leftStick, xNorm: portrait ? 0.28 : 0.27, yNorm: portrait ? 0.78 : 0.75, scale: portrait ? 0.92 : 1.0))
             } else {
-                base.append(ControlPlacement(id: .leftStick, xNorm: stickLX, yNorm: portrait ? 0.54 : 0.48, scale: portrait ? 1.0 : (isPad ? 1.15 : 1.05)))
-                base.append(ControlPlacement(id: .dpad, xNorm: dpadDualX, yNorm: portrait ? 0.77 : 0.74, scale: isPad ? 0.98 : 0.88))
+                base.append(ControlPlacement(id: .leftStick, xNorm: portrait ? 0.18 : 0.13, yNorm: portrait ? 0.54 : 0.48, scale: portrait ? 1.0 : 1.05))
+                base.append(ControlPlacement(id: .dpad, xNorm: portrait ? 0.24 : 0.24, yNorm: portrait ? 0.77 : 0.74, scale: 0.88))
             }
-            base.append(ControlPlacement(id: .rightStick, xNorm: rightStickX, yNorm: portrait ? 0.78 : 0.75, scale: portrait ? 0.88 : (isPad ? 1.05 : 0.92)))
+            base.append(ControlPlacement(id: .rightStick, xNorm: portrait ? 0.71 : 0.71, yNorm: portrait ? 0.78 : 0.75, scale: portrait ? 0.88 : 0.92))
             base.append(ControlPlacement(id: .zl, xNorm: portrait ? 0.23 : 0.21, yNorm: portrait ? 0.27 : 0.20, scale: 0.88))
             base.append(ControlPlacement(id: .zr, xNorm: portrait ? 0.77 : 0.79, yNorm: portrait ? 0.27 : 0.20, scale: 0.88))
             base.append(ControlPlacement(id: .home, xNorm: 0.50, yNorm: portrait ? 0.90 : 0.89, scale: 0.78))
-            base.append(ControlPlacement(id: .l3, xNorm: isPad ? 0.34 : 0.36, yNorm: portrait ? 0.77 : 0.75, scale: 0.74))
-            base.append(ControlPlacement(id: .r3, xNorm: isPad ? 0.66 : 0.59, yNorm: portrait ? 0.77 : 0.75, scale: 0.74))
+            base.append(ControlPlacement(id: .l3, xNorm: 0.36, yNorm: portrait ? 0.77 : 0.75, scale: 0.74))
+            base.append(ControlPlacement(id: .r3, xNorm: 0.59, yNorm: portrait ? 0.77 : 0.75, scale: 0.74))
         }
         return base
     }
 
-    public static func responsiveControlScale(widthPt: CGFloat, layoutHeightPt: CGFloat) -> CGFloat {
-        let s = min(1.0, min(layoutHeightPt / 360.0, widthPt / 760.0))
-        return max(0.55, s)
+    public static func responsiveControlScale(widthPt: CGFloat, layoutHeightPt: CGFloat, isPad: Bool = false) -> CGFloat {
+        let baseScale = min(layoutHeightPt / 360.0, widthPt / 760.0)
+        if isPad {
+            // Scale controls proportionally up on iPad so buttons/sticks stay tactile and balanced
+            let padCap: CGFloat = min(1.26, max(0.85, min(widthPt / 920.0, layoutHeightPt / 600.0)))
+            return max(0.75, min(padCap, baseScale))
+        }
+        return max(0.55, min(1.0, baseScale))
     }
 
     public static func controlSizePt(id: ControlElementId, placementScale: CGFloat, sizeScale: CGFloat) -> CGSize {

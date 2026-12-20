@@ -29,22 +29,27 @@ public struct RemoteView: View {
         let linkLost = !viewModel.hostAlive || viewModel.connectionState != .connected
 
         ZStack {
-            // Backdrop
-            AppPalette.bgDeep.ignoresSafeArea()
-            Image("RayquazaBg")
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                .opacity(0.32)
-                .ignoresSafeArea()
-            LinearGradient(
-                colors: [
-                    AppPalette.bgDeep.opacity(0.50),
-                    AppPalette.bgDeep.opacity(0.28),
-                    AppPalette.bgDeep.opacity(0.62)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            // Backdrop clipped strictly to viewport (prevents Image .fill from expanding ZStack on iPad)
+            GeometryReader { geo in
+                ZStack {
+                    AppPalette.bgDeep
+                    Image("RayquazaBg")
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .opacity(0.32)
+                    LinearGradient(
+                        colors: [
+                            AppPalette.bgDeep.opacity(0.50),
+                            AppPalette.bgDeep.opacity(0.28),
+                            AppPalette.bgDeep.opacity(0.62)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            }
             .ignoresSafeArea()
 
             // Multi-touch controller canvas (keeps horizontal safe area so Dynamic Island never steals touches)

@@ -72,7 +72,7 @@ public final class GamePadAppDelegate: NSObject, UIApplicationDelegate {
 @MainActor
 public final class GamePadViewModel: ObservableObject {
     private static let settingsKey = "gamepad.ios.settings.v1"
-    private static let profileKey = "gamepad.ios.profile.v1"
+    private static let profileKey = "gamepad.ios.profile.v2"
     private static let presetsKey = "gamepad.ios.presets.v1"
 
     public let discovery = HostDiscoveryManager()

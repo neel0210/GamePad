@@ -263,13 +263,6 @@ public struct HomeView: View {
                         }
                         .padding(18)
                     }
-
-                    if viewModel.isPad {
-                        Text("Optimized for iPad · Full-screen multi-touch controller")
-                            .font(.caption)
-                            .foregroundStyle(AppPalette.textMuted)
-                            .padding(.top, 4)
-                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 18)
