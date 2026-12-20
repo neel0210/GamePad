@@ -30,6 +30,8 @@ mac-host/.build/
 mac-host/.swiftpm/
 mac-host/DerivedData/
 mac-host/dist/
+ios-app/build/
+ios-app/DerivedData/
 *.xcworkspace
 !*.xcworkspace/contents.xcworkspacedata
 *.xcuserstate
