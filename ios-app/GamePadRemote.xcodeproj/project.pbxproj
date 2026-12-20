@@ -1,0 +1,679 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		00F403A009B0EC8493088D0C /* QrPairingParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39D59F031C4F62ADEB1295DC /* QrPairingParser.swift */; };
+		040C57935C1BDC34DBDB3B34 /* RemoteSessionClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0F083470781DD0CF2810666 /* RemoteSessionClient.swift */; };
+		0E5892E03446AF61B5129699 /* GamePadRemoteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6488EF4EA7765F8121378346 /* GamePadRemoteTests.swift */; };
+		10630925A5B03F1A3623DBA7 /* ccopy.c in Sources */ = {isa = PBXBuildFile; fileRef = C97E1A03BC5974B8FDB6C771 /* ccopy.c */; };
+		138B1E92765D8A7303840332 /* i31_encode.c in Sources */ = {isa = PBXBuildFile; fileRef = 11939355878BC71A5EEEADEA /* i31_encode.c */; };
+		1AE05B3199C98E5F20FB588F /* RemoteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96E3546EF9A9361DA8199C55 /* RemoteView.swift */; };
+		280358BEF7246AFE2D1F1E99 /* i31_rshift.c in Sources */ = {isa = PBXBuildFile; fileRef = D1FD9C3BFDCC55C256533D24 /* i31_rshift.c */; };
+		360F28426C8E12E3633A55D5 /* PairingAndSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C30F06D4E93496CBA973BD3C /* PairingAndSettingsViews.swift */; };
+		4089275D87EF43824F17E44E /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFBF98AC75600E71DB9A3A75 /* Theme.swift */; };
+		552299D9AF131771A2AD1B1F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 178D580A115CECC0677C7089 /* Assets.xcassets */; };
+		5C9E17040D021A887A947777 /* TrustedHostStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B48AA06A98826106D49608A /* TrustedHostStore.swift */; };
+		60798C930999DFB9825596DD /* i32_div32.c in Sources */ = {isa = PBXBuildFile; fileRef = B7637360A3CF23974157CB6D /* i32_div32.c */; };
+		6E8294C7AF275537A1CA8ED1 /* ec_p256_m31.c in Sources */ = {isa = PBXBuildFile; fileRef = 69078ADAE3E668B4CBE7BC31 /* ec_p256_m31.c */; };
+		73D51642B6C7D65595069A5F /* i31_bitlen.c in Sources */ = {isa = PBXBuildFile; fileRef = 0525258098E7A3D5C65E00CF /* i31_bitlen.c */; };
+		7A19DAD8F4CD4A287554BBB4 /* QrScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AE65938757A5484FE1B803D /* QrScannerView.swift */; };
+		7A44B10B2C90D0C5DADD875B /* GamePadViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90A26B8085435B375B7CDE14 /* GamePadViewModel.swift */; };
+		7BA5BDECF61466D4210B0AB7 /* GamePadRemoteApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64E4AAE870E286B5DCD78F80 /* GamePadRemoteApp.swift */; };
+		7DB0953FBD1C01C5070ED2CD /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 224D93606D06C8D3F54383FE /* HomeView.swift */; };
+		8632D138149BB9F051A48E80 /* GamepadTouchOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99BEB2513CBE4EED61FBDA29 /* GamepadTouchOverlay.swift */; };
+		8B54738020F5428197788310 /* GamepadModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A31D25ABE71557496227177B /* GamepadModels.swift */; };
+		9DD68FA278BBB96D3B61F826 /* i31_reduce.c in Sources */ = {isa = PBXBuildFile; fileRef = 25BF479E3282BDCAB56153CE /* i31_reduce.c */; };
+		A35F9F7C9E44229641509D19 /* HapticManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32144EE37AFB1890C1DFF64D /* HapticManager.swift */; };
+		B14F822B773AD88CF3A00A7F /* GameProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD1DB54CFDD244D15C9463B2 /* GameProfiles.swift */; };
+		BE64DC329C28DD75E2FA6B42 /* CryptoEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B13C6F220C0644DBAE04C3E /* CryptoEngine.swift */; };
+		C331FF26B06EDD88FAAC8220 /* i31_sub.c in Sources */ = {isa = PBXBuildFile; fileRef = A967D4A976DF5A73B7B1981C /* i31_sub.c */; };
+		C73CD4D72873D4AA452B0E22 /* i31_add.c in Sources */ = {isa = PBXBuildFile; fileRef = BA40EB149790E598462637BF /* i31_add.c */; };
+		C93A753AFE5B89951668BCB1 /* gamepad_p256.c in Sources */ = {isa = PBXBuildFile; fileRef = 5F43CD9363A1B60A050B98ED /* gamepad_p256.c */; };
+		CF8F6C107E869278AA65CDC1 /* Protocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF1D478C8900806533A302D1 /* Protocol.swift */; };
+		D0CFAFD1235794E88E48AA0A /* i31_decred.c in Sources */ = {isa = PBXBuildFile; fileRef = CE9C419ED235D29B8A75940C /* i31_decred.c */; };
+		D0F22AD07A305C165A572D9B /* i31_muladd.c in Sources */ = {isa = PBXBuildFile; fileRef = D603A41F448CD5DAAE0E971C /* i31_muladd.c */; };
+		D4CCE23067A3D0D582DACB5F /* i31_decode.c in Sources */ = {isa = PBXBuildFile; fileRef = A3BE04D04C4A67888B99D9EA /* i31_decode.c */; };
+		F498C55AF5E7847B442056F9 /* HostDiscoveryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24622539F00291DFA68E999C /* HostDiscoveryManager.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		C4A51221D8913C1BC04789C0 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = FC197DC417778E9EB60DCEFD /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 6D0112AA02927EB9490E14B0;
+			remoteInfo = GamePadRemote;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		0525258098E7A3D5C65E00CF /* i31_bitlen.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = i31_bitlen.c; sourceTree = "<group>"; };
+		0AE3E89C933AB9BA04EDEDDE /* bearssl_block.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bearssl_block.h; sourceTree = "<group>"; };
+		10AFD1EA4B264991958B587B /* GamePadRemoteTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = GamePadRemoteTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		11939355878BC71A5EEEADEA /* i31_encode.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = i31_encode.c; sourceTree = "<group>"; };
+		14B9F1E187046FBA430AB7BC /* gamepad_p256.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = gamepad_p256.h; sourceTree = "<group>"; };
+		178D580A115CECC0677C7089 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		1AE65938757A5484FE1B803D /* QrScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrScannerView.swift; sourceTree = "<group>"; };
+		224D93606D06C8D3F54383FE /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		24622539F00291DFA68E999C /* HostDiscoveryManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostDiscoveryManager.swift; sourceTree = "<group>"; };
+		25BF479E3282BDCAB56153CE /* i31_reduce.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = i31_reduce.c; sourceTree = "<group>"; };
+		2A491D9B1468C3ABFAE875A9 /* bearssl_hmac.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bearssl_hmac.h; sourceTree = "<group>"; };
+		32144EE37AFB1890C1DFF64D /* HapticManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticManager.swift; sourceTree = "<group>"; };
+		37475ECEA1DF683827CF413F /* bearssl_ssl.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bearssl_ssl.h; sourceTree = "<group>"; };
+		39D59F031C4F62ADEB1295DC /* QrPairingParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrPairingParser.swift; sourceTree = "<group>"; };
+		5AA672A7187F86BA89C20437 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		5F43CD9363A1B60A050B98ED /* gamepad_p256.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = gamepad_p256.c; sourceTree = "<group>"; };
+		6488EF4EA7765F8121378346 /* GamePadRemoteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GamePadRemoteTests.swift; sourceTree = "<group>"; };
+		64E4AAE870E286B5DCD78F80 /* GamePadRemoteApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GamePadRemoteApp.swift; sourceTree = "<group>"; };
+		683CA07D2056D8DDACAC8CF5 /* bearssl_aead.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bearssl_aead.h; sourceTree = "<group>"; };
+		69078ADAE3E668B4CBE7BC31 /* ec_p256_m31.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ec_p256_m31.c; sourceTree = "<group>"; };
+		6E45BCDE24A4F34A4AFD4107 /* bearssl_pem.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bearssl_pem.h; sourceTree = "<group>"; };
+		7B48AA06A98826106D49608A /* TrustedHostStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustedHostStore.swift; sourceTree = "<group>"; };
+		8925007F84B882D7F8D70EC9 /* bearssl.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bearssl.h; sourceTree = "<group>"; };
+		8B13C6F220C0644DBAE04C3E /* CryptoEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CryptoEngine.swift; sourceTree = "<group>"; };
+		90797818FCAB355549749B67 /* GamePadRemote.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = GamePadRemote.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		90A26B8085435B375B7CDE14 /* GamePadViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GamePadViewModel.swift; sourceTree = "<group>"; };
+		96E3546EF9A9361DA8199C55 /* RemoteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteView.swift; sourceTree = "<group>"; };
+		97116378C4AC6E762E0ED91C /* bearssl_prf.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bearssl_prf.h; sourceTree = "<group>"; };
+		99BEB2513CBE4EED61FBDA29 /* GamepadTouchOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GamepadTouchOverlay.swift; sourceTree = "<group>"; };
+		A0F083470781DD0CF2810666 /* RemoteSessionClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSessionClient.swift; sourceTree = "<group>"; };
+		A10BF92F80C198B0D208E9BF /* bearssl_x509.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bearssl_x509.h; sourceTree = "<group>"; };
+		A2C9553324AFA87FC2939F38 /* bearssl_hash.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bearssl_hash.h; sourceTree = "<group>"; };
+		A31D25ABE71557496227177B /* GamepadModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GamepadModels.swift; sourceTree = "<group>"; };
+		A3BE04D04C4A67888B99D9EA /* i31_decode.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = i31_decode.c; sourceTree = "<group>"; };
+		A967D4A976DF5A73B7B1981C /* i31_sub.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = i31_sub.c; sourceTree = "<group>"; };
+		B5C25CD8C745A08F4837E4E3 /* bearssl_rand.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bearssl_rand.h; sourceTree = "<group>"; };
+		B7637360A3CF23974157CB6D /* i32_div32.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = i32_div32.c; sourceTree = "<group>"; };
+		BA40EB149790E598462637BF /* i31_add.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = i31_add.c; sourceTree = "<group>"; };
+		BD1DB54CFDD244D15C9463B2 /* GameProfiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameProfiles.swift; sourceTree = "<group>"; };
+		BEB7335E3BE4A9A25724F84D /* GamePadRemote-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "GamePadRemote-Bridging-Header.h"; sourceTree = "<group>"; };
+		BF1D478C8900806533A302D1 /* Protocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Protocol.swift; sourceTree = "<group>"; };
+		BFBF98AC75600E71DB9A3A75 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		C302541C99BF35DAAD933439 /* bearssl_kdf.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bearssl_kdf.h; sourceTree = "<group>"; };
+		C30F06D4E93496CBA973BD3C /* PairingAndSettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingAndSettingsViews.swift; sourceTree = "<group>"; };
+		C38A8179FD54A1EC5FE1D64F /* config.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = config.h; sourceTree = "<group>"; };
+		C97E1A03BC5974B8FDB6C771 /* ccopy.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ccopy.c; sourceTree = "<group>"; };
+		CE9C419ED235D29B8A75940C /* i31_decred.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = i31_decred.c; sourceTree = "<group>"; };
+		D1FD9C3BFDCC55C256533D24 /* i31_rshift.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = i31_rshift.c; sourceTree = "<group>"; };
+		D44DDA70C93FE8D98ECC39C8 /* bearssl_rsa.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bearssl_rsa.h; sourceTree = "<group>"; };
+		D603A41F448CD5DAAE0E971C /* i31_muladd.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = i31_muladd.c; sourceTree = "<group>"; };
+		E15ECAEB958829BF49173BC2 /* bearssl_ec.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bearssl_ec.h; sourceTree = "<group>"; };
+		F3DAAEB34FA758A6A72B972F /* inner.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = inner.h; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		00848BD51E9C34191E15150A /* Security */ = {
+			isa = PBXGroup;
+			children = (
+				7B48AA06A98826106D49608A /* TrustedHostStore.swift */,
+			);
+			path = Security;
+			sourceTree = "<group>";
+		};
+		03B62EDA2DDD01BD91ABC05B /* Networking */ = {
+			isa = PBXGroup;
+			children = (
+				24622539F00291DFA68E999C /* HostDiscoveryManager.swift */,
+				A0F083470781DD0CF2810666 /* RemoteSessionClient.swift */,
+			);
+			path = Networking;
+			sourceTree = "<group>";
+		};
+		1F06D2CF5DB5E7C627F0C124 /* Gamepad */ = {
+			isa = PBXGroup;
+			children = (
+				A31D25ABE71557496227177B /* GamepadModels.swift */,
+				BD1DB54CFDD244D15C9463B2 /* GameProfiles.swift */,
+				32144EE37AFB1890C1DFF64D /* HapticManager.swift */,
+			);
+			path = Gamepad;
+			sourceTree = "<group>";
+		};
+		2179E6C9964E1BD589961BAF /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				90797818FCAB355549749B67 /* GamePadRemote.app */,
+				10AFD1EA4B264991958B587B /* GamePadRemoteTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		2C9DB681828639585DB12C3A /* CBearSSL */ = {
+			isa = PBXGroup;
+			children = (
+				C97E1A03BC5974B8FDB6C771 /* ccopy.c */,
+				C38A8179FD54A1EC5FE1D64F /* config.h */,
+				69078ADAE3E668B4CBE7BC31 /* ec_p256_m31.c */,
+				5F43CD9363A1B60A050B98ED /* gamepad_p256.c */,
+				BA40EB149790E598462637BF /* i31_add.c */,
+				0525258098E7A3D5C65E00CF /* i31_bitlen.c */,
+				A3BE04D04C4A67888B99D9EA /* i31_decode.c */,
+				CE9C419ED235D29B8A75940C /* i31_decred.c */,
+				11939355878BC71A5EEEADEA /* i31_encode.c */,
+				D603A41F448CD5DAAE0E971C /* i31_muladd.c */,
+				25BF479E3282BDCAB56153CE /* i31_reduce.c */,
+				D1FD9C3BFDCC55C256533D24 /* i31_rshift.c */,
+				A967D4A976DF5A73B7B1981C /* i31_sub.c */,
+				B7637360A3CF23974157CB6D /* i32_div32.c */,
+				F3DAAEB34FA758A6A72B972F /* inner.h */,
+				A17E95391DD33E231AB96BB4 /* inc */,
+				57E15B0C8324ACC3E9C82E3A /* include */,
+			);
+			path = CBearSSL;
+			sourceTree = "<group>";
+		};
+		3CC48B0A3CA6A9AEA2D069AF /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				2C9DB681828639585DB12C3A /* CBearSSL */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		49CA6306D28FEF9FFE2C0939 /* GamePad */ = {
+			isa = PBXGroup;
+			children = (
+				D485FE7F8642E387EEDDE6E3 /* mac-host */,
+			);
+			name = GamePad;
+			path = ..;
+			sourceTree = "<group>";
+		};
+		57E15B0C8324ACC3E9C82E3A /* include */ = {
+			isa = PBXGroup;
+			children = (
+				14B9F1E187046FBA430AB7BC /* gamepad_p256.h */,
+			);
+			path = include;
+			sourceTree = "<group>";
+		};
+		6917A896E04FAEA2AA72F875 /* UI */ = {
+			isa = PBXGroup;
+			children = (
+				99BEB2513CBE4EED61FBDA29 /* GamepadTouchOverlay.swift */,
+				90A26B8085435B375B7CDE14 /* GamePadViewModel.swift */,
+				224D93606D06C8D3F54383FE /* HomeView.swift */,
+				C30F06D4E93496CBA973BD3C /* PairingAndSettingsViews.swift */,
+				1AE65938757A5484FE1B803D /* QrScannerView.swift */,
+				96E3546EF9A9361DA8199C55 /* RemoteView.swift */,
+				BFBF98AC75600E71DB9A3A75 /* Theme.swift */,
+			);
+			path = UI;
+			sourceTree = "<group>";
+		};
+		845E6C3CDCCD702FC064963B = {
+			isa = PBXGroup;
+			children = (
+				49CA6306D28FEF9FFE2C0939 /* GamePad */,
+				C01861A28DDD7873C28521F3 /* GamePadRemote */,
+				873479FF5BD09D2B0748EEC8 /* GamePadRemoteTests */,
+				2179E6C9964E1BD589961BAF /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		873479FF5BD09D2B0748EEC8 /* GamePadRemoteTests */ = {
+			isa = PBXGroup;
+			children = (
+				6488EF4EA7765F8121378346 /* GamePadRemoteTests.swift */,
+			);
+			path = GamePadRemoteTests;
+			sourceTree = "<group>";
+		};
+		A17E95391DD33E231AB96BB4 /* inc */ = {
+			isa = PBXGroup;
+			children = (
+				683CA07D2056D8DDACAC8CF5 /* bearssl_aead.h */,
+				0AE3E89C933AB9BA04EDEDDE /* bearssl_block.h */,
+				E15ECAEB958829BF49173BC2 /* bearssl_ec.h */,
+				A2C9553324AFA87FC2939F38 /* bearssl_hash.h */,
+				2A491D9B1468C3ABFAE875A9 /* bearssl_hmac.h */,
+				C302541C99BF35DAAD933439 /* bearssl_kdf.h */,
+				6E45BCDE24A4F34A4AFD4107 /* bearssl_pem.h */,
+				97116378C4AC6E762E0ED91C /* bearssl_prf.h */,
+				B5C25CD8C745A08F4837E4E3 /* bearssl_rand.h */,
+				D44DDA70C93FE8D98ECC39C8 /* bearssl_rsa.h */,
+				37475ECEA1DF683827CF413F /* bearssl_ssl.h */,
+				A10BF92F80C198B0D208E9BF /* bearssl_x509.h */,
+				8925007F84B882D7F8D70EC9 /* bearssl.h */,
+			);
+			path = inc;
+			sourceTree = "<group>";
+		};
+		C01861A28DDD7873C28521F3 /* GamePadRemote */ = {
+			isa = PBXGroup;
+			children = (
+				178D580A115CECC0677C7089 /* Assets.xcassets */,
+				BEB7335E3BE4A9A25724F84D /* GamePadRemote-Bridging-Header.h */,
+				64E4AAE870E286B5DCD78F80 /* GamePadRemoteApp.swift */,
+				5AA672A7187F86BA89C20437 /* Info.plist */,
+				C8E859CEF991411C8FA893E6 /* Core */,
+				1F06D2CF5DB5E7C627F0C124 /* Gamepad */,
+				03B62EDA2DDD01BD91ABC05B /* Networking */,
+				00848BD51E9C34191E15150A /* Security */,
+				6917A896E04FAEA2AA72F875 /* UI */,
+			);
+			path = GamePadRemote;
+			sourceTree = "<group>";
+		};
+		C8E859CEF991411C8FA893E6 /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				8B13C6F220C0644DBAE04C3E /* CryptoEngine.swift */,
+				BF1D478C8900806533A302D1 /* Protocol.swift */,
+				39D59F031C4F62ADEB1295DC /* QrPairingParser.swift */,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		D485FE7F8642E387EEDDE6E3 /* mac-host */ = {
+			isa = PBXGroup;
+			children = (
+				3CC48B0A3CA6A9AEA2D069AF /* Sources */,
+			);
+			path = "mac-host";
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		6D0112AA02927EB9490E14B0 /* GamePadRemote */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FF83C27A3834EE6E42F57E98 /* Build configuration list for PBXNativeTarget "GamePadRemote" */;
+			buildPhases = (
+				DB1117C6B73755315BB1AEA3 /* Sources */,
+				AD43B776799D8FAF81385D15 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = GamePadRemote;
+			packageProductDependencies = (
+			);
+			productName = GamePadRemote;
+			productReference = 90797818FCAB355549749B67 /* GamePadRemote.app */;
+			productType = "com.apple.product-type.application";
+		};
+		93B8B83CC90FD0A0DCCCFFD8 /* GamePadRemoteTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 02D9F517D4FD4BECCFE93C4B /* Build configuration list for PBXNativeTarget "GamePadRemoteTests" */;
+			buildPhases = (
+				0FA7A368F9E4C9033CA37075 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				EFB0011C10A07D2A446CDC68 /* PBXTargetDependency */,
+			);
+			name = GamePadRemoteTests;
+			packageProductDependencies = (
+			);
+			productName = GamePadRemoteTests;
+			productReference = 10AFD1EA4B264991958B587B /* GamePadRemoteTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		FC197DC417778E9EB60DCEFD /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					6D0112AA02927EB9490E14B0 = {
+						DevelopmentTeam = 6XA38H77S5;
+						ProvisioningStyle = Automatic;
+					};
+					93B8B83CC90FD0A0DCCCFFD8 = {
+						DevelopmentTeam = 6XA38H77S5;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = BD0AF15ABDA4B5637EB04BE5 /* Build configuration list for PBXProject "GamePadRemote" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 845E6C3CDCCD702FC064963B;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 2179E6C9964E1BD589961BAF /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				6D0112AA02927EB9490E14B0 /* GamePadRemote */,
+				93B8B83CC90FD0A0DCCCFFD8 /* GamePadRemoteTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		AD43B776799D8FAF81385D15 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				552299D9AF131771A2AD1B1F /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0FA7A368F9E4C9033CA37075 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0E5892E03446AF61B5129699 /* GamePadRemoteTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DB1117C6B73755315BB1AEA3 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BE64DC329C28DD75E2FA6B42 /* CryptoEngine.swift in Sources */,
+				7BA5BDECF61466D4210B0AB7 /* GamePadRemoteApp.swift in Sources */,
+				7A44B10B2C90D0C5DADD875B /* GamePadViewModel.swift in Sources */,
+				B14F822B773AD88CF3A00A7F /* GameProfiles.swift in Sources */,
+				8B54738020F5428197788310 /* GamepadModels.swift in Sources */,
+				8632D138149BB9F051A48E80 /* GamepadTouchOverlay.swift in Sources */,
+				A35F9F7C9E44229641509D19 /* HapticManager.swift in Sources */,
+				7DB0953FBD1C01C5070ED2CD /* HomeView.swift in Sources */,
+				F498C55AF5E7847B442056F9 /* HostDiscoveryManager.swift in Sources */,
+				360F28426C8E12E3633A55D5 /* PairingAndSettingsViews.swift in Sources */,
+				CF8F6C107E869278AA65CDC1 /* Protocol.swift in Sources */,
+				00F403A009B0EC8493088D0C /* QrPairingParser.swift in Sources */,
+				7A19DAD8F4CD4A287554BBB4 /* QrScannerView.swift in Sources */,
+				040C57935C1BDC34DBDB3B34 /* RemoteSessionClient.swift in Sources */,
+				1AE05B3199C98E5F20FB588F /* RemoteView.swift in Sources */,
+				4089275D87EF43824F17E44E /* Theme.swift in Sources */,
+				5C9E17040D021A887A947777 /* TrustedHostStore.swift in Sources */,
+				10630925A5B03F1A3623DBA7 /* ccopy.c in Sources */,
+				6E8294C7AF275537A1CA8ED1 /* ec_p256_m31.c in Sources */,
+				C93A753AFE5B89951668BCB1 /* gamepad_p256.c in Sources */,
+				C73CD4D72873D4AA452B0E22 /* i31_add.c in Sources */,
+				73D51642B6C7D65595069A5F /* i31_bitlen.c in Sources */,
+				D4CCE23067A3D0D582DACB5F /* i31_decode.c in Sources */,
+				D0CFAFD1235794E88E48AA0A /* i31_decred.c in Sources */,
+				138B1E92765D8A7303840332 /* i31_encode.c in Sources */,
+				D0F22AD07A305C165A572D9B /* i31_muladd.c in Sources */,
+				9DD68FA278BBB96D3B61F826 /* i31_reduce.c in Sources */,
+				280358BEF7246AFE2D1F1E99 /* i31_rshift.c in Sources */,
+				C331FF26B06EDD88FAAC8220 /* i31_sub.c in Sources */,
+				60798C930999DFB9825596DD /* i32_div32.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		EFB0011C10A07D2A446CDC68 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 6D0112AA02927EB9490E14B0 /* GamePadRemote */;
+			targetProxy = C4A51221D8913C1BC04789C0 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		15516DBA54BA4FECF9A8DA6C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 3;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = 6XA38H77S5;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MARKETING_VERSION = 0.03;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		56BF46C976B092AE063DEF21 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../mac-host/Sources/CBearSSL",
+					"$(SRCROOT)/../mac-host/Sources/CBearSSL/inc",
+					"$(SRCROOT)/../mac-host/Sources/CBearSSL/include",
+				);
+				INFOPLIST_FILE = GamePadRemote/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.neeljadhav.gamepadremote;
+				PRODUCT_NAME = GamePadRemote;
+				SDKROOT = iphoneos;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "GamePadRemote/GamePadRemote-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		5B5A71EB13B83D3EEC13E744 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../mac-host/Sources/CBearSSL",
+					"$(SRCROOT)/../mac-host/Sources/CBearSSL/inc",
+					"$(SRCROOT)/../mac-host/Sources/CBearSSL/include",
+				);
+				INFOPLIST_FILE = GamePadRemote/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.neeljadhav.gamepadremote;
+				PRODUCT_NAME = GamePadRemote;
+				SDKROOT = iphoneos;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "GamePadRemote/GamePadRemote-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		6A3A74BC92564D0E3F706262 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.neeljadhav.gamepadremote.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/GamePadRemote.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/GamePadRemote";
+			};
+			name = Debug;
+		};
+		954205884FA3238B2DB6A1BD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 3;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = 6XA38H77S5;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MARKETING_VERSION = 0.03;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		C182FE26F4F8352E684C275C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.neeljadhav.gamepadremote.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/GamePadRemote.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/GamePadRemote";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		02D9F517D4FD4BECCFE93C4B /* Build configuration list for PBXNativeTarget "GamePadRemoteTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6A3A74BC92564D0E3F706262 /* Debug */,
+				C182FE26F4F8352E684C275C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		BD0AF15ABDA4B5637EB04BE5 /* Build configuration list for PBXProject "GamePadRemote" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				15516DBA54BA4FECF9A8DA6C /* Debug */,
+				954205884FA3238B2DB6A1BD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		FF83C27A3834EE6E42F57E98 /* Build configuration list for PBXNativeTarget "GamePadRemote" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				56BF46C976B092AE063DEF21 /* Debug */,
+				5B5A71EB13B83D3EEC13E744 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = FC197DC417778E9EB60DCEFD /* Project object */;
+}
