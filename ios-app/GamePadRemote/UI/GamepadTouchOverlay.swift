@@ -93,11 +93,13 @@ public final class GamepadTouchCanvasView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        contentMode = .redraw
         scheduleDimTimer()
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
+        contentMode = .redraw
         scheduleDimTimer()
     }
 
@@ -156,9 +158,11 @@ public final class GamepadTouchCanvasView: UIView {
     private func computeLayoutMetrics() -> (width: CGFloat, layoutHeight: CGFloat, sizeScale: CGFloat) {
         let w = max(1, bounds.width)
         let lh = max(1, bounds.height - topInset)
-        let previewScale: CGFloat = editMode ? max(0.45, min(1.0, bounds.height / 380.0)) : 1.0
-        let responsive = ControllerLayoutEngine.responsiveControlScale(widthPt: w, layoutHeightPt: lh)
-        return (w, lh, min(previewScale, responsive))
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let previewScale: CGFloat = editMode ? max(0.45, min(1.0, bounds.height / (isPad ? 560.0 : 380.0))) : 1.0
+        let responsive = ControllerLayoutEngine.responsiveControlScale(widthPt: w, layoutHeightPt: lh, isPad: isPad)
+        let effectiveScale = editMode ? min(previewScale, responsive) : responsive
+        return (w, lh, effectiveScale)
     }
 
     // MARK: - Touch Handling

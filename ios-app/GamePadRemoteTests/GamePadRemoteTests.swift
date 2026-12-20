@@ -144,4 +144,63 @@ final class GamePadRemoteTests: XCTestCase {
             }
         }
     }
+
+    func testIPadAndIPhoneLayoutsZeroOverlapAndInBounds() {
+        struct ScreenSpec {
+            let name: String
+            let width: CGFloat
+            let height: CGFloat
+            let portrait: Bool
+            let isPad: Bool
+            let topInset: CGFloat
+        }
+        let specs: [ScreenSpec] = [
+            ScreenSpec(name: "iPadA16-Landscape", width: 1180, height: 820, portrait: false, isPad: true, topInset: 58),
+            ScreenSpec(name: "iPadPro13-Landscape", width: 1376, height: 1032, portrait: false, isPad: true, topInset: 58),
+            ScreenSpec(name: "iPadA16-Portrait", width: 820, height: 1180, portrait: true, isPad: true, topInset: 58),
+            ScreenSpec(name: "iPhone14PM-Landscape", width: 932, height: 430, portrait: false, isPad: false, topInset: 58)
+        ]
+
+        for spec in specs {
+            let lh = spec.height - spec.topInset
+            let sizeScale = ControllerLayoutEngine.responsiveControlScale(
+                widthPt: spec.width,
+                layoutHeightPt: lh,
+                isPad: spec.isPad
+            )
+            for console in ConsoleLayoutType.allCases {
+                let placements = ControllerLayoutEngine.defaultPlacements(
+                    for: console,
+                    portrait: spec.portrait,
+                    isPad: spec.isPad
+                )
+                let frames: [(ControlElementId, CGRect)] = placements.map { p in
+                    let sz = ControllerLayoutEngine.controlSizePt(id: p.id, placementScale: p.scale, sizeScale: sizeScale)
+                    let cx = p.xNorm * spec.width
+                    let cy = spec.topInset + p.yNorm * lh
+                    return (p.id, CGRect(x: cx - sz.width / 2, y: cy - sz.height / 2, width: sz.width, height: sz.height))
+                }
+
+                // Every control must stay strictly inside screen bounds below topInset
+                for (id, rect) in frames {
+                    XCTAssertGreaterThanOrEqual(rect.minX, 0, "\(spec.name) \(console) \(id) clipped left: \(rect)")
+                    XCTAssertLessThanOrEqual(rect.maxX, spec.width, "\(spec.name) \(console) \(id) clipped right: \(rect)")
+                    XCTAssertGreaterThanOrEqual(rect.minY, spec.topInset - 1, "\(spec.name) \(console) \(id) clipped top: \(rect)")
+                    XCTAssertLessThanOrEqual(rect.maxY, spec.height, "\(spec.name) \(console) \(id) clipped bottom: \(rect)")
+                }
+
+                // No two controls may overlap
+                for i in 0..<frames.count {
+                    for j in (i + 1)..<frames.count {
+                        let a = frames[i]
+                        let b = frames[j]
+                        XCTAssertFalse(
+                            a.1.intersects(b.1),
+                            "\(spec.name) \(console): \(a.0) \(a.1) overlaps \(b.0) \(b.1)"
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

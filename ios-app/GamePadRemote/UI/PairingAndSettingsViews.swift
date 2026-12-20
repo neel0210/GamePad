@@ -80,10 +80,6 @@ public struct PairingView: View {
                         }
                         .padding(18)
                     }
-
-                    Text("Pairing is encrypted with SPAKE2-P256 and never sends your PIN over the network.")
-                        .font(.caption)
-                        .foregroundStyle(AppPalette.textMuted)
                 }
                 .padding(20)
                 .frame(maxWidth: 480)
