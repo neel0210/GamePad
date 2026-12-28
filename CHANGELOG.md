@@ -22,10 +22,7 @@ Components are currently versioned independently while converging on 1.0:
 
 ## Earlier history
 
-Releases up to v0.29 were published from the public
-[GamePad](https://github.com/neel0210/GamePad) repository (MIT),
-which is now in maintenance mode. See that repository's releases for
-the free-edition history:
+Earlier releases were published from this repository:
 
 - v0.29, v0.28, v0.27, v0.26, v0.25, v0.24, v0.23, v0.22, v0.21,
   v0.11, v0.10
