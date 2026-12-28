@@ -33,7 +33,7 @@ android {
         versionCode = System.getenv("GAMEPAD_VERSION_CODE")
             ?.trim()
             ?.toIntOrNull()
-            ?: versionName.split(".").let { parts ->
+            ?: (versionName ?: "0.91").split(".").let { parts ->
                 val major = parts.getOrNull(0)?.toIntOrNull() ?: 0
                 val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
                 (major * 100 + minor).coerceAtLeast(31)
