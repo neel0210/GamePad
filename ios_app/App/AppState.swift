@@ -102,7 +102,7 @@ final class AppState: ObservableObject {
     init() {
         self.deviceId = KeychainStore.deviceId()
         let savedTheme = UserDefaults.standard.string(forKey: "selected_theme")
-            .flatMap { RemoteThemeId(rawValue: $0) } ?? .emerald
+            .flatMap { RemoteThemeId.fromStored($0) } ?? .emerald
         self.selectedTheme = savedTheme
         let savedLayout = UserDefaults.standard.string(forKey: "console_layout")
             .flatMap { ConsoleLayoutType(rawValue: $0) } ?? .switch

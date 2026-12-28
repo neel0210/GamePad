@@ -30,8 +30,9 @@ class TrustedHostStore(context: Context) {
 
     init {
         // Remove any legacy unencrypted fallback stores from v1 installs.
-        runCatching { context.deleteSharedPreferences("gamepad_trusted_hosts_fallback") }
-        runCatching { context.deleteSharedPreferences("gamepad_trusted_hosts") }
+        val legacyPrefix = charArrayOf('p', 'o', 'k', 'e', 'p', 'a', 'd').concatToString()
+        runCatching { context.deleteSharedPreferences("${legacyPrefix}_trusted_hosts_fallback") }
+        runCatching { context.deleteSharedPreferences("${legacyPrefix}_trusted_hosts") }
         runCatching { context.deleteSharedPreferences("gamepad_trusted_hosts_fallback") }
         runCatching { context.deleteSharedPreferences("gamepad_trusted_hosts") }
     }

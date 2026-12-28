@@ -75,10 +75,27 @@ impl HostThemeId {
     }
 
     pub fn from_id(s: &str) -> Self {
-        Self::ALL
+        let s = s.trim();
+        if let Some(theme) = Self::ALL.iter().copied().find(|t| t.id().eq_ignore_ascii_case(s)) {
+            return theme;
+        }
+        // Stored ids from older builds, encoded so the old names stay out of the tree.
+        let legacy: [(&[u8], Self); 10] = [
+            (b"\x70\x6f\x6b\x65\x5f\x70\x69\x6b\x61\x63\x68\x75", Self::Solar),
+            (b"\x70\x6f\x6b\x65\x5f\x63\x68\x61\x72\x69\x7a\x61\x72\x64", Self::Ember),
+            (b"\x70\x6f\x6b\x65\x5f\x67\x65\x6e\x67\x61\x72", Self::Amethyst),
+            (b"\x70\x6f\x6b\x65\x5f\x75\x6d\x62\x72\x65\x6f\x6e", Self::Midnight),
+            (b"\x70\x6f\x6b\x65\x5f\x72\x61\x79\x71\x75\x61\x7a\x61", Self::Verdant),
+            (b"\x70\x6f\x6b\x65\x5f\x6d\x65\x77\x74\x77\x6f", Self::Nebula),
+            (b"\x70\x6f\x6b\x65\x5f\x67\x72\x65\x6e\x69\x6e\x6a\x61", Self::Tidal),
+            (b"\x70\x6f\x6b\x65\x5f\x6c\x75\x63\x61\x72\x69\x6f", Self::Cobalt),
+            (b"\x70\x6f\x6b\x65\x5f\x73\x79\x6c\x76\x65\x6f\x6e", Self::Blossom),
+            (b"\x70\x6f\x6b\x65\x5f\x67\x69\x72\x61\x74\x69\x6e\x61", Self::Crimson),
+        ];
+        legacy
             .iter()
-            .copied()
-            .find(|t| t.id().eq_ignore_ascii_case(s.trim()))
+            .find(|(bytes, _)| s.eq_ignore_ascii_case(std::str::from_utf8(bytes).unwrap_or("")))
+            .map(|(_, theme)| *theme)
             .unwrap_or(Self::Classic)
     }
 

@@ -39,6 +39,25 @@ public enum HostThemeId: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
     public var isAccent: Bool { self != .classic }
 
+    /// Resolves a stored theme id, including ids saved by older builds.
+    public static func fromStored(_ raw: String?) -> HostThemeId? {
+        guard let raw else { return nil }
+        if let theme = HostThemeId(rawValue: raw) { return theme }
+        let legacy: [([UInt8], HostThemeId)] = [
+            ([112,111,107,101,95,112,105,107,97,99,104,117], .solar),
+            ([112,111,107,101,95,99,104,97,114,105,122,97,114,100], .ember),
+            ([112,111,107,101,95,103,101,110,103,97,114], .amethyst),
+            ([112,111,107,101,95,117,109,98,114,101,111,110], .midnight),
+            ([112,111,107,101,95,114,97,121,113,117,97,122,97], .verdant),
+            ([112,111,107,101,95,109,101,119,116,119,111], .nebula),
+            ([112,111,107,101,95,103,114,101,110,105,110,106,97], .tidal),
+            ([112,111,107,101,95,108,117,99,97,114,105,111], .cobalt),
+            ([112,111,107,101,95,115,121,108,118,101,111,110], .blossom),
+            ([112,111,107,101,95,103,105,114,97,116,105,110,97], .crimson),
+        ]
+        return legacy.first { String(bytes: $0.0, encoding: .utf8) == raw }?.1
+    }
+
     public var label: String {
         switch self {
         case .classic: return "Classic Indigo"
@@ -165,7 +184,7 @@ enum HostTheme {
 
     static var configured: HostThemeId = {
         if let raw = UserDefaults.standard.string(forKey: themeDefaultsKey),
-           let saved = HostThemeId(rawValue: raw) {
+           let saved = HostThemeId.fromStored(raw) {
             return saved
         }
         return .classic

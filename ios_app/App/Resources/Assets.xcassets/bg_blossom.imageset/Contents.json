@@ -2,7 +2,8 @@
   "images" : [
     {
       "filename" : "bg_blossom.png",
-      "idiom" : "universal"
+      "idiom" : "universal",
+      "scale" : "1x"
     }
   ],
   "info" : {

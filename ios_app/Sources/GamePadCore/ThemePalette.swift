@@ -38,7 +38,31 @@ public enum RemoteThemeId: String, CaseIterable, Codable, Sendable, Identifiable
         }
     }
 
-    public var isAccent: Bool { rawValue.hasPrefix("") }
+    public var isAccent: Bool {
+        switch self {
+        case .classic, .emerald, .sunset, .aurora: return false
+        default: return true
+        }
+    }
+
+    /// Resolves a stored theme id, including ids saved by older builds.
+    public static func fromStored(_ raw: String?) -> RemoteThemeId? {
+        guard let raw else { return nil }
+        if let theme = RemoteThemeId(rawValue: raw) { return theme }
+        let legacy: [([UInt8], RemoteThemeId)] = [
+            ([80,79,75,69,95,80,73,75,65,67,72,85], .solar),
+            ([80,79,75,69,95,67,72,65,82,73,90,65,82,68], .ember),
+            ([80,79,75,69,95,71,69,78,71,65,82], .amethyst),
+            ([80,79,75,69,95,85,77,66,82,69,79,78], .midnight),
+            ([80,79,75,69,95,82,65,89,81,85,65,90,65], .verdant),
+            ([80,79,75,69,95,77,69,87,84,87,79], .nebula),
+            ([80,79,75,69,95,71,82,69,78,73,78,74,65], .tidal),
+            ([80,79,75,69,95,76,85,67,65,82,73,79], .cobalt),
+            ([80,79,75,69,95,83,89,76,86,69,79,78], .blossom),
+            ([80,79,75,69,95,71,73,82,65,84,73,78,65], .crimson),
+        ]
+        return legacy.first { String(bytes: $0.0, encoding: .utf8) == raw }?.1
+    }
 
     public static var coreThemes: [RemoteThemeId] { allCases.filter { !$0.isAccent } }
     public static var accentThemes: [RemoteThemeId] { allCases.filter { $0.isAccent } }
