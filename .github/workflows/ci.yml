@@ -103,6 +103,7 @@ jobs:
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
           GAMEPAD_VERSION_NAME: ${{ needs.resolve-version.outputs.version }}
+          GAMEPAD_LICENSE_URL: ${{ secrets.LICENSE_SERVER_URL }}
         run: |
           chmod +x gradlew
           ./gradlew testDebugUnitTest assembleDebug
@@ -134,6 +135,7 @@ jobs:
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
           GAMEPAD_VERSION_NAME: ${{ needs.resolve-version.outputs.version }}
+          GAMEPAD_LICENSE_URL: ${{ secrets.LICENSE_SERVER_URL }}
         run: |
           chmod +x scripts/build_dmg.sh
           ./scripts/build_dmg.sh --dmg
@@ -152,6 +154,7 @@ jobs:
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
           GAMEPAD_APP_VERSION: ${{ needs.resolve-version.outputs.version }}
+          GAMEPAD_LICENSE_URL: ${{ secrets.LICENSE_SERVER_URL }}
           RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=.
         run: |
           SHA_SHORT="${GITHUB_SHA:0:7}"
@@ -234,6 +237,7 @@ jobs:
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
           GAMEPAD_APP_VERSION: ${{ needs.resolve-version.outputs.version }}
+          GAMEPAD_LICENSE_URL: ${{ secrets.LICENSE_SERVER_URL }}
           RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=.
         run: |
           cargo test --locked

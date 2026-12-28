@@ -33,6 +33,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>GamePadBuildSHA</key>
 	<string>$(GAMEPAD_BUILD_SHA)</string>
+	<key>GamePadLicenseURL</key>
+	<string>$(GAMEPAD_LICENSE_URL)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSBonjourServices</key>

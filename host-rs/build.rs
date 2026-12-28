@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=GAMEPAD_LICENSE_URL");
     #[cfg(windows)]
     {
         let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.91.0".to_string());

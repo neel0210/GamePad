@@ -99,6 +99,11 @@ class LicenseStore(private val context: Context) {
             return localRes
         }
         val valid = localRes as LicenseResult.Valid
+        if (serverUrl.isBlank()) {
+            val err = "License server is not configured in this build"
+            _state.value = _state.value.copy(error = err)
+            return LicenseResult.Invalid(err)
+        }
 
         val remote = when (val call = postServer("/api/v1/activate", valid.rawKey)) {
             is ServerCallResult.Ok -> call.json
@@ -393,7 +398,7 @@ class LicenseStore(private val context: Context) {
 
     companion object {
         val DEFAULT_SERVER_URL: String
-            get() = BuildConfig.LICENSE_SERVER_URL.ifBlank { "" }
+            get() = BuildConfig.LICENSE_SERVER_URL.trim().trimEnd('/')
         private const val PREFS_NAME = "gamepad_pro_license"
         private const val KEY_LICENSE_ENC = "license_key_enc"
         private const val KEY_LEASE_BODY = "license_lease_body"

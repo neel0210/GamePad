@@ -24,7 +24,7 @@ pub const FLAG_ANDROID: u8 = 0x04;
 pub const FLAG_ACCENT_THEMES: u8 = 0x08;
 
 pub const DEFAULT_SERVER_URL: &str = match option_env!("GAMEPAD_LICENSE_URL") {
-    Some(url) if !url.is_empty() => url,
+    Some(url) => url,
     _ => "",
 };
 
