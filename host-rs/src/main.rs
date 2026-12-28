@@ -4,7 +4,6 @@ mod config;
 mod crypto;
 mod input;
 mod keymap;
-#[cfg(test)]
 mod license;
 mod network;
 mod protocol;

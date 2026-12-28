@@ -2,9 +2,7 @@ use eframe::egui;
 use qrcode::{Color, EcLevel, QrCode};
 
 const DARK_OBSIDIAN: egui::Color32 = egui::Color32::from_rgb(20, 22, 29);
-const ACCENT_RED_TOP: egui::Color32 = egui::Color32::from_rgb(183, 28, 28);
 const ACCENT_RED_BRIGHT: egui::Color32 = egui::Color32::from_rgb(229, 57, 53);
-const ACCENT_RED_EYE: egui::Color32 = egui::Color32::from_rgb(211, 47, 47);
 
 /// Generates a high-contrast, EcLevel::H logo-styled QR image with a center logo emblem.
 pub fn build_logo_qr_image(uri: &str) -> Option<egui::ColorImage> {
@@ -33,19 +31,9 @@ pub fn build_logo_qr_image(uri: &str) -> Option<egui::ColorImage> {
             }
 
             if is_finder_pattern(mx, my, w) {
-                let col = if is_finder_core(mx, my, w) {
-                    ACCENT_RED_EYE
-                } else {
-                    DARK_OBSIDIAN
-                };
-                draw_rounded_module(&mut pixels, px_w, mx + quiet, my + quiet, scale, col);
+                draw_rounded_module(&mut pixels, px_w, mx + quiet, my + quiet, scale, DARK_OBSIDIAN);
             } else {
-                let col = if my < w / 2 {
-                    ACCENT_RED_TOP
-                } else {
-                    DARK_OBSIDIAN
-                };
-                draw_circle_aa(&mut pixels, px_w, cx, cy, scale as f32 * 0.43, col);
+                draw_circle_aa(&mut pixels, px_w, cx, cy, scale as f32 * 0.43, DARK_OBSIDIAN);
             }
         }
     }
@@ -89,12 +77,6 @@ fn paint_center_logo(pixels: &mut [egui::Color32], px_w: usize, c: f32, r_halo: 
 
 fn is_finder_pattern(x: usize, y: usize, w: usize) -> bool {
     (x < 7 && y < 7) || (x >= w - 7 && y < 7) || (x < 7 && y >= w - 7)
-}
-
-fn is_finder_core(x: usize, y: usize, w: usize) -> bool {
-    ((2..=4).contains(&x) && (2..=4).contains(&y))
-        || ((w - 5..=w - 3).contains(&x) && (2..=4).contains(&y))
-        || ((2..=4).contains(&x) && (w - 5..=w - 3).contains(&y))
 }
 
 fn draw_rounded_module(
