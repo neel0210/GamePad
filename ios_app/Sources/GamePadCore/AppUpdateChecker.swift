@@ -34,7 +34,7 @@ public final class AppUpdateChecker: ObservableObject {
 
     nonisolated public init(bundle: Bundle = .main) {
         let info = bundle.infoDictionary
-        self.currentVersion = (info?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+        self.currentVersion = (info?["CFBundleShortVersionString"] as? String) ?? "0.91"
         self.currentBuildSha = (info?["GamePadBuildSHA"] as? String) ?? "dev"
     }
 

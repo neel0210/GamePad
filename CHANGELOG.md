@@ -14,10 +14,9 @@ once it reaches 1.0.
 
 ### Versioning
 
-Components are currently versioned independently while converging on 1.0:
+All components share one version number:
 
-- **Apple app (`ios_app/` — iPhone, iPad, macOS):** `1.0.1` (build `2`)
-- **Rust host (`host-rs/` — Windows & macOS):** `0.10.0`
+- **Android app, Apple app (`ios_app/`), and Rust host (`host-rs/`):** `0.91`
 - **Protocol:** see [`protocol/PROTOCOL.md`](protocol/PROTOCOL.md) for wire compatibility.
 
 ## Earlier history

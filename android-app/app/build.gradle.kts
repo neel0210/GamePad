@@ -23,15 +23,21 @@ android {
         applicationId = "com.gamepad.remote"
         minSdk = 26
         targetSdk = 36
+        versionName = System.getenv("GAMEPAD_VERSION_NAME")
+            ?.trim()
+            ?.removePrefix("v")
+            ?.takeIf { it.isNotEmpty() }
+            ?: "0.91"
+        // Version code derives from the version name (0.91 -> 91) so
+        // every artifact of a release carries the same number.
         versionCode = System.getenv("GAMEPAD_VERSION_CODE")
             ?.trim()
             ?.toIntOrNull()
-            ?.coerceAtLeast(31)
-            ?: 31
-        versionName = System.getenv("GAMEPAD_VERSION_NAME")
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?: "0.21"
+            ?: versionName.split(".").let { parts ->
+                val major = parts.getOrNull(0)?.toIntOrNull() ?: 0
+                val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                (major * 100 + minor).coerceAtLeast(31)
+            }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

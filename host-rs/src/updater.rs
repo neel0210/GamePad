@@ -48,7 +48,7 @@ struct GhAsset {
 }
 
 pub fn current_app_version() -> &'static str {
-    option_env!("GAMEPAD_APP_VERSION").unwrap_or("0.10")
+    option_env!("GAMEPAD_APP_VERSION").unwrap_or("0.91")
 }
 
 pub fn current_short_sha() -> &'static str {

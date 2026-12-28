@@ -79,7 +79,7 @@ class RemoteSessionClient @Inject constructor(
     var onHostVersionReceived: ((String) -> Unit)? = null
 
     @Volatile
-    var localAppVersion: String = "0.21"
+    var localAppVersion: String = "0.91"
 
     @Volatile
     var isProActive: Boolean = false
