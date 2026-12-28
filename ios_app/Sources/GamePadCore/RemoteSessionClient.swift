@@ -212,9 +212,26 @@ public final class RemoteSessionClient: @unchecked Sendable {
         enqueueProtected(channel: .input, msgType: InputMsg.gamepadState, payload: state.encode())
     }
 
-    public func sendVersionInfo(version: String, isPro: Bool) {
+    public func sendVersionInfo(version: String, isPro: Bool, lease: SignedLease? = nil) {
         let tag = isPro ? "\(version)|pro" : version
         enqueueProtected(channel: .control, msgType: ControlMsg.versionInfo, payload: Data(tag.utf8.prefix(32)))
+        // The tag alone does not establish status on current hosts;
+        // the signed lease follows on the same encrypted channel.
+        if let lease {
+            sendEntitlement(lease)
+        }
+    }
+
+    /// Presents the signed lease to the host, or clears a prior lease
+    /// when passed nil (empty payload). Oversized payloads are dropped.
+    public func sendEntitlement(_ lease: SignedLease?) {
+        guard let lease else {
+            enqueueProtected(channel: .control, msgType: ControlMsg.entitlement, payload: Data())
+            return
+        }
+        let payload = Data((lease.body + "\n" + lease.sigHex).utf8)
+        guard payload.count <= ProtocolConstants.maxEntitlementPayloadBytes else { return }
+        enqueueProtected(channel: .control, msgType: ControlMsg.entitlement, payload: payload)
     }
 
     public func sendClipboard(_ text: String) {

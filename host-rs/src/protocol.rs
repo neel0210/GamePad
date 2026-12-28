@@ -19,6 +19,9 @@ pub const MSG_SESSION_FINISH: u8 = 0x0A;
 pub const MSG_DISCONNECT: u8 = 0x0C;
 pub const MSG_CLIPBOARD_SYNC: u8 = 0x0E;
 pub const MSG_VERSION_INFO: u8 = 0x0F;
+/// Signed entitlement lease proof (encrypted control channel only).
+/// Payload: lease body + "\n" + signature hex, at most 512 bytes.
+pub const MSG_ENTITLEMENT: u8 = 0x10;
 
 pub const INPUT_GAMEPAD_STATE: u8 = 0x01;
 pub const INPUT_MOUSE_EVENT: u8 = 0x03;

@@ -287,6 +287,26 @@ class LicenseStore(private val context: Context) {
         return next
     }
 
+    /**
+     * Current server-issued lease body and signature, or null when not
+     * activated or the stored lease no longer verifies (including expiry).
+     * Re-verified on each call so a lease that expired since the last state
+     * update is not handed out.
+     */
+    @Synchronized
+    fun currentLease(): Pair<String, String>? {
+        val current = _state.value
+        if (!current.isActivated) return null
+        val payload = current.payload ?: return null
+        val leaseBody = prefs.getString(KEY_LEASE_BODY, null)
+        val leaseSig = prefs.getString(KEY_LEASE_SIG, null)
+        if (leaseBody.isNullOrBlank() || leaseSig.isNullOrBlank()) return null
+        if (!LicenseVerifier.verifyLease(leaseBody, leaseSig, payload.licenseIdHex, deviceId())) {
+            return null
+        }
+        return leaseBody to leaseSig
+    }
+
     private fun loadAndVerifyLocal(): LicenseState {
         val enc = prefs.getString(KEY_LICENSE_ENC, null) ?: return LicenseState()
         val rawKey = runCatching { decryptWithKeystore(enc) }.getOrElse {

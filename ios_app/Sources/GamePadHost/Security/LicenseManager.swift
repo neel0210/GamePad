@@ -18,6 +18,16 @@ public enum LicenseVerificationResult: Equatable, Sendable {
     case invalid(String)
 }
 
+/// Fields of a verified server lease:
+/// `LEASE1|<license_id_hex>|<device_id>|<status>|<leased_until_unix>|<flags_hex>`.
+/// Only `active`, unexpired leases produce claims.
+public struct LeaseClaims: Equatable, Sendable {
+    public let licenseIdHex: String
+    public let deviceId: String
+    public let leasedUntilUnix: Int64
+    public let flags: Int
+}
+
 public enum LicenseVerifier {
     private static let domain = Data("GAMEPAD-PRO-LIC-V1\0".utf8)
     private static let leaseDomain = Data("GAMEPAD-PRO-LEASE-V1\0".utf8)
@@ -165,6 +175,59 @@ public enum LicenseVerifier {
         msg.append(leaseDomain)
         msg.append(Data(leaseBody.utf8))
         return pubKey.isValidSignature(sigData, for: msg)
+    }
+
+    /// Verifies a lease presented by a peer as a bearer token: signature,
+    /// `active` status, and expiry are checked, and the license/device
+    /// ids are taken from the signed body itself. The host has no
+    /// expected ids for a peer — the pairing device id is a different
+    /// identifier from the lease device id — so possession of a valid,
+    /// unexpired lease is the credential. The short server-side TTL
+    /// (refreshed by the client's heartbeat) bounds how long a copied
+    /// lease stays usable and how quickly revocation takes effect.
+    public static func verifyLeaseBearer(
+        leaseBody: String,
+        leaseSigHex: String,
+        nowEpochSecs: Int64 = Int64(Date().timeIntervalSince1970),
+        pubKeyBytes: [UInt8] = licenseVerifyingKeyBytes
+    ) -> LeaseClaims? {
+        let parts = leaseBody.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 6,
+              parts[0] == "LEASE1",
+              parts[1].count == 12,
+              parts[1].allSatisfy({ $0.isHexDigit }),
+              !parts[2].isEmpty,
+              parts[2].count <= 128,
+              !parts[2].contains(where: { $0.isWhitespace }),
+              parts[3] == "active",
+              let leasedUntil = Int64(parts[4]),
+              nowEpochSecs <= leasedUntil,
+              let flags = parseFlagsHex(parts[5]),
+              let sigData = hexToData(leaseSigHex),
+              sigData.count == sigLen,
+              let pubKey = try? Curve25519.Signing.PublicKey(rawRepresentation: pubKeyBytes)
+        else { return nil }
+
+        var msg = Data(capacity: leaseDomain.count + leaseBody.utf8.count)
+        msg.append(leaseDomain)
+        msg.append(Data(leaseBody.utf8))
+        guard pubKey.isValidSignature(sigData, for: msg) else { return nil }
+
+        return LeaseClaims(
+            licenseIdHex: parts[1].lowercased(),
+            deviceId: parts[2],
+            leasedUntilUnix: leasedUntil,
+            flags: flags
+        )
+    }
+
+    private static func parseFlagsHex(_ raw: String) -> Int? {
+        var s = raw.trimmingCharacters(in: .whitespaces)
+        if s.lowercased().hasPrefix("0x") {
+            s = String(s.dropFirst(2))
+        }
+        guard !s.isEmpty, s.count <= 8, s.allSatisfy({ $0.isHexDigit }) else { return nil }
+        return Int(s, radix: 16)
     }
 
     private static func hexToData(_ hex: String) -> Data? {

@@ -10,6 +10,7 @@ struct SettingsView: View {
 
     @State private var licenseInput = ""
     @State private var licenseError: String?
+    @State private var isActivatingLicense = false
     @State private var showDeactivateConfirm = false
     @FocusState private var licenseFieldFocused: Bool
 
@@ -327,7 +328,7 @@ struct SettingsView: View {
                         .buttonStyle(AndroidOutlineButtonStyle(minHeight: 46))
                         .frame(maxWidth: 130)
 
-                        Button("Activate License", action: activate)
+                        Button(isActivatingLicense ? "Activating…" : "Activate License", action: activate)
                             .buttonStyle(
                                 AndroidFillButtonStyle(
                                     background: AppPalette.indigoPill,
@@ -335,7 +336,7 @@ struct SettingsView: View {
                                     minHeight: 46
                                 )
                             )
-                            .disabled(licenseInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(isActivatingLicense || licenseInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
             }
@@ -492,13 +493,18 @@ struct SettingsView: View {
 
     private func activate() {
         let key = licenseInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return }
-        withAnimation {
-            licenseError = appState.activateLicense(key)
-        }
-        if licenseError == nil {
-            licenseInput = ""
-            licenseFieldFocused = false
+        guard !key.isEmpty, !isActivatingLicense else { return }
+        isActivatingLicense = true
+        Task {
+            let error = await appState.activateLicense(key)
+            withAnimation {
+                licenseError = error
+            }
+            isActivatingLicense = false
+            if error == nil {
+                licenseInput = ""
+                licenseFieldFocused = false
+            }
         }
     }
 }

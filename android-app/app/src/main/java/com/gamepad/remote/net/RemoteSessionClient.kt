@@ -84,6 +84,14 @@ class RemoteSessionClient @Inject constructor(
     @Volatile
     var isProActive: Boolean = false
 
+    /**
+     * Supplies the current lease body and signature for ENTITLEMENT, or null
+     * when there is none to present. Set by the ViewModel; read at session
+     * start so the lease is presented on every new session.
+     */
+    @Volatile
+    var entitlementProvider: (() -> Pair<String, String>?)? = null
+
     /** Corrects latency/dead-link attribution after pairing over USB tethering. */
     fun setActiveTransportHint(transport: TransportType) {
         activeTransport = transport
@@ -439,6 +447,7 @@ class RemoteSessionClient @Inject constructor(
 
         clockJob = scope.launch {
             sendVersionInfo()
+            sendCurrentEntitlement()
             while (isActive && generation.get() == gen) {
                 sendClockSyncPing()
                 delay(2000L)
@@ -465,6 +474,32 @@ class RemoteSessionClient @Inject constructor(
         PacketHeader(Channel.CONTROL, ControlMsg.VERSION_INFO, 0, seq, nowUs, verBytes.size).writeTo(raw)
         raw.put(verBytes)
         enqueueProtected(raw.array(), Channel.CONTROL, ControlMsg.VERSION_INFO, seq, nowUs, highPriority = false)
+    }
+
+    /** Presents the lease from [entitlementProvider], if any. */
+    fun sendCurrentEntitlement() {
+        val (lease, sig) = entitlementProvider?.invoke() ?: return
+        sendEntitlement(lease, sig)
+    }
+
+    /**
+     * Sends ENTITLEMENT on the encrypted control channel: the lease body and
+     * its signature as UTF-8, separated by a single newline. Payloads over
+     * the protocol cap are dropped rather than truncated.
+     */
+    fun sendEntitlement(lease: String, sig: String) {
+        if (lease.isBlank() || sig.isBlank()) return
+        if (lease.contains('\n') || lease.contains('\r') ||
+            sig.contains('\n') || sig.contains('\r')
+        ) return
+        val payload = "$lease\n$sig".toByteArray(Charsets.UTF_8)
+        if (payload.size > ProtocolConstants.MAX_ENTITLEMENT_PAYLOAD_BYTES) return
+        val nowUs = System.nanoTime() / 1000L
+        val seq = txSeq.incrementAndGet()
+        val raw = ByteBuffer.allocate(ProtocolConstants.HEADER_SIZE + payload.size)
+        PacketHeader(Channel.CONTROL, ControlMsg.ENTITLEMENT, 0, seq, nowUs, payload.size).writeTo(raw)
+        raw.put(payload)
+        enqueueProtected(raw.array(), Channel.CONTROL, ControlMsg.ENTITLEMENT, seq, nowUs, highPriority = false)
     }
 
     @Synchronized

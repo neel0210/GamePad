@@ -9,6 +9,13 @@ public enum AppScreen: Equatable {
     case remote
 }
 
+private struct LicenseServerResponse: Decodable {
+    let ok: Bool
+    let error: String?
+    let lease: String?
+    let lease_sig: String?
+}
+
 @MainActor
 final class AppState: ObservableObject {
     @Published var screen: AppScreen = .home
@@ -53,6 +60,9 @@ final class AppState: ObservableObject {
     }
 
     @Published var licensePayload: LicensePayload?
+    private var licenseLease: SignedLease?
+    private var licenseHeartbeatTask: Task<Void, Never>?
+    private var licenseHeartbeatGeneration = 0
     @Published var showActivationSheet = false
     @Published var placements: [ControlPlacement] = []
     @Published var connectedPhysicalControllerName: String?
@@ -119,6 +129,19 @@ final class AppState: ObservableObject {
         self.trustedHosts = KeychainStore.loadTrustedHosts()
         if let verified = KeychainStore.loadVerifiedLicense() {
             self.licensePayload = verified.payload
+            if let stored = KeychainStore.loadLicenseLease(),
+               LicenseVerifier.verifyLease(
+                   leaseBody: stored.body,
+                   leaseSigHex: stored.sigHex,
+                   expectedLicenseId: verified.payload.licenseIdHex,
+                   expectedDeviceId: "ios-\(deviceId.hexEncodedString())"
+               ) {
+                self.licenseLease = stored
+            } else {
+                KeychainStore.saveLicenseLease(nil)
+            }
+        } else {
+            KeychainStore.saveLicenseLease(nil)
         }
 
         loadPlacements()
@@ -126,6 +149,7 @@ final class AppState: ObservableObject {
         connectedPhysicalControllerName = physical.connectedControllerName
         discovery.start()
         updater.checkIfNeeded()
+        startLicenseHeartbeatIfNeeded()
     }
 
     private func wireCallbacks() {
@@ -277,7 +301,7 @@ final class AppState: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = keepScreenAwake
         updateGyroState()
         physical.start()
-        session.sendVersionInfo(version: appVersionString, isPro: isProUnlocked)
+        sendVersionAndEntitlement()
         startHoldKeepalive()
         haptics.tap(.medium)
     }
@@ -429,17 +453,82 @@ final class AppState: ObservableObject {
 
     // MARK: - License
 
-    func activateLicense(_ rawKey: String) -> String? {
+    /// License server base URL from Info.plist (`GAMEPAD_LICENSE_URL`
+    /// build setting). Empty in builds without a configured endpoint;
+    /// activation then stays offline and no lease is presented to hosts.
+    private var licenseServerUrl: String {
+        let raw = Bundle.main.object(forInfoDictionaryKey: "GamePadLicenseURL") as? String ?? ""
+        return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
+    private var leaseDeviceId: String {
+        "ios-\(deviceId.hexEncodedString())"
+    }
+
+    /// The stored lease if it still verifies for the active license;
+    /// expired or mismatched leases are dropped rather than presented.
+    private func currentValidLease() -> SignedLease? {
+        guard let payload = licensePayload, let lease = licenseLease else { return nil }
+        guard LicenseVerifier.verifyLease(
+            leaseBody: lease.body,
+            leaseSigHex: lease.sigHex,
+            expectedLicenseId: payload.licenseIdHex,
+            expectedDeviceId: leaseDeviceId
+        ) else {
+            licenseLease = nil
+            KeychainStore.saveLicenseLease(nil)
+            return nil
+        }
+        return lease
+    }
+
+    private func sendVersionAndEntitlement() {
+        guard screen == .remote else { return }
+        let lease = currentValidLease()
+        session.sendVersionInfo(version: appVersionString, isPro: isProUnlocked, lease: lease)
+        if lease == nil {
+            // Clear any lease the host may still hold for this session.
+            session.sendEntitlement(nil)
+        }
+    }
+
+    func activateLicense(_ rawKey: String) async -> String? {
         let nowDay = LicenseVerifier.currentDay()
         let highWater = max(nowDay, KeychainStore.licenseHighWaterDay())
         switch LicenseVerifier.verify(keyStr: rawKey, nowDay: nowDay, highWaterDay: highWater) {
         case let .valid(payload, normalized):
+            if !licenseServerUrl.isEmpty,
+               let resp = await postLicenseServer(path: "/api/v1/activate", key: normalized) {
+                if !resp.ok {
+                    // Server rejected this key; any existing activation
+                    // on this device is left untouched.
+                    return resp.error ?? "License rejected by server"
+                }
+                storeLeaseIfValid(resp, payload: payload)
+            } else {
+                // No endpoint configured, or server unreachable: keep
+                // the offline unlock. Retain a stored lease only if it
+                // still verifies for this key; otherwise there is no
+                // lease to present until a heartbeat succeeds.
+                if let stored = KeychainStore.loadLicenseLease(),
+                   LicenseVerifier.verifyLease(
+                       leaseBody: stored.body,
+                       leaseSigHex: stored.sigHex,
+                       expectedLicenseId: payload.licenseIdHex,
+                       expectedDeviceId: leaseDeviceId
+                   ) {
+                    licenseLease = stored
+                } else {
+                    licenseLease = nil
+                    KeychainStore.saveLicenseLease(nil)
+                }
+            }
             KeychainStore.recordLicenseHighWaterDay(highWater)
             KeychainStore.saveLicenseKey(normalized)
             licensePayload = payload
-            if screen == .remote {
-                session.sendVersionInfo(version: appVersionString, isPro: true)
-            }
+            startLicenseHeartbeatIfNeeded()
+            sendVersionAndEntitlement()
             haptics.tap(.medium)
             return nil
         case let .invalid(reason):
@@ -448,22 +537,113 @@ final class AppState: ObservableObject {
     }
 
     func deactivateLicense() {
+        let storedKey = KeychainStore.loadLicenseKey()
+        licenseHeartbeatGeneration += 1
+        licenseHeartbeatTask?.cancel()
+        licenseHeartbeatTask = nil
         KeychainStore.saveLicenseKey(nil)
+        KeychainStore.saveLicenseLease(nil)
+        licenseLease = nil
         licensePayload = nil
         if selectedTheme.isAccent {
             selectedTheme = .emerald
         }
-        if screen == .remote {
-            session.sendVersionInfo(version: appVersionString, isPro: false)
+        sendVersionAndEntitlement()
+        if let storedKey, !licenseServerUrl.isEmpty {
+            Task { _ = await self.postLicenseServer(path: "/api/v1/deactivate", key: storedKey) }
         }
     }
 
     func handleIncomingURL(_ url: URL) {
         let raw = url.absoluteString
         guard raw.lowercased().hasPrefix("gpp://") else { return }
-        if let err = activateLicense(raw) {
-            errorMessage = err
+        Task {
+            if let err = await self.activateLicense(raw) {
+                self.errorMessage = err
+            }
         }
+    }
+
+    private func storeLeaseIfValid(_ resp: LicenseServerResponse, payload: LicensePayload) {
+        if let body = resp.lease, let sig = resp.lease_sig,
+           LicenseVerifier.verifyLease(
+               leaseBody: body,
+               leaseSigHex: sig,
+               expectedLicenseId: payload.licenseIdHex,
+               expectedDeviceId: leaseDeviceId
+           ) {
+            let lease = SignedLease(body: body, sigHex: sig)
+            licenseLease = lease
+            KeychainStore.saveLicenseLease(lease)
+        } else {
+            licenseLease = nil
+            KeychainStore.saveLicenseLease(nil)
+        }
+    }
+
+    private func startLicenseHeartbeatIfNeeded() {
+        guard licenseHeartbeatTask == nil,
+              licensePayload != nil,
+              !licenseServerUrl.isEmpty else { return }
+        licenseHeartbeatGeneration += 1
+        let generation = licenseHeartbeatGeneration
+        licenseHeartbeatTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.licensePayload != nil else { break }
+                await self.heartbeatLicense()
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+            }
+            if let self, self.licenseHeartbeatGeneration == generation {
+                self.licenseHeartbeatTask = nil
+            }
+        }
+    }
+
+    private func heartbeatLicense() async {
+        guard let payload = licensePayload,
+              !licenseServerUrl.isEmpty,
+              let key = KeychainStore.loadLicenseKey() else { return }
+        guard let resp = await postLicenseServer(path: "/api/v1/heartbeat", key: key) else {
+            return // Unreachable: keep current state; lease expiry still applies.
+        }
+        // Activation may have changed while the request was in flight.
+        guard licensePayload?.licenseIdHex == payload.licenseIdHex else { return }
+        if !resp.ok {
+            KeychainStore.saveLicenseKey(nil)
+            KeychainStore.saveLicenseLease(nil)
+            licenseLease = nil
+            licensePayload = nil
+            if selectedTheme.isAccent {
+                selectedTheme = .emerald
+            }
+            sendVersionAndEntitlement()
+            errorMessage = resp.error ?? "License revoked or suspended by administrator"
+            return
+        }
+        storeLeaseIfValid(resp, payload: payload)
+        if screen == .remote {
+            session.sendEntitlement(currentValidLease())
+        }
+    }
+
+    /// Returns nil when no endpoint is configured or the server cannot
+    /// be reached / its reply cannot be decoded.
+    private func postLicenseServer(path: String, key: String) async -> LicenseServerResponse? {
+        let base = licenseServerUrl
+        guard !base.isEmpty, let url = URL(string: "\(base)\(path)") else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: 8.0)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: Any] = [
+            "key": key,
+            "device_id": leaseDeviceId,
+            "platform": "ios",
+            "device_name": UIDevice.current.name,
+            "app_version": appVersionString
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        guard let (data, _) = try? await URLSession.shared.data(for: req) else { return nil }
+        return try? JSONDecoder().decode(LicenseServerResponse.self, from: data)
     }
 
     // MARK: - Layout persistence

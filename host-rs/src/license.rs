@@ -333,6 +333,73 @@ pub fn verify_lease(
     vk.verify(&msg, &sig).is_ok()
 }
 
+/// Verify a server-issued lease presented by a peer as entitlement
+/// proof, returning its `leased_until` unix time when valid.
+///
+/// This is a bearer check: the license/device ids are read from the
+/// signed body itself rather than matched against local state. The
+/// lease's device id is the license device id, not the pairing
+/// session id, so the host has nothing local to match it against;
+/// possession of an unexpired, server-signed, active lease is the
+/// proof, and the lease's short TTL bounds how long a copied lease
+/// stays usable. Signature is Ed25519 over
+/// `LEASE_DOMAIN || lease_body` under [`LICENSE_PUBKEY`].
+pub fn verify_lease_bearer(lease_body: &str, lease_sig_hex: &str, now_unix: i64) -> Option<i64> {
+    verify_lease_bearer_with(lease_body, lease_sig_hex, now_unix, &LICENSE_PUBKEY)
+}
+
+fn verify_lease_bearer_with(
+    lease_body: &str,
+    lease_sig_hex: &str,
+    now_unix: i64,
+    pubkey: &[u8; 32],
+) -> Option<i64> {
+    if lease_body.is_empty() || lease_body.len() > 512 {
+        return None;
+    }
+    let parts: Vec<&str> = lease_body.split('|').collect();
+    if parts.len() != 6 || parts[0] != "LEASE1" {
+        return None;
+    }
+    // License id: 6 bytes as hex.
+    if parts[1].len() != 12 {
+        return None;
+    }
+    let license_id = crate::config::decode_hex::<6>(parts[1])?;
+    if REVOKED_LICENSE_IDS.iter().any(|id| id == &license_id) {
+        return None;
+    }
+    // Device id: bounded printable ASCII, no separators/whitespace.
+    let device_id = parts[2];
+    if device_id.is_empty()
+        || device_id.len() > 128
+        || !device_id.bytes().all(|b| b.is_ascii_graphic())
+    {
+        return None;
+    }
+    if parts[3] != "active" {
+        return None;
+    }
+    let leased_until: i64 = parts[4].parse().ok()?;
+    if leased_until <= now_unix {
+        return None;
+    }
+    // Flags: bounded hex value.
+    if parts[5].is_empty() || parts[5].len() > 8 {
+        return None;
+    }
+    u32::from_str_radix(parts[5], 16).ok()?;
+
+    let sig_arr = crate::config::decode_hex::<64>(lease_sig_hex)?;
+    let vk = VerifyingKey::from_bytes(pubkey).ok()?;
+    let sig = Signature::from_bytes(&sig_arr);
+    let mut msg = Vec::with_capacity(LEASE_DOMAIN.len() + lease_body.len());
+    msg.extend_from_slice(LEASE_DOMAIN);
+    msg.extend_from_slice(lease_body.as_bytes());
+    vk.verify(&msg, &sig).ok()?;
+    Some(leased_until)
+}
+
 fn post_server(server_url: &str, path: &str, key: &str, device_id: &str) -> Option<ServerActivateResp> {
     let host_name = hostname::get()
         .ok()
@@ -856,6 +923,90 @@ mod tests {
         assert_eq!(p.license_id_hex(), "112233445566");
         assert!(p.is_lifetime());
         assert_eq!(p.flags, 0x0F);
+    }
+
+    fn signed_lease(status: &str, leased_until: i64) -> (String, String, [u8; 32]) {
+        use ed25519_dalek::{Signer, SigningKey};
+        let signing = SigningKey::from_bytes(&[7u8; 32]);
+        let body = format!("LEASE1|112233445566|android-testdevice|{status}|{leased_until}|0f");
+        let mut msg = Vec::new();
+        msg.extend_from_slice(LEASE_DOMAIN);
+        msg.extend_from_slice(body.as_bytes());
+        let sig_hex = crate::config::encode_hex(&signing.sign(&msg).to_bytes());
+        (body, sig_hex, signing.verifying_key().to_bytes())
+    }
+
+    #[test]
+    fn lease_bearer_accepts_valid_signed_lease() {
+        let now = 1_700_000_000i64;
+        let (body, sig, pubkey) = signed_lease("active", now + 3600);
+        assert_eq!(
+            verify_lease_bearer_with(&body, &sig, now, &pubkey),
+            Some(now + 3600)
+        );
+        // The production entry point pins LICENSE_PUBKEY, so a lease
+        // signed by any other key is rejected there.
+        assert_eq!(verify_lease_bearer(&body, &sig, now), None);
+    }
+
+    #[test]
+    fn lease_bearer_rejects_expired_and_inactive() {
+        let now = 1_700_000_000i64;
+        for leased_until in [now - 1, now] {
+            let (body, sig, pubkey) = signed_lease("active", leased_until);
+            assert_eq!(verify_lease_bearer_with(&body, &sig, now, &pubkey), None);
+        }
+        let (body, sig, pubkey) = signed_lease("suspended", now + 3600);
+        assert_eq!(verify_lease_bearer_with(&body, &sig, now, &pubkey), None);
+    }
+
+    #[test]
+    fn lease_bearer_rejects_tampered_body_and_signature() {
+        let now = 1_700_000_000i64;
+        let (body, sig, pubkey) = signed_lease("active", now + 3600);
+        // Extending the expiry or swapping the device after signing
+        // breaks the signature.
+        let tampered = body.replace(&(now + 3600).to_string(), &(now + 86_400).to_string());
+        assert_eq!(verify_lease_bearer_with(&tampered, &sig, now, &pubkey), None);
+        let tampered = body.replace("android-testdevice", "android-otherdevice");
+        assert_eq!(verify_lease_bearer_with(&tampered, &sig, now, &pubkey), None);
+        // Flipping one signature hex digit.
+        let mut bad_sig = sig.clone();
+        let first = if bad_sig.starts_with('0') { "1" } else { "0" };
+        bad_sig.replace_range(0..1, first);
+        assert_eq!(verify_lease_bearer_with(&body, &bad_sig, now, &pubkey), None);
+        assert_eq!(
+            verify_lease_bearer_with(&body, &"00".repeat(64), now, &pubkey),
+            None
+        );
+    }
+
+    #[test]
+    fn lease_bearer_rejects_missing_and_garbage() {
+        let now = 1_700_000_000i64;
+        let (body, sig, pubkey) = signed_lease("active", now + 3600);
+        for (b, s) in [
+            ("", ""),
+            ("garbage", sig.as_str()),
+            (body.as_str(), ""),
+            (body.as_str(), "not-hex"),
+            ("LEASE1|112233445566|android-testdevice|active", sig.as_str()),
+            (
+                "LEASE1|112233445566|android-testdevice|active|9999999999|0f|extra",
+                sig.as_str(),
+            ),
+            ("LEASE2|112233445566|android-testdevice|active|9999999999|0f", sig.as_str()),
+            ("LEASE1|xyz|android-testdevice|active|9999999999|0f", sig.as_str()),
+            ("LEASE1|112233445566||active|9999999999|0f", sig.as_str()),
+            ("LEASE1|112233445566|android-testdevice|active|soon|0f", sig.as_str()),
+            ("LEASE1|112233445566|android-testdevice|active|9999999999|zz", sig.as_str()),
+        ] {
+            assert_eq!(
+                verify_lease_bearer_with(b, s, now, &pubkey),
+                None,
+                "body={b:?} sig={s:?}"
+            );
+        }
     }
 
     #[test]

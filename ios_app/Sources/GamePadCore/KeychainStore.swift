@@ -19,6 +19,7 @@ public struct TrustedHostRecord: Codable, Equatable, Identifiable, Sendable {
 public enum KeychainStore {
     private static let service = "com.gamepad.remote.ios"
     private static let licenseDefaultsKey = "com.gamepad.license.key.v1"
+    private static let leaseDefaultsKey = "com.gamepad.license.lease.v1"
     private static let highWaterDayKey = "com.gamepad.license.high_water_day.v1"
 
     public static func load(account: String) -> Data? {
@@ -232,5 +233,50 @@ public enum KeychainStore {
             writeLicenseFile(nil, at: resolvedURL)
             defaults.removeObject(forKey: licenseDefaultsKey)
         }
+    }
+
+    // MARK: - Server lease storage
+
+    /// Stores the signed lease (`body + "\n" + sigHex`) in Keychain with
+    /// a UserDefaults mirror, matching the license key layers. Passing
+    /// nil clears both. Callers verify the lease before storing and
+    /// again before presenting it; storage itself does no checking.
+    public static func saveLicenseLease(
+        _ lease: SignedLease?,
+        defaults: UserDefaults = .standard,
+        useKeychain: Bool = true
+    ) {
+        if let lease {
+            let stored = lease.body + "\n" + lease.sigHex
+            if useKeychain, let data = stored.data(using: .utf8) {
+                save(account: "license_lease", data: data)
+            }
+            defaults.set(stored, forKey: leaseDefaultsKey)
+        } else {
+            if useKeychain {
+                delete(account: "license_lease")
+            }
+            defaults.removeObject(forKey: leaseDefaultsKey)
+        }
+    }
+
+    public static func loadLicenseLease(
+        defaults: UserDefaults = .standard,
+        useKeychain: Bool = true
+    ) -> SignedLease? {
+        let candidates: [String?] = [
+            useKeychain
+                ? load(account: "license_lease").flatMap { String(data: $0, encoding: .utf8) }
+                : nil,
+            defaults.string(forKey: leaseDefaultsKey)
+        ]
+        for candidate in candidates {
+            guard let candidate else { continue }
+            let parts = candidate.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            if parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty {
+                return SignedLease(body: parts[0], sigHex: parts[1])
+            }
+        }
+        return nil
     }
 }

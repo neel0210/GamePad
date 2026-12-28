@@ -117,8 +117,24 @@ class MainViewModel @Inject constructor(
 
     fun refreshLicenseHeartbeat() {
         viewModelScope.launch(Dispatchers.IO) {
-            licenseStore.heartbeatAndReverify()
+            heartbeatAndSendEntitlement()
         }
+    }
+
+    /**
+     * Heartbeat, then present the refreshed lease to the connected host.
+     * Sent explicitly because a refresh that only extends the lease may not
+     * change [LicenseState], so the state collector would not fire.
+     */
+    private fun heartbeatAndSendEntitlement() {
+        licenseStore.heartbeatAndReverify()
+        sendEntitlementIfConnected()
+    }
+
+    private fun sendEntitlementIfConnected() {
+        if (connectionState.value != ConnectionState.CONNECTED) return
+        val (lease, sig) = licenseStore.currentLease() ?: return
+        sessionClient.sendEntitlement(lease, sig)
     }
 
     fun deactivateLicense() {
@@ -236,6 +252,9 @@ class MainViewModel @Inject constructor(
     init {
         sessionClient.localAppVersion = appUpdater.currentVersionName()
         sessionClient.isProActive = licenseStore.state.value.isActivated
+        // Method reference captures only the singleton store, so the client
+        // can present the lease at session start without holding the ViewModel.
+        sessionClient.entitlementProvider = licenseStore::currentLease
         sessionClient.onHostDisconnected = { reason ->
             viewModelScope.launch(Dispatchers.Main) {
                 handleRemoteDisconnect(reason)
@@ -286,6 +305,7 @@ class MainViewModel @Inject constructor(
                 }
                 if (connectionState.value == ConnectionState.CONNECTED) {
                     sessionClient.sendVersionInfo()
+                    sendEntitlementIfConnected()
                 }
             }
         }
@@ -297,7 +317,7 @@ class MainViewModel @Inject constructor(
                         isActive && licenseStore.state.value.isActivated
                     }
                     if (licenseStore.state.value.isActivated) {
-                        licenseStore.heartbeatAndReverify()
+                        heartbeatAndSendEntitlement()
                     }
                 }
                 delay(5_000L)
@@ -307,7 +327,7 @@ class MainViewModel @Inject constructor(
             while (isActive) {
                 delay(30_000L)
                 if (licenseStore.state.value.isActivated) {
-                    licenseStore.heartbeatAndReverify()
+                    heartbeatAndSendEntitlement()
                 }
             }
         }

@@ -38,6 +38,9 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     public var onPeerDisconnected: ((String) -> Void)?
     public var onDecryptError: ((String) -> Void)?
     public var onPeerVersion: ((String, String) -> Void)?
+    /// Verified peer lease expiry (unix seconds), or nil when the peer's
+    /// lease was cleared or rejected. Arguments: deviceId, expiry.
+    public var onPeerEntitlement: ((String, Int64?) -> Void)?
     public var onNetworkHealthChanged: ((_ bonjourReady: Bool, _ udpBound: Bool, _ issue: String?) -> Void)?
     public var localAppVersion: String = "0.21"
 
@@ -80,6 +83,8 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         var h2cTxSeq: UInt64 = 0
         var lastPeerAddrData: Data?
         var isPro: Bool = false
+        /// Expiry of the verified lease backing `isPro` (unix seconds).
+        var proExpiresAtUnix: Int64 = 0
     }
 
     private var localProActive: Bool = false
@@ -91,24 +96,42 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     }
 
     /// Effective simultaneous player limit under `stateLock` (Free: P1, Pro: P1-P4).
+    /// A peer counts only while its verified lease is unexpired.
     private func activeMaxPlayersLocked() -> Int {
-        let anyPro = localProActive || sessions.values.contains(where: \.isPro)
+        let now = Int64(Date().timeIntervalSince1970)
+        let anyPro = localProActive || sessions.values.contains {
+            $0.isPro && now <= $0.proExpiresAtUnix
+        }
         return PlayerSlots.maxPlayers(isPro: anyPro)
     }
 
-    private static func isProVersionTag(_ raw: String) -> Bool {
-        let parts = raw.split(separator: "|", maxSplits: 1)
-        return parts.count > 1 && parts[1].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "pro"
-    }
-
-    private func updateSessionProStatus(deviceId: String, rawVersion: String) {
-        let pro = Self.isProVersionTag(rawVersion)
+    /// Handles an entitlement message (`leaseBody + "\n" + sigHex`, or
+    /// empty to clear). The version-info tag is not consulted: peer
+    /// status comes only from a verified, unexpired lease. An invalid
+    /// or oversized payload clears any prior lease for the session.
+    private func handleEntitlement(deviceId: String, payload: Data) {
+        var expiry: Int64?
+        if !payload.isEmpty,
+           payload.count <= ProtocolConstants.maxEntitlementPayloadBytes,
+           let text = String(data: payload, encoding: .utf8) {
+            let parts = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            if parts.count == 2,
+               let claims = LicenseVerifier.verifyLeaseBearer(leaseBody: parts[0], leaseSigHex: parts[1]) {
+                expiry = claims.leasedUntilUnix
+            }
+        }
         stateLock.lock()
+        var sessionExists = false
         if var sess = sessions[deviceId] {
-            sess.isPro = pro
+            sessionExists = true
+            sess.isPro = expiry != nil
+            sess.proExpiresAtUnix = expiry ?? 0
             sessions[deviceId] = sess
         }
         stateLock.unlock()
+        // A lease for a session that has already been dropped must not
+        // resurrect peer status in the controller.
+        onPeerEntitlement?(deviceId, sessionExists ? expiry : nil)
     }
     /// Live sessions keyed by deviceId (Phase 4 multi-controller).
     private var sessions: [String: Session] = [:]
@@ -548,13 +571,14 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         } else if hdr.channel == .control && hdr.msgType == ControlMsg.versionInfo && !payload.isEmpty && payload.count <= 32 {
             if let peerVer = String(data: payload, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                !peerVer.isEmpty {
-                updateSessionProStatus(deviceId: deviceId, rawVersion: peerVer)
                 onPeerVersion?(peerVer, deviceId)
             }
             if let replyPayload = localAppVersion.data(using: .utf8), !replyPayload.isEmpty {
                 let ts = (DispatchTime.now().uptimeNanoseconds - startTimeNs) / 1000
                 sendEncryptedTcpControl(conn: conn, msgType: ControlMsg.versionInfo, payload: replyPayload, ts: ts, key: kOut, deviceId: deviceId)
             }
+        } else if hdr.channel == .control && hdr.msgType == ControlMsg.entitlement {
+            handleEntitlement(deviceId: deviceId, payload: payload)
         } else if hdr.channel == .control && hdr.msgType == ControlMsg.clockSyncPing && payload.count >= 8 {
             onClockPing?(peerIp, 0, deviceId)
             let t1: UInt64 = payload.readBigEndian(at: 0)
@@ -1070,7 +1094,10 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                 // Capacity re-check under the same lock as activation:
                 // concurrent pairings must not both take the last slot.
                 let maxAllowedCommit = self.activeMaxPlayersLocked()
-                let existingPro = self.sessions[devIdHex]?.isPro ?? false
+                let existingSession = self.sessions[devIdHex]
+                let existingPro = (existingSession?.isPro ?? false)
+                    && Int64(Date().timeIntervalSince1970) <= (existingSession?.proExpiresAtUnix ?? 0)
+                let existingProExpiry = existingPro ? (existingSession?.proExpiresAtUnix ?? 0) : 0
                 guard let slot = PlayerSlots.slotForConnect(
                     existingSlot: self.sessions[devIdHex]?.slot,
                     occupied: self.sessions.values.map(\.slot),
@@ -1093,7 +1120,8 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                     slot: slot,
                     kc2h: kC2H,
                     kh2c: kH2C,
-                    isPro: existingPro
+                    isPro: existingPro,
+                    proExpiresAtUnix: existingProExpiry
                 )
                 self.stateLock.unlock()
 
@@ -1203,7 +1231,10 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                 // Full host: only a device already holding a slot may
                 // re-authenticate (replaces its own session).
                 let maxAllowedReconnect = self.activeMaxPlayersLocked()
-                let existingPro = self.sessions[devIdHex]?.isPro ?? false
+                let existingSession = self.sessions[devIdHex]
+                let existingPro = (existingSession?.isPro ?? false)
+                    && Int64(Date().timeIntervalSince1970) <= (existingSession?.proExpiresAtUnix ?? 0)
+                let existingProExpiry = existingPro ? (existingSession?.proExpiresAtUnix ?? 0) : 0
                 guard let slot = PlayerSlots.slotForConnect(
                     existingSlot: self.sessions[devIdHex]?.slot,
                     occupied: self.sessions.values.map(\.slot),
@@ -1224,7 +1255,8 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                     slot: slot,
                     kc2h: kC2H,
                     kh2c: kH2C,
-                    isPro: existingPro
+                    isPro: existingPro,
+                    proExpiresAtUnix: existingProExpiry
                 )
                 let hId = self.hostId
                 self.stateLock.unlock()
@@ -1458,13 +1490,14 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
             } else if hdr.channel == .control && hdr.msgType == ControlMsg.versionInfo && !payload.isEmpty && payload.count <= 32 {
                 if let peerVer = String(data: payload, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !peerVer.isEmpty {
-                    updateSessionProStatus(deviceId: deviceId, rawVersion: peerVer)
                     onPeerVersion?(peerVer, deviceId)
                 }
                 if let replyPayload = localAppVersion.data(using: .utf8), !replyPayload.isEmpty {
                     let ts = (DispatchTime.now().uptimeNanoseconds - startTimeNs) / 1000
                     sendEncryptedUdpControl(msgType: ControlMsg.versionInfo, payload: replyPayload, ts: ts, to: &srcAddr, len: srcLen, fd: fd, key: kOut, deviceId: deviceId)
                 }
+            } else if hdr.channel == .control && hdr.msgType == ControlMsg.entitlement {
+                handleEntitlement(deviceId: deviceId, payload: payload)
             } else if hdr.channel == .control && hdr.msgType == ControlMsg.clockSyncPing && payload.count >= 8 {
                 onClockPing?(peerIp, peerPort, deviceId)
                 let t1: UInt64 = payload.readBigEndian(at: 0)

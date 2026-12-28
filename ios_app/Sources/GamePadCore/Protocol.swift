@@ -14,6 +14,9 @@ public enum ProtocolConstants {
 
     public static let authModePin: UInt8 = 0x00
     public static let authModeQrSecret: UInt8 = 0x01
+
+    /// Cap for the entitlement payload (`leaseBody + "\n" + sigHex`).
+    public static let maxEntitlementPayloadBytes = 512
 }
 
 public enum Channel: UInt8, Sendable {
@@ -36,6 +39,9 @@ public enum ControlMsg {
     public static let disconnect: UInt8 = 0x0C
     public static let clipboardSync: UInt8 = 0x0E
     public static let versionInfo: UInt8 = 0x0F
+    /// Signed lease presentation; encrypted channel only. Payload is
+    /// `leaseBody + "\n" + sigHex`, or empty to clear a prior lease.
+    public static let entitlement: UInt8 = 0x10
 }
 
 public enum InputMsg {

@@ -25,9 +25,9 @@ use crate::vigem::VirtualPads;
 use crate::protocol::{
     GamepadState, PacketHeader, ReplayWindow, CH_CONTROL, CH_INPUT, FLAG_ENCRYPTED, HEADER_SIZE,
     INPUT_GAMEPAD_STATE, INPUT_MOUSE_EVENT, MSG_CLIPBOARD_SYNC, MSG_CLOCK_SYNC_PING,
-    MSG_CLOCK_SYNC_PONG, MSG_DISCONNECT, MSG_PAIR_CHALLENGE, MSG_PAIR_REQUEST, MSG_PAIR_RESULT,
-    MSG_PAIR_VERIFY, MSG_SESSION_CHALLENGE, MSG_SESSION_FINISH, MSG_SESSION_HELLO,
-    MSG_VERSION_INFO,
+    MSG_CLOCK_SYNC_PONG, MSG_DISCONNECT, MSG_ENTITLEMENT, MSG_PAIR_CHALLENGE, MSG_PAIR_REQUEST,
+    MSG_PAIR_RESULT, MSG_PAIR_VERIFY, MSG_SESSION_CHALLENGE, MSG_SESSION_FINISH,
+    MSG_SESSION_HELLO, MSG_VERSION_INFO,
 };
 
 const PAIRING_TTL_SECS: u64 = 300;
@@ -37,6 +37,7 @@ const PAIR_LOCKOUT_SECS: u64 = 30;
 // 4 player tunnels + pairing/reauth handshakes in flight.
 const MAX_CONCURRENT_TCP: usize = 8;
 const MAX_CLIPBOARD_BYTES: usize = 4096;
+const MAX_ENTITLEMENT_BYTES: usize = 512;
 const MAX_DIAGNOSTICS_BYTES: usize = 64 * 1024;
 
 pub use crate::wired::{probe_adb_usb_bridge, UsbBridgeReport, UsbStatus};
@@ -61,7 +62,11 @@ pub struct ActiveSession {
     pub transport: Transport,
     pub keymap_profile: KeymapProfile,
     pub peer_version: Option<String>,
+    /// Set only from a verified signed entitlement lease
+    /// (MSG_ENTITLEMENT); counts only while `peer_pro_expires`
+    /// is in the future.
     pub peer_is_pro: bool,
+    pub peer_pro_expires: Option<i64>,
     pub k_c2h: Zeroizing<[u8; 32]>,
     pub k_h2c: Zeroizing<[u8; 32]>,
     pub h2c_tx_seq: u64,
@@ -74,6 +79,13 @@ pub struct ActiveSession {
     pub last_gamepad: GamepadState,
     pub clock: ClockTracker,
     pub last_ping_at: Option<Instant>,
+}
+
+impl ActiveSession {
+    /// Entitlement counts only until the verified lease expires.
+    pub fn peer_pro_active_at(&self, now_unix: i64) -> bool {
+        self.peer_is_pro && self.peer_pro_expires.is_some_and(|exp| exp > now_unix)
+    }
 }
 
 /// UI/diagnostics view of one connected device.
@@ -428,7 +440,10 @@ impl SharedHostState {
     }
 
     pub fn any_peer_pro(&self) -> bool {
-        self.sessions.values().any(|s| s.peer_is_pro)
+        let now_unix = crate::license::current_epoch_secs() as i64;
+        self.sessions
+            .values()
+            .any(|s| s.peer_pro_active_at(now_unix))
     }
 
     /// Effective player limit (Free: P1 only, Pro: P1-P4).
@@ -1078,6 +1093,18 @@ fn handle_tcp_usb_tunnel(
     }
 }
 
+/// Parse an MSG_ENTITLEMENT payload (`lease body + "\n" + sig hex`,
+/// at most [`MAX_ENTITLEMENT_BYTES`] bytes) and verify the lease.
+/// Returns the lease expiry when the proof is valid and unexpired.
+fn parse_entitlement_payload(payload: &[u8], now_unix: i64) -> Option<i64> {
+    if payload.is_empty() || payload.len() > MAX_ENTITLEMENT_BYTES {
+        return None;
+    }
+    let text = std::str::from_utf8(payload).ok()?;
+    let (lease_body, sig_hex) = text.split_once('\n')?;
+    crate::license::verify_lease_bearer(lease_body, sig_hex, now_unix)
+}
+
 /// Authenticate and route one encrypted packet from any transport.
 /// The sending phone is identified by trial decryption against the
 /// session map (peer-IP match tried first; at most MAX_PLAYERS
@@ -1252,15 +1279,19 @@ fn process_encrypted_packet<F: FnMut(&[u8])>(
         if let Ok(ver_str) = std::str::from_utf8(&payload) {
             let clean = ver_str.trim().to_string();
             if !clean.is_empty() {
-                let (ver_clean, is_pro) = match clean.split_once('|') {
-                    Some((v, tag)) => (v.trim().to_string(), tag.trim().eq_ignore_ascii_case("pro")),
-                    None => (clean, false),
+                // Version only. Any suffix after '|' is ignored:
+                // entitlement is established separately by a verified
+                // signed lease (MSG_ENTITLEMENT), never by a
+                // client-sent tag, and this handler neither grants
+                // nor clears it.
+                let ver_clean = match clean.split_once('|') {
+                    Some((v, _suffix)) => v.trim().to_string(),
+                    None => clean,
                 };
                 let reply = {
                     let mut st = lock_shared(shared);
                     let res = st.sessions.get_mut(&device_id).map(|sess| {
                         sess.peer_version = Some(ver_clean);
-                        sess.peer_is_pro = is_pro;
                         sess.h2c_tx_seq = sess.h2c_tx_seq.wrapping_add(1);
                         (sess.h2c_tx_seq, *sess.k_h2c)
                     });
@@ -1289,6 +1320,28 @@ fn process_encrypted_packet<F: FnMut(&[u8])>(
                 }
             }
         }
+    } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_ENTITLEMENT {
+        // Signed lease proof over the encrypted channel. A valid,
+        // unexpired lease grants entitlement until its expiry; an
+        // empty, oversized or unverifiable payload clears any
+        // previously granted entitlement for this session.
+        let now_unix = crate::license::current_epoch_secs() as i64;
+        let verified_until = parse_entitlement_payload(&payload, now_unix);
+        let mut st = lock_shared(shared);
+        if let Some(sess) = st.sessions.get_mut(&device_id) {
+            match verified_until {
+                Some(expires) => {
+                    sess.peer_is_pro = true;
+                    sess.peer_pro_expires = Some(expires);
+                }
+                None => {
+                    sess.peer_is_pro = false;
+                    sess.peer_pro_expires = None;
+                }
+            }
+        }
+        st.record_packet(&device_id, addr, len);
+        st.notify_ui();
     } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_CLOCK_SYNC_PING && payload.len() >= 8 {
         let t1 = u64::from_be_bytes([
             payload[0], payload[1], payload[2], payload[3], payload[4], payload[5], payload[6],
@@ -1656,7 +1709,14 @@ fn activate_session_Locked(
     // Re-auth keeps the player's chosen keymap; a new player starts on
     // the host's selected profile.
     let keymap_profile = existing.map(|s| s.keymap_profile).unwrap_or(st.keymap_profile);
-    let existing_pro = existing.map(|s| s.peer_is_pro).unwrap_or(false);
+    // Re-auth carries entitlement over only while the verified lease
+    // behind it is still unexpired; past expiry the peer must present
+    // a fresh lease proof.
+    let now_unix = crate::license::current_epoch_secs() as i64;
+    let (existing_pro, existing_pro_expires) = match existing {
+        Some(sess) if sess.peer_pro_active_at(now_unix) => (true, sess.peer_pro_expires),
+        _ => (false, None),
+    };
     if existing.is_some() {
         st.release_player_output(slot);
     }
@@ -1671,6 +1731,7 @@ fn activate_session_Locked(
             keymap_profile,
             peer_version: None,
             peer_is_pro: existing_pro,
+            peer_pro_expires: existing_pro_expires,
             k_c2h,
             k_h2c,
             h2c_tx_seq: 0,
@@ -1919,6 +1980,45 @@ mod tests {
         )
     }
 
+    fn grant_pro(st: &mut SharedHostState, device_id: &str, expires_unix: i64) {
+        let sess = st.sessions.get_mut(device_id).unwrap();
+        sess.peer_is_pro = true;
+        sess.peer_pro_expires = Some(expires_unix);
+    }
+
+    fn future_unix() -> i64 {
+        crate::license::current_epoch_secs() as i64 + 3600
+    }
+
+    /// Send one encrypted control packet as the test session
+    /// (k_c2h = [9; 32], see test_session) through the real router.
+    fn send_control(
+        shared: &Arc<Mutex<SharedHostState>>,
+        seq: u64,
+        msg_type: u8,
+        payload: &[u8],
+    ) {
+        let hdr = PacketHeader {
+            channel: CH_CONTROL,
+            msg_type,
+            flags: FLAG_ENCRYPTED,
+            sequence: seq,
+            timestamp_us: 0,
+            payload_len: payload.len() as u16,
+        }
+        .encode();
+        let nonce = build_nonce(DIR_CLIENT_TO_HOST, seq);
+        let ct = encrypt(&[9u8; 32], &nonce, payload, &hdr).unwrap();
+        let mut wire = Vec::with_capacity(hdr.len() + ct.len());
+        wire.extend_from_slice(&hdr);
+        wire.extend_from_slice(&ct);
+        let addr: SocketAddr = "10.0.0.5:47890".parse().unwrap();
+        let (keep_going, device_id) =
+            process_encrypted_packet(&wire, addr, Transport::Udp, shared, |_| {});
+        assert!(keep_going);
+        assert_eq!(device_id.as_deref(), Some("a"));
+    }
+
     #[test]
     fn disconnect_and_revoke_clear_session_keys() {
         let mut st = SharedHostState::new(47890);
@@ -1948,12 +2048,81 @@ mod tests {
         assert_eq!(st.effective_max_players(), crate::sessions::FREE_MAX_PLAYERS);
         assert_eq!(test_session(&mut st, "a", "A"), 1);
         assert_eq!(st.effective_max_players(), 1);
-        // Activating Pro on P1 unlocks P1-P4 multiplayer
-        st.sessions.get_mut("a").unwrap().peer_is_pro = true;
+        // A verified, unexpired lease on P1 unlocks P1-P4 multiplayer
+        grant_pro(&mut st, "a", future_unix());
         assert_eq!(st.effective_max_players(), crate::sessions::MAX_PLAYERS);
-        // Re-auth of P1 preserves peer_is_pro
+        // Re-auth of P1 preserves entitlement while the lease is valid
         assert_eq!(test_session(&mut st, "a", "A"), 1);
         assert_eq!(st.effective_max_players(), crate::sessions::MAX_PLAYERS);
+        // Once the lease expiry passes it no longer counts, and
+        // re-auth does not carry it over.
+        grant_pro(&mut st, "a", 1);
+        assert!(!st.any_peer_pro());
+        assert_eq!(st.effective_max_players(), 1);
+        assert_eq!(test_session(&mut st, "a", "A"), 1);
+        assert!(!st.sessions["a"].peer_is_pro);
+        assert_eq!(st.sessions["a"].peer_pro_expires, None);
+        assert_eq!(st.effective_max_players(), 1);
+    }
+
+    #[test]
+    fn version_info_tag_alone_does_not_grant_entitlement() {
+        let shared = Arc::new(Mutex::new(SharedHostState::new(47890)));
+        {
+            let mut st = lock_shared(&shared);
+            assert_eq!(test_session(&mut st, "a", "A"), 1);
+        }
+        send_control(&shared, 1, MSG_VERSION_INFO, b"0.91|pro");
+        {
+            let st = lock_shared(&shared);
+            assert_eq!(st.sessions["a"].peer_version.as_deref(), Some("0.91"));
+            assert!(!st.sessions["a"].peer_is_pro);
+            assert_eq!(st.sessions["a"].peer_pro_expires, None);
+            assert!(!st.any_peer_pro());
+            assert_eq!(st.effective_max_players(), 1);
+        }
+        // Version info also does not clear a verified entitlement.
+        {
+            let mut st = lock_shared(&shared);
+            grant_pro(&mut st, "a", future_unix());
+        }
+        send_control(&shared, 2, MSG_VERSION_INFO, b"0.91");
+        let st = lock_shared(&shared);
+        assert!(st.any_peer_pro());
+        assert_eq!(st.effective_max_players(), crate::sessions::MAX_PLAYERS);
+    }
+
+    #[test]
+    fn invalid_entitlement_payload_does_not_grant_and_clears() {
+        let shared = Arc::new(Mutex::new(SharedHostState::new(47890)));
+        {
+            let mut st = lock_shared(&shared);
+            assert_eq!(test_session(&mut st, "a", "A"), 1);
+            grant_pro(&mut st, "a", future_unix());
+            assert!(st.any_peer_pro());
+        }
+        // Well-formed shape, but the signature does not verify
+        // against the compiled-in key (here: an expired lease with a
+        // zero signature; validly signed expired leases are covered
+        // in license::tests).
+        let expired = format!(
+            "LEASE1|112233445566|android-testdevice|active|1|0f\n{}",
+            "00".repeat(64)
+        );
+        send_control(&shared, 1, MSG_ENTITLEMENT, expired.as_bytes());
+        {
+            let st = lock_shared(&shared);
+            assert!(!st.sessions["a"].peer_is_pro);
+            assert_eq!(st.sessions["a"].peer_pro_expires, None);
+            assert_eq!(st.effective_max_players(), 1);
+        }
+        // Empty and oversized payloads likewise grant nothing.
+        send_control(&shared, 2, MSG_ENTITLEMENT, b"");
+        send_control(&shared, 3, MSG_ENTITLEMENT, &vec![b'x'; MAX_ENTITLEMENT_BYTES + 1]);
+        send_control(&shared, 4, MSG_ENTITLEMENT, b"pro");
+        let st = lock_shared(&shared);
+        assert!(!st.any_peer_pro());
+        assert_eq!(st.effective_max_players(), 1);
     }
 
     #[test]
@@ -1961,7 +2130,7 @@ mod tests {
         let mut st = SharedHostState::new(47890);
         assert_eq!(test_session(&mut st, "a", "A"), 1);
         // Enable Pro on P1 so P2-P4 multiplayer slots are unlocked
-        st.sessions.get_mut("a").unwrap().peer_is_pro = true;
+        grant_pro(&mut st, "a", future_unix());
         assert_eq!(test_session(&mut st, "b", "B"), 2);
         assert_eq!(test_session(&mut st, "c", "C"), 3);
         assert_eq!(test_session(&mut st, "d", "D"), 4);

@@ -18,6 +18,9 @@ object ProtocolConstants {
 
     const val AUTH_MODE_PIN: Byte = 0x00
     const val AUTH_MODE_QR_SECRET: Byte = 0x01
+
+    /** Maximum ENTITLEMENT payload size in bytes. */
+    const val MAX_ENTITLEMENT_PAYLOAD_BYTES = 512
 }
 
 enum class Channel(val id: Byte) {
@@ -44,6 +47,7 @@ object ControlMsg {
     const val DISCONNECT: Byte = 0x0C
     const val CLIPBOARD_SYNC: Byte = 0x0E
     const val VERSION_INFO: Byte = 0x0F
+    const val ENTITLEMENT: Byte = 0x10
 }
 
 object InputMsg {

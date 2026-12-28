@@ -1,4 +1,5 @@
 #if os(macOS)
+import CryptoKit
 import XCTest
 @testable import GamePadHost
 
@@ -114,6 +115,36 @@ final class LicenseVerifierTests: XCTestCase {
         )
         store4.loadAndVerifyLocal(nowDay: 260)
         XCTAssertFalse(store4.isActivated)
+    }
+
+    func testLeaseBearerValidAndRejectsTamperedOrExpired() throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let pub = [UInt8](key.publicKey.rawRepresentation)
+        let now: Int64 = 1_800_000_000
+        func sign(_ body: String) throws -> String {
+            var msg = Data("GAMEPAD-PRO-LEASE-V1\u{00}".utf8)
+            msg.append(Data(body.utf8))
+            return try key.signature(for: msg).map { String(format: "%02x", $0) }.joined()
+        }
+        let body = "LEASE1|112233445566|ios-abcdef|active|\(now + 1800)|0f"
+        let sig = try sign(body)
+        let claims = LicenseVerifier.verifyLeaseBearer(
+            leaseBody: body, leaseSigHex: sig, nowEpochSecs: now, pubKeyBytes: pub
+        )
+        XCTAssertEqual(claims?.licenseIdHex, "112233445566")
+        XCTAssertEqual(claims?.deviceId, "ios-abcdef")
+        XCTAssertEqual(claims?.leasedUntilUnix, now + 1800)
+        XCTAssertEqual(claims?.flags, 0x0f)
+
+        XCTAssertNil(LicenseVerifier.verifyLeaseBearer(
+            leaseBody: "LEASE1|112233445566|ios-abcdef|active|\(now + 999_999)|0f",
+            leaseSigHex: sig, nowEpochSecs: now, pubKeyBytes: pub
+        ))
+        let expiredBody = "LEASE1|112233445566|ios-abcdef|active|\(now - 1)|0f"
+        XCTAssertNil(LicenseVerifier.verifyLeaseBearer(
+            leaseBody: expiredBody, leaseSigHex: try sign(expiredBody),
+            nowEpochSecs: now, pubKeyBytes: pub
+        ))
     }
 }
 #endif

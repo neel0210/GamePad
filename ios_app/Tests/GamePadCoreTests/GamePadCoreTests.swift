@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import GamePadCore
 
@@ -248,5 +249,113 @@ final class GamePadCoreTests: XCTestCase {
             localSha: "abcdef1"
         )
         XCTAssertNil(upToDate)
+    }
+
+    // MARK: - Lease verification
+
+    private func signedLease(
+        body: String,
+        key: Curve25519.Signing.PrivateKey
+    ) throws -> (body: String, sigHex: String, pubKeyHex: String) {
+        var msg = Data("GAMEPAD-PRO-LEASE-V1\u{00}".utf8)
+        msg.append(Data(body.utf8))
+        let sig = try key.signature(for: msg)
+        return (body, sig.hexEncodedString(), key.publicKey.rawRepresentation.hexEncodedString())
+    }
+
+    func testLeaseBearerValidClaims() throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let now: Int64 = 1_800_000_000
+        let lease = try signedLease(
+            body: "LEASE1|112233445566|ios-abcdef|active|\(now + 1800)|0f",
+            key: key
+        )
+        let claims = LicenseVerifier.verifyLeaseBearer(
+            leaseBody: lease.body,
+            leaseSigHex: lease.sigHex,
+            nowEpochSecs: now,
+            pubKeyHex: lease.pubKeyHex
+        )
+        XCTAssertEqual(claims?.licenseIdHex, "112233445566")
+        XCTAssertEqual(claims?.deviceId, "ios-abcdef")
+        XCTAssertEqual(claims?.leasedUntilUnix, now + 1800)
+        XCTAssertEqual(claims?.flags, 0x0f)
+
+        XCTAssertTrue(LicenseVerifier.verifyLease(
+            leaseBody: lease.body,
+            leaseSigHex: lease.sigHex,
+            expectedLicenseId: "112233445566",
+            expectedDeviceId: "ios-abcdef",
+            nowEpochSecs: now,
+            pubKeyHex: lease.pubKeyHex
+        ))
+        XCTAssertFalse(LicenseVerifier.verifyLease(
+            leaseBody: lease.body,
+            leaseSigHex: lease.sigHex,
+            expectedLicenseId: "112233445566",
+            expectedDeviceId: "ios-other",
+            nowEpochSecs: now,
+            pubKeyHex: lease.pubKeyHex
+        ))
+    }
+
+    func testLeaseBearerRejectsTamperedExpiredAndInactive() throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let now: Int64 = 1_800_000_000
+
+        let valid = try signedLease(
+            body: "LEASE1|112233445566|ios-abcdef|active|\(now + 1800)|0f",
+            key: key
+        )
+        // Tampered expiry no longer matches the signature.
+        XCTAssertNil(LicenseVerifier.verifyLeaseBearer(
+            leaseBody: "LEASE1|112233445566|ios-abcdef|active|\(now + 999_999)|0f",
+            leaseSigHex: valid.sigHex,
+            nowEpochSecs: now,
+            pubKeyHex: valid.pubKeyHex
+        ))
+        // Signature from a different key.
+        let other = try signedLease(body: valid.body, key: Curve25519.Signing.PrivateKey())
+        XCTAssertNil(LicenseVerifier.verifyLeaseBearer(
+            leaseBody: valid.body,
+            leaseSigHex: other.sigHex,
+            nowEpochSecs: now,
+            pubKeyHex: valid.pubKeyHex
+        ))
+
+        let expired = try signedLease(
+            body: "LEASE1|112233445566|ios-abcdef|active|\(now - 1)|0f",
+            key: key
+        )
+        XCTAssertNil(LicenseVerifier.verifyLeaseBearer(
+            leaseBody: expired.body,
+            leaseSigHex: expired.sigHex,
+            nowEpochSecs: now,
+            pubKeyHex: expired.pubKeyHex
+        ))
+
+        let suspended = try signedLease(
+            body: "LEASE1|112233445566|ios-abcdef|suspended|\(now + 1800)|0f",
+            key: key
+        )
+        XCTAssertNil(LicenseVerifier.verifyLeaseBearer(
+            leaseBody: suspended.body,
+            leaseSigHex: suspended.sigHex,
+            nowEpochSecs: now,
+            pubKeyHex: suspended.pubKeyHex
+        ))
+
+        XCTAssertNil(LicenseVerifier.verifyLeaseBearer(
+            leaseBody: "LEASE1|112233445566|ios-abcdef|active|\(now + 1800)",
+            leaseSigHex: valid.sigHex,
+            nowEpochSecs: now,
+            pubKeyHex: valid.pubKeyHex
+        ))
+        XCTAssertNil(LicenseVerifier.verifyLeaseBearer(
+            leaseBody: valid.body,
+            leaseSigHex: "zz",
+            nowEpochSecs: now,
+            pubKeyHex: valid.pubKeyHex
+        ))
     }
 }

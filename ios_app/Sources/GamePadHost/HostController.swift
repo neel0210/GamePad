@@ -49,9 +49,18 @@ public final class HostController: ObservableObject {
     }
     @Published public private(set) var isLocalPro: Bool = false
     @Published public private(set) var isPeerPro: Bool = false
-    private var peerProByDevice: [String: Bool] = [:]
+    /// Verified peer lease expiry (unix seconds) by pairing device id.
+    private var peerProExpiryByDevice: [String: Int64] = [:]
 
-    public var isProUnlocked: Bool { isLocalPro || isPeerPro }
+    /// Peer status counts only while a verified lease is unexpired;
+    /// checked at read time so an expired lease never unlocks, even
+    /// before the periodic prune updates `isPeerPro`.
+    private var peerProActiveNow: Bool {
+        let now = Int64(Date().timeIntervalSince1970)
+        return peerProExpiryByDevice.values.contains { now <= $0 }
+    }
+
+    public var isProUnlocked: Bool { isLocalPro || peerProActiveNow }
 
     /// Effective simultaneous player limit (Free: P1 only, Pro: P1–P4).
     public var maxAllowedPlayers: Int {
@@ -246,8 +255,20 @@ public final class HostController: ObservableObject {
         }
     }
 
+    /// Prunes expired peer leases and republishes `isPeerPro`.
+    /// Call on the main queue (it mutates published state).
+    private func refreshPeerProState() {
+        let now = Int64(Date().timeIntervalSince1970)
+        peerProExpiryByDevice = peerProExpiryByDevice.filter { now <= $0.value }
+        let anyPro = !peerProExpiryByDevice.isEmpty
+        if isPeerPro != anyPro {
+            isPeerPro = anyPro
+        }
+        syncProState()
+    }
+
     private func syncProState() {
-        let unlocked = isLocalPro || isPeerPro
+        let unlocked = isLocalPro || peerProActiveNow
         HostTheme.peerProActive = unlocked
         advertiser.setLocalPro(isLocalPro)
         if !unlocked && selectedTheme.isAccent {
@@ -499,17 +520,24 @@ public final class HostController: ObservableObject {
         advertiser.onNetworkHealthChanged = { [weak self] bonjourReady, udpBound, issue in
             self?.permissions.updateNetworkHealth(bonjourReady: bonjourReady, udpBound: udpBound, issue: issue)
         }
-        advertiser.onPeerVersion = { [weak self] rawRemote, deviceId in
+        advertiser.onPeerEntitlement = { [weak self] deviceId, expiry in
             guard let self else { return }
+            DispatchQueue.main.async {
+                if let expiry {
+                    self.peerProExpiryByDevice[deviceId] = expiry
+                } else {
+                    self.peerProExpiryByDevice.removeValue(forKey: deviceId)
+                }
+                self.refreshPeerProState()
+            }
+        }
+        advertiser.onPeerVersion = { [weak self] rawRemote, _ in
+            guard let self else { return }
+            // A trailing "|pro" tag may still arrive from older clients;
+            // it is stripped for the version comparison and otherwise
+            // ignored. Peer status comes from the entitlement lease.
             let parts = rawRemote.split(separator: "|", maxSplits: 1).map(String.init)
             let remoteVer = parts.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? rawRemote
-            let peerPro = parts.count > 1 && parts[1].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "pro"
-            DispatchQueue.main.async {
-                self.peerProByDevice[deviceId] = peerPro
-                let anyPro = self.peerProByDevice.values.contains(true)
-                self.isPeerPro = anyPro
-                self.syncProState()
-            }
             let hostVer = self.updater.currentVersion
             guard let cmp = AppUpdater.compareVersions(hostVer, remoteVer) else { return }
             DispatchQueue.main.async {
@@ -677,10 +705,8 @@ public final class HostController: ObservableObject {
                 HostLogger.shared.log(reason)
             }
             self.connectedDevices.removeAll { $0.deviceId == id }
-            self.peerProByDevice.removeValue(forKey: id)
-            let remainingPro = self.peerProByDevice.values.contains(true)
-            self.isPeerPro = remainingPro
-            self.syncProState()
+            self.peerProExpiryByDevice.removeValue(forKey: id)
+            self.refreshPeerProState()
             self.syncPrimaryMirror()
             if self.connectedDevices.isEmpty {
                 self.statsLock.lock()
@@ -705,9 +731,8 @@ public final class HostController: ObservableObject {
                 self.lastMouseDy = 0
                 self.lastMouseAt = nil
                 self.peerVersionNotice = nil
-                self.peerProByDevice.removeAll()
-                self.isPeerPro = false
-                self.syncProState()
+                self.peerProExpiryByDevice.removeAll()
+                self.refreshPeerProState()
                 self.timedOutLogged = false
                 self.unpairedWarned = false
             }
@@ -748,9 +773,8 @@ public final class HostController: ObservableObject {
             self.lastMouseDy = 0
             self.lastMouseAt = nil
             self.peerVersionNotice = nil
-            self.peerProByDevice.removeAll()
-            self.isPeerPro = false
-            self.syncProState()
+            self.peerProExpiryByDevice.removeAll()
+            self.refreshPeerProState()
             self.timedOutLogged = false
             self.unpairedWarned = false
         }
@@ -784,9 +808,8 @@ public final class HostController: ObservableObject {
             self.lastButtons = 0
             self.lastGamepad = GamepadState()
             self.peerVersionNotice = nil
-            self.peerProByDevice.removeAll()
-            self.isPeerPro = false
-            self.syncProState()
+            self.peerProExpiryByDevice.removeAll()
+            self.refreshPeerProState()
             self.timedOutLogged = false
             self.unpairedWarned = false
         }
@@ -797,6 +820,7 @@ public final class HostController: ObservableObject {
     private func startHealthTimer() {
         let timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let self else { return }
+            self.refreshPeerProState()
             self.statsLock.lock()
             let totalPackets = self.livePacketCount
             let latestPacketAt = self.liveLastPacketAt

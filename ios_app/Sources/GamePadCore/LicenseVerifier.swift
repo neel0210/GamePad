@@ -17,9 +17,38 @@ public enum LicenseResult: Equatable, Sendable {
     case invalid(reason: String)
 }
 
+/// Fields of a verified server lease:
+/// `LEASE1|<license_id_hex>|<device_id>|<status>|<leased_until_unix>|<flags_hex>`.
+/// Only `active`, unexpired leases produce claims.
+public struct LeaseClaims: Equatable, Sendable {
+    public let licenseIdHex: String
+    public let deviceId: String
+    public let leasedUntilUnix: Int64
+    public let flags: Int
+
+    public init(licenseIdHex: String, deviceId: String, leasedUntilUnix: Int64, flags: Int) {
+        self.licenseIdHex = licenseIdHex
+        self.deviceId = deviceId
+        self.leasedUntilUnix = leasedUntilUnix
+        self.flags = flags
+    }
+}
+
+/// A lease body plus its hex Ed25519 signature, as issued by the server.
+public struct SignedLease: Equatable, Sendable {
+    public let body: String
+    public let sigHex: String
+
+    public init(body: String, sigHex: String) {
+        self.body = body
+        self.sigHex = sigHex
+    }
+}
+
 /// Offline Ed25519 GPP1 license key verifier matching Windows, macOS, and Android.
 public enum LicenseVerifier {
     private static let domain = Data("GAMEPAD-PRO-LIC-V1\u{00}".utf8)
+    private static let leaseDomain = Data("GAMEPAD-PRO-LEASE-V1\u{00}".utf8)
     public static let licenseVersion = 0x01
     private static let payloadLen = 12
     private static let sigLen = 64
@@ -121,6 +150,81 @@ public enum LicenseVerifier {
             ),
             rawKey: upper
         )
+    }
+
+    /// Verifies a server lease as a bearer token: signature, `active`
+    /// status, and expiry are checked, and the license/device ids are
+    /// taken from the signed body itself. A host receiving a lease from a
+    /// peer has no expected ids to compare against — the peer's pairing
+    /// device id is a different identifier from the lease device id — so
+    /// possession of a valid, unexpired lease is the credential. The
+    /// short server-side TTL (refreshed by heartbeat) bounds how long a
+    /// copied lease stays usable and how quickly revocation takes effect.
+    public static func verifyLeaseBearer(
+        leaseBody: String,
+        leaseSigHex: String,
+        nowEpochSecs: Int64 = Int64(Date().timeIntervalSince1970),
+        pubKeyHex: String = licensePubKeyHex
+    ) -> LeaseClaims? {
+        let parts = leaseBody.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 6,
+              parts[0] == "LEASE1",
+              parts[1].count == 12,
+              parts[1].allSatisfy({ $0.isHexDigit }),
+              !parts[2].isEmpty,
+              parts[2].count <= 128,
+              !parts[2].contains(where: { $0.isWhitespace }),
+              parts[3] == "active",
+              let leasedUntil = Int64(parts[4]),
+              nowEpochSecs <= leasedUntil,
+              let flags = parseFlagsHex(parts[5]),
+              let sigData = Data(hexString: leaseSigHex),
+              sigData.count == sigLen,
+              let pubKeyBytes = Data(hexString: pubKeyHex),
+              let pubKey = try? Curve25519.Signing.PublicKey(rawRepresentation: pubKeyBytes)
+        else { return nil }
+
+        var msg = Data(capacity: leaseDomain.count + leaseBody.utf8.count)
+        msg.append(leaseDomain)
+        msg.append(Data(leaseBody.utf8))
+        guard pubKey.isValidSignature(sigData, for: msg) else { return nil }
+
+        return LeaseClaims(
+            licenseIdHex: parts[1].lowercased(),
+            deviceId: parts[2],
+            leasedUntilUnix: leasedUntil,
+            flags: flags
+        )
+    }
+
+    /// Lease check for the device the lease was issued to: bearer
+    /// verification plus license/device id match, mirroring the macOS
+    /// host and Android verifiers.
+    public static func verifyLease(
+        leaseBody: String,
+        leaseSigHex: String,
+        expectedLicenseId: String,
+        expectedDeviceId: String,
+        nowEpochSecs: Int64 = Int64(Date().timeIntervalSince1970),
+        pubKeyHex: String = licensePubKeyHex
+    ) -> Bool {
+        guard let claims = verifyLeaseBearer(
+            leaseBody: leaseBody,
+            leaseSigHex: leaseSigHex,
+            nowEpochSecs: nowEpochSecs,
+            pubKeyHex: pubKeyHex
+        ) else { return false }
+        return claims.licenseIdHex == expectedLicenseId.lowercased()
+            && claims.deviceId == expectedDeviceId
+    }
+
+    private static func parseFlagsHex(_ raw: String) -> Int? {
+        var s = raw.trimmingCharacters(in: .whitespaces)
+        if s.lowercased().hasPrefix("0x") {
+            s = String(s.dropFirst(2))
+        }
+        guard !s.isEmpty, s.count <= 8, s.allSatisfy({ $0.isHexDigit }) else { return nil }
+        return Int(s, radix: 16)
     }
 
     private static func crc16Ccitt(_ data: Data.SubSequence) -> UInt16 {
