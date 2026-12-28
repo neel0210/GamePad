@@ -4,6 +4,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 object ProtocolConstants {
+    /** Default host listening port (TCP handshake + UDP session). QR/manual entry may override. */
+    const val DEFAULT_HOST_PORT = 47890
+
     const val MAGIC: Short = 0x504B // "PK"
     const val VERSION: Byte = 0x02
     const val HEADER_SIZE = 24

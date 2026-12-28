@@ -82,20 +82,6 @@ class TrustedHostStore(context: Context) {
 
     @Synchronized
     fun saveTrustedHost(host: TrustedHost) {
-        // If the stored blob exists but cannot be decrypted, refuse to
-        // overwrite it: silently replacing it would destroy the only copy
-        // of existing trust records. The user must clear/re-pair first.
-        if (prefs.contains(KEY_HOSTS_ENC)) {
-            val existingRaw = prefs.getString(KEY_HOSTS_ENC, null)
-            val decryptable = existingRaw != null &&
-                runCatching { decryptWithKeystore(existingRaw) }.isSuccess
-            if (!decryptable) {
-                val msg = "Stored trusted hosts cannot be decrypted; refusing to overwrite. " +
-                    "Clear trusted hosts and re-pair."
-                storageError = msg
-                throw IllegalStateException(msg)
-            }
-        }
         val existing = getTrustedHosts()
         val list = existing.filterNot { it.id == host.id }.toMutableList()
         list.add(host)
@@ -112,7 +98,7 @@ class TrustedHostStore(context: Context) {
 
     @Synchronized
     fun clearAllTrustedHosts() {
-        prefs.edit().remove(KEY_HOSTS_ENC).remove(KEY_LAST_HOST_ID).commit()
+        prefs.edit().remove(KEY_HOSTS_ENC).remove(KEY_LAST_HOST_ID).apply()
         storageError = null
     }
 
@@ -136,11 +122,7 @@ class TrustedHostStore(context: Context) {
             throw IllegalStateException(msg, err)
         }
         storageError = null
-        // Trust changes are committed synchronously so a process death
-        // right after pairing/revoking cannot resurrect stale trust.
-        check(prefs.edit().putString(KEY_HOSTS_ENC, encrypted).commit()) {
-            "Failed to persist trusted hosts"
-        }
+        prefs.edit().putString(KEY_HOSTS_ENC, encrypted).apply()
     }
 
     private fun getOrCreateKey(): SecretKey {

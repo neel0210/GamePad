@@ -1,6 +1,7 @@
 package com.gamepad.remote.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -39,11 +41,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.gamepad.remote.data.RemoteTheme
+import com.gamepad.remote.gamepad.paletteForTheme
+import com.gamepad.remote.gamepad.pokemonBackdropRes
+import com.gamepad.remote.input.GyroActivation
+import com.gamepad.remote.input.GyroTarget
+import com.gamepad.remote.security.LicenseResult
 import com.gamepad.remote.ui.theme.AppPalette
 import com.gamepad.remote.update.UpdateState
 import kotlin.math.roundToInt
@@ -75,11 +88,14 @@ fun SettingsBottomSheetContent(
     val buildSha = remember { viewModel.currentBuildSha() }
     val ctx = LocalContext.current
     val versionName = remember(ctx) {
-        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "0.10"
+        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "0.21"
     }
 
     var showClipboardDialog by remember { mutableStateOf(false) }
+    var showActivationDialog by remember { mutableStateOf(false) }
     var clipboardInput by remember { mutableStateOf("") }
+    val licenseState by viewModel.licenseState.collectAsState()
+    val proUnlocked = licenseState.isActivated && (licenseState.payload?.hasPokemonThemesFlag == true)
 
     Column(
         modifier = Modifier
@@ -175,6 +191,290 @@ fun SettingsBottomSheetContent(
             }
         }
 
+        // Gyro aiming
+        SettingsGroupHeader("Gyro Aiming")
+        SectionCard {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                if (!viewModel.gyroAvailable) {
+                    Text(
+                        text = "No gyroscope on this device",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                    Text(
+                        text = "Gyro aiming needs a gyroscope (or rotation-vector sensor), " +
+                            "which this phone does not report. Everything else works as usual.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                } else {
+                    SettingToggleRow(
+                        title = "Gyro aiming",
+                        subtitle = when {
+                            !settings.gyroEnabled -> "Tilt and turn the phone to aim"
+                            viewModel.gyroUsesRotationVectorFallback ->
+                                "On — using rotation sensor (no gyroscope on this device)"
+                            else -> "On — active while connected"
+                        },
+                        checked = settings.gyroEnabled,
+                        onCheckedChange = viewModel::setGyroEnabled
+                    )
+                    if (settings.gyroEnabled) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        SettingChoiceRow(
+                            label = "Gyro controls",
+                            options = GyroTarget.entries,
+                            selected = settings.gyroTarget,
+                            optionLabel = { it.label },
+                            onSelect = viewModel::setGyroTarget
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        SettingChoiceRow(
+                            label = "Active",
+                            options = GyroActivation.entries,
+                            selected = settings.gyroActivation,
+                            optionLabel = { it.label },
+                            onSelect = viewModel::setGyroActivation
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        SettingSliderRow(
+                            label = "Gyro sensitivity",
+                            valueText = "${"%.1f".format(settings.gyroSensitivity)}×",
+                            value = settings.gyroSensitivity,
+                            onValueChange = viewModel::setGyroSensitivity,
+                            range = 0.2f..3.0f
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        SettingSliderRow(
+                            label = "Gyro dead zone",
+                            valueText = "${(settings.gyroDeadzone * 57.3f).roundToInt()}°/s",
+                            value = settings.gyroDeadzone,
+                            onValueChange = viewModel::setGyroDeadzone,
+                            range = 0f..0.15f
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        SettingSliderRow(
+                            label = "Gyro smoothing",
+                            valueText = "${(settings.gyroSmoothing * 100).roundToInt()}%",
+                            value = settings.gyroSmoothing,
+                            onValueChange = viewModel::setGyroSmoothing,
+                            range = 0f..0.9f
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        SettingToggleRow(
+                            title = "Invert gyro X",
+                            subtitle = "Flip left/right aiming",
+                            checked = settings.gyroInvertX,
+                            onCheckedChange = viewModel::setGyroInvertX
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        SettingToggleRow(
+                            title = "Invert gyro Y",
+                            subtitle = "Flip up/down aiming",
+                            checked = settings.gyroInvertY,
+                            onCheckedChange = viewModel::setGyroInvertY
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 56.dp)
+                                .clickable { viewModel.recenterGyro() }
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = "Recenter gyro",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Zero drift — hold the phone still, then tap (while connected)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = "Recenter ›",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Controller skin (Phase 5 + 10 Pokémon Editions): palette applies to
+        // the remote overlay and is captured into layout presets.
+        SettingsGroupHeader("Controller Skin")
+        SectionCard {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                Text(
+                    text = "Core Skins",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    RemoteTheme.CORE_THEMES.forEach { theme ->
+                        ThemeSwatch(
+                            theme = theme,
+                            selected = settings.remoteTheme == theme,
+                            enabled = true,
+                            onSelect = { viewModel.setRemoteTheme(theme) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                if (proUnlocked) {
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = "Pokémon Editions (10)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    RemoteTheme.POKEMON_THEMES.chunked(2).forEachIndexed { idx, pair ->
+                        if (idx > 0) Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            pair.forEach { theme ->
+                                ThemeSwatch(
+                                    theme = theme,
+                                    selected = settings.remoteTheme == theme,
+                                    enabled = true,
+                                    unlocked = true,
+                                    onSelect = { viewModel.setRemoteTheme(theme) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (pair.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = "Applies to the controller overlay and is saved with layout presets.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 10.dp)
+                )
+            }
+        }
+
+        // Dedicated GamePad Pro section (showcases Pro features when not activated)
+        SettingsGroupHeader("GamePad Pro")
+        SectionCard {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                val payload = licenseState.payload
+                if (licenseState.isActivated && payload != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            val planLabel = (licenseState.plan ?: if (payload.isLifetime) "lifetime" else "pro").uppercase()
+                            val copiesText = if (licenseState.copiesUsed != null && licenseState.maxCopies != null) {
+                                " · ${licenseState.copiesUsed}/${licenseState.maxCopies} devices"
+                            } else ""
+                            Text(
+                                text = "Activated · $planLabel$copiesText",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "ID: ${payload.licenseIdHex}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(onClick = { viewModel.deactivateLicense() }) {
+                            Text("Deactivate")
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "What you get with GamePad Pro",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    val proFeatures = listOf(
+                        "P1–P4 Local Multiplayer" to "Connect up to 4 phones or tablets to one host",
+                        "10 Custom Pokémon Themes" to "Exclusive skins & artwork across phone and host",
+                        "One Key, Every Device" to "Unlocks iOS, iPadOS, Android, Windows & macOS",
+                        "Seamless Updates" to "Keep your license and paired hosts across updates"
+                    )
+                    proFeatures.forEachIndexed { idx, (title, subtitle) ->
+                        if (idx > 0) Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "• $title",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "  $subtitle",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Free mode: P1 single-player",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(onClick = { showActivationDialog = true }) {
+                            Text("Activate Pro")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showActivationDialog) {
+            Dialog(
+                onDismissRequest = { showActivationDialog = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                ActivationScreen(
+                    licenseState = licenseState,
+                    onActivate = { raw, cb ->
+                        viewModel.activateLicense(raw) { res ->
+                            cb(res)
+                            if (res is LicenseResult.Valid) {
+                                showActivationDialog = false
+                            }
+                        }
+                    },
+                    onClose = { showActivationDialog = false }
+                )
+            }
+        }
+
         // Screen & Layout
         SettingsGroupHeader("Display & Layout")
         SectionCard {
@@ -240,22 +540,6 @@ fun SettingsBottomSheetContent(
         SettingsGroupHeader("Updates & Info")
         SectionCard {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                if (!viewModel.updaterEnabled) {
-                    Text(
-                        "Updates are handled by your app store.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    )
-                }
-                if (viewModel.updaterEnabled) {
-                SettingToggleRow(
-                    title = "Check for updates automatically",
-                    subtitle = "Off by default; no network check on launch",
-                    checked = settings.autoUpdateCheck,
-                    onCheckedChange = viewModel::setAutoUpdateCheck
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -322,7 +606,6 @@ fun SettingsBottomSheetContent(
                         progress = { prog },
                         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
                     )
-                }
                 }
                 if (onOpenHelpAndAbout != null) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -459,5 +742,132 @@ private fun SettingSliderRow(
             onValueChange = onValueChange,
             valueRange = range
         )
+    }
+}
+
+/** Label plus a row of selectable chips, one per option (gyro target/activation). */
+@Composable
+private fun <T> SettingChoiceRow(
+    label: String,
+    options: List<T>,
+    selected: T,
+    optionLabel: (T) -> String,
+    onSelect: (T) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            options.forEach { option ->
+                val isSelected = option == selected
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSelected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outline
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSelect(option) }
+                ) {
+                    Text(
+                        text = optionLabel(option),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** One selectable controller skin: backdrop tone, accent dots, and label. */
+@Composable
+private fun ThemeSwatch(
+    theme: RemoteTheme,
+    selected: Boolean,
+    enabled: Boolean = true,
+    unlocked: Boolean = enabled,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = paletteForTheme(theme)
+    val bgRes = pokemonBackdropRes(theme)
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color(palette.bgGlow).copy(alpha = if (unlocked) 1f else 0.55f),
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = if (unlocked) 0.9f else 0.45f)
+            }
+        ),
+        modifier = modifier.clickable(enabled = enabled, onClick = onSelect)
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (bgRes != null) {
+                Image(
+                    painter = painterResource(id = bgRes),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .alpha(if (unlocked) 0.52f else 0.25f)
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(Color(palette.bgDeep).copy(alpha = 0.52f))
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    listOf(palette.accent, palette.secondary, palette.highlight).forEach { argb ->
+                        Box(
+                            modifier = Modifier
+                                .size(11.dp)
+                                .clip(CircleShape)
+                                .background(Color(argb).copy(alpha = if (unlocked) 1f else 0.45f))
+                        )
+                    }
+                }
+                Text(
+                    text = theme.label,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    color = Color(palette.textPrimary).copy(alpha = if (unlocked) 1f else 0.72f),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }

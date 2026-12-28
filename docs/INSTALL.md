@@ -29,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/neel0210/GamePad/main/install.sh | 
 
 ### macOS Swift Host
 ```bash
-cd mac-host
+cd ios_app
 swift test
 ./scripts/build_dmg.sh --dmg
 ```
@@ -44,5 +44,5 @@ cargo build --release
 ### Android App
 ```bash
 cd android-app
-./gradlew testDebugUnitTest assembleRelease
+./gradlew testFreeDebugUnitTest testProDebugUnitTest assembleFreeRelease assembleProRelease
 ```

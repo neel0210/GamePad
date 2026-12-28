@@ -54,43 +54,50 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gamepad.remote.R
 import com.gamepad.remote.data.RemoteTheme
+import com.gamepad.remote.input.HapticType
 import com.gamepad.remote.protocol.ButtonMask
 import com.gamepad.remote.protocol.TouchEventPayload
-import com.gamepad.remote.ui.theme.AppPalette
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private data class OverlayStyle(
     val bgDeep: Color,
+    val bgGlow: Color,
     val surface: Color,
     val elevated: Color,
     val border: Color,
     val accent: Color,
     val secondary: Color,
+    val onSecondary: Color,
     val highlight: Color,
+    val quaternary: Color,
     val textPrimary: Color,
     val textSecondary: Color,
     val textMuted: Color
 )
 
+/** Map the skin's pure ARGB palette (see OverlayPalette.kt) to Compose colors. */
 private fun styleForTheme(theme: RemoteTheme): OverlayStyle {
+    val palette = paletteForTheme(theme)
     return OverlayStyle(
-        bgDeep = AppPalette.BgDeep,
-        surface = AppPalette.CardSurface.copy(alpha = 0.85f),
-        elevated = AppPalette.CardSurfaceElevated.copy(alpha = 0.86f),
-        border = AppPalette.CardBorder,
-        accent = AppPalette.AppBlue,
-        secondary = AppPalette.AppGold,
-        highlight = AppPalette.AccentRed,
-        textPrimary = Color(0xFFF1F5F9),
-        textSecondary = Color(0xFF94A3B8),
-        textMuted = AppPalette.TextMuted
+        bgDeep = Color(palette.bgDeep),
+        bgGlow = Color(palette.bgGlow),
+        surface = Color(palette.surface).copy(alpha = 0.85f),
+        elevated = Color(palette.elevated).copy(alpha = 0.86f),
+        border = Color(palette.border),
+        accent = Color(palette.accent),
+        secondary = Color(palette.secondary),
+        onSecondary = Color(palette.onSecondary),
+        highlight = Color(palette.highlight),
+        quaternary = Color(palette.quaternary),
+        textPrimary = Color(palette.textPrimary),
+        textSecondary = Color(palette.textSecondary),
+        textMuted = Color(palette.textMuted)
     )
 }
 
@@ -99,13 +106,10 @@ fun GamepadOverlay(
     profile: ControllerProfileConfig,
     macroEngine: MacroEngine,
     activeGameProfile: GameProfile?,
-    remoteTheme: RemoteTheme = RemoteTheme.RAYQUAZA,
+    remoteTheme: RemoteTheme = RemoteTheme.DEFAULT,
     editMode: Boolean = false,
     linkLost: Boolean = false,
     showAssistBar: Boolean = false,
-    // Reserved strip at the top (e.g. for the HUD row). Controls are laid out
-    // in the remaining height so they can never slide underneath it.
-    topInset: Dp = 0.dp,
     onPlacementMoved: (ControlElementId, Float, Float) -> Unit = { _, _, _ -> },
     onControlSelected: (ControlElementId) -> Unit = {},
     onButtonMaskChanged: (Int) -> Unit = {},
@@ -113,7 +117,7 @@ fun GamepadOverlay(
     onMouseMove: (Short, Short) -> Unit = { _, _ -> },
     onMouseClick: () -> Unit = {},
     onNdsTouch: (TouchEventPayload) -> Unit = {},
-    onHaptic: () -> Unit = {}
+    onHaptic: (HapticType) -> Unit = {}
 ) {
     val style = remember(remoteTheme) { styleForTheme(remoteTheme) }
     val placements = remember(profile) {
@@ -137,6 +141,17 @@ fun GamepadOverlay(
     val assistState by macroEngine.assistState.collectAsState()
     val scope = rememberCoroutineScope()
 
+    // Recompose the effective mask (live + held + turbo + macro) and send it
+    // if it changed. Macro playback calls this on every step so playback
+    // composes with live input instead of clobbering it with the raw step mask.
+    val resyncMask: () -> Unit = {
+        val combined = macroEngine.composeEffectiveMask(dpadMask or buttonsMask)
+        if (combined != lastSentMask) {
+            lastSentMask = combined
+            onButtonMaskChanged(combined)
+        }
+    }
+
     LaunchedEffect(linkLost) {
         if (linkLost) {
             pointerAssignments.clear()
@@ -146,7 +161,7 @@ fun GamepadOverlay(
             leftStickY = 0
             rightStickX = 0
             rightStickY = 0
-            macroEngine.resetTurboPhase()
+            macroEngine.stopPlayback()
             if (lastSentMask != 0) {
                 lastSentMask = 0
                 onButtonMaskChanged(0)
@@ -158,7 +173,7 @@ fun GamepadOverlay(
     DisposableEffect(Unit) {
         onDispose {
             pointerAssignments.clear()
-            macroEngine.resetTurboPhase()
+            macroEngine.stopPlayback()
             if (lastSentMask != 0) {
                 lastSentMask = 0
                 onButtonMaskChanged(0)
@@ -166,34 +181,18 @@ fun GamepadOverlay(
         }
     }
 
-    LaunchedEffect(assistState.autoRunHoldB, assistState.autoDashHoldL3, editMode) {
+    LaunchedEffect(assistState.heldButtons, editMode) {
         if (editMode) return@LaunchedEffect
-        val combined = macroEngine.composeEffectiveMask(dpadMask or buttonsMask)
-        if (combined != lastSentMask) {
-            lastSentMask = combined
-            onButtonMaskChanged(combined)
-        }
+        resyncMask()
     }
 
-    LaunchedEffect(assistState.turboA, editMode) {
+    LaunchedEffect(assistState.turboEnabled, assistState.turboButtons, assistState.turboRateHz, editMode) {
         if (editMode) return@LaunchedEffect
-        if (!assistState.turboA) {
-            macroEngine.resetTurboPhase()
-            val combined = macroEngine.composeEffectiveMask(dpadMask or buttonsMask)
-            if (combined != lastSentMask) {
-                lastSentMask = combined
-                onButtonMaskChanged(combined)
-            }
-            return@LaunchedEffect
-        }
+        resyncMask()
+        if (!assistState.turboEnabled) return@LaunchedEffect
         while (true) {
-            macroEngine.tickTurboPhase()
-            val combined = macroEngine.composeEffectiveMask(dpadMask or buttonsMask)
-            if (combined != lastSentMask) {
-                lastSentMask = combined
-                onButtonMaskChanged(combined)
-            }
-            kotlinx.coroutines.delay(85L)
+            kotlinx.coroutines.delay(macroEngine.turboHalfPeriodMs())
+            resyncMask()
         }
     }
 
@@ -211,37 +210,30 @@ fun GamepadOverlay(
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
-        val topInsetPx = with(density) { topInset.toPx() }
-        val layoutHeightPx = (heightPx - topInsetPx).coerceAtLeast(1f)
-        val layoutHeightDp = (maxHeight - topInset).coerceAtLeast(1.dp)
-        val previewScale = if (editMode) (maxHeight.value / 380f).coerceIn(0.45f, 1f) else 1f
-        // Placements are normalized but control sizes are fixed dp, so on
-        // shorter/narrower screens neighbouring controls would collide.
-        // Scale controls down with the available space (never up) so the
-        // default layouts stay overlap-free at any aspect ratio.
-        val responsiveScale = ControllerLayoutEngine.responsiveControlScale(
-            widthDp = maxWidth.value,
-            layoutHeightDp = layoutHeightDp.value
-        )
-        val sizeScale = minOf(previewScale, responsiveScale)
+        val viewportScale = ControllerLayoutEngine.viewportScale(maxWidth.value, maxHeight.value, editMode)
 
-        RayquazaBackdrop(modifier = Modifier.fillMaxSize())
+        ThemeBackdrop(theme = remoteTheme, style = style, modifier = Modifier.fillMaxSize())
 
         val latestPlacements by rememberUpdatedState(placements)
         val latestEditMode by rememberUpdatedState(editMode)
         val latestDeadZone by rememberUpdatedState(profile.deadZone)
+        val latestMirrorFlip by rememberUpdatedState(profile.leftHanded xor profile.mirrored)
+        val latestAssistState by rememberUpdatedState(assistState)
+        val latestResyncMask by rememberUpdatedState(resyncMask)
+        val latestViewportScale by rememberUpdatedState(viewportScale)
 
         // Multi-touch input surface (handles 5+ simultaneous pointers with no ghost presses)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(widthPx, heightPx, topInsetPx, layoutHeightPx, sizeScale) {
+                .pointerInput(widthPx, heightPx) {
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent()
                             val currentPlacements = latestPlacements
                             val isEditing = latestEditMode
                             val deadZone = latestDeadZone
+                            val activeScale = latestViewportScale
                             val nowMs = System.currentTimeMillis()
                             if (isDimmed || nowMs - lastTouchMs > 1000L) {
                                 lastTouchMs = nowMs
@@ -257,10 +249,17 @@ fun GamepadOverlay(
                             for (change in event.changes) {
                                 if (change.pressed) {
                                     val assigned = pointerAssignments[change.id] ?: run {
-                                        val hit = findHitControl(change.position, currentPlacements, widthPx, topInsetPx, layoutHeightPx, sizeScale, density.density)
+                                        val hit = findHitControl(
+                                            change.position,
+                                            currentPlacements,
+                                            widthPx,
+                                            heightPx,
+                                            density.density,
+                                            activeScale
+                                        )
                                         if (hit != null) {
                                             pointerAssignments[change.id] = hit
-                                            if (isEditing) onControlSelected(hit) else onHaptic()
+                                            if (isEditing) onControlSelected(hit) else onHaptic(hapticTypeFor(hit))
                                         }
                                         hit
                                     }
@@ -269,16 +268,17 @@ fun GamepadOverlay(
                                         if (isEditing) {
                                             change.consume()
                                             val rawX = (change.position.x / widthPx).coerceIn(0.05f, 0.95f)
-                                            val rawY = ((change.position.y - topInsetPx) / layoutHeightPx).coerceIn(0.05f, 0.95f)
-                                            val nx = (kotlin.math.round(rawX * 40f) / 40f).coerceIn(0.05f, 0.95f)
+                                            val rawY = (change.position.y / heightPx).coerceIn(0.05f, 0.95f)
+                                            val snappedX = (kotlin.math.round(rawX * 40f) / 40f).coerceIn(0.05f, 0.95f)
+                                            val nx = if (latestMirrorFlip) (1f - snappedX).coerceIn(0.05f, 0.95f) else snappedX
                                             val ny = (kotlin.math.round(rawY * 40f) / 40f).coerceIn(0.05f, 0.95f)
                                             onPlacementMoved(assigned, nx, ny)
                                         } else {
                                             val placement = currentPlacements.firstOrNull { it.id == assigned }
                                             if (assigned == ControlElementId.DPAD && placement != null) {
                                                 val cx = placement.xNorm * widthPx
-                                                val cy = topInsetPx + placement.yNorm * layoutHeightPx
-                                                val radius = 64f * placement.scale * sizeScale * density.density
+                                                val cy = placement.yNorm * heightPx
+                                                val radius = 64f * placement.scale * activeScale * density.density
                                                 val dx = ((change.position.x - cx) / radius).coerceIn(-1f, 1f)
                                                 val dy = ((change.position.y - cy) / radius).coerceIn(-1f, 1f)
                                                 nextDpad = nextDpad or ControllerLayoutEngine.resolveDpadMask(dx, dy, deadZone)
@@ -287,8 +287,8 @@ fun GamepadOverlay(
                                                     change.position.x,
                                                     change.position.y,
                                                     placement.xNorm * widthPx,
-                                                    topInsetPx + placement.yNorm * layoutHeightPx,
-                                                    48f * placement.scale * sizeScale * density.density
+                                                    placement.yNorm * heightPx,
+                                                    48f * placement.scale * activeScale * density.density
                                                 )
                                                 nextLx = sx
                                                 nextLy = sy
@@ -297,22 +297,41 @@ fun GamepadOverlay(
                                                     change.position.x,
                                                     change.position.y,
                                                     placement.xNorm * widthPx,
-                                                    topInsetPx + placement.yNorm * layoutHeightPx,
-                                                    48f * placement.scale * sizeScale * density.density
+                                                    placement.yNorm * heightPx,
+                                                    48f * placement.scale * activeScale * density.density
                                                 )
                                                 nextRx = sx
                                                 nextRy = sy
                                             } else if (assigned == ControlElementId.NDS_TOUCH && placement != null) {
-                                                val boxW = 220f * placement.scale * sizeScale * density.density
-                                                val boxH = 165f * placement.scale * sizeScale * density.density
+                                                val (boxWDp, boxHDp) = ControllerLayoutEngine.controlSizeDp(
+                                                    ControlElementId.NDS_TOUCH,
+                                                    placement.scale,
+                                                    activeScale
+                                                )
+                                                val boxW = boxWDp * density.density
+                                                val boxH = boxHDp * density.density
                                                 val left = placement.xNorm * widthPx - boxW / 2f
-                                                val top = topInsetPx + placement.yNorm * layoutHeightPx - boxH / 2f
+                                                val top = placement.yNorm * heightPx - boxH / 2f
                                                 val xNorm = (((change.position.x - left) / boxW).coerceIn(0f, 1f) * 65535f).toInt()
                                                 val yNorm = (((change.position.y - top) / boxH).coerceIn(0f, 1f) * 65535f).toInt()
                                                 val action = if (!change.previousPressed) TouchEventPayload.ACTION_DOWN else TouchEventPayload.ACTION_MOVE
                                                 onNdsTouch(TouchEventPayload(action, change.id.value.toByte(), xNorm, yNorm))
                                             } else if (assigned == ControlElementId.FAST_FORWARD) {
                                                 if (!change.previousPressed) macroEngine.toggleFastForward()
+                                            } else if (assigned.buttonMask != 0 &&
+                                                assigned.buttonMask == latestAssistState.macroBindMask
+                                            ) {
+                                                // Bound macro button: press toggles playback
+                                                // (press again to cancel) and does not send
+                                                // its own button mask.
+                                                if (!change.previousPressed) {
+                                                    if (latestAssistState.isPlayingMacro) {
+                                                        macroEngine.stopPlayback()
+                                                        latestResyncMask()
+                                                    } else {
+                                                        macroEngine.playRecorded(scope) { latestResyncMask() }
+                                                    }
+                                                }
                                             } else {
                                                 nextButtons = nextButtons or assigned.buttonMask
                                             }
@@ -347,13 +366,19 @@ fun GamepadOverlay(
                     }
                 }
         ) {
+            val compact = viewportScale < 0.78f
             placements.forEach { p ->
-                val compact = sizeScale < 0.9f
-                val (itemWDp, itemHDp) = ControllerLayoutEngine.controlSizeDp(p.id, p.scale, sizeScale)
-                val itemW = itemWDp.dp
-                val itemH = itemHDp.dp
-                val xPx = (p.xNorm * widthPx - with(density) { itemW.toPx() } / 2f).roundToInt()
-                val yPx = (topInsetPx + p.yNorm * layoutHeightPx - with(density) { itemH.toPx() } / 2f).roundToInt()
+                val (wDp, hDp) = ControllerLayoutEngine.controlSizeDp(p.id, p.scale, viewportScale)
+                val itemW = wDp.dp
+                val itemH = hDp.dp
+                val itemWPx = with(density) { itemW.toPx() }
+                val itemHPx = with(density) { itemH.toPx() }
+                val xPx = (p.xNorm * widthPx - itemWPx / 2f)
+                    .roundToInt()
+                    .coerceIn(0, (widthPx - itemWPx).roundToInt().coerceAtLeast(0))
+                val yPx = (p.yNorm * heightPx - itemHPx / 2f)
+                    .roundToInt()
+                    .coerceIn(0, (heightPx - itemHPx).roundToInt().coerceAtLeast(0))
                 val isControlPressed = when (p.id) {
                     ControlElementId.DPAD -> dpadMask != 0
                     ControlElementId.LEFT_STICK -> leftStickX != 0 || leftStickY != 0
@@ -388,12 +413,16 @@ fun GamepadOverlay(
                 showWheel = showShortcutWheel,
                 onToggleWheel = { showShortcutWheel = !showShortcutWheel },
                 onPlayMacro = {
-                    macroEngine.playSteps(scope, macroEngine.getRecordedSteps(), loop = true, onMaskUpdated = onButtonMaskChanged)
+                    macroEngine.playRecorded(scope) { resyncMask() }
+                },
+                onStopMacro = {
+                    macroEngine.stopPlayback()
+                    resyncMask()
                 },
                 onTriggerShortcut = { shortcut ->
                     val steps = activeGameProfile?.shortcuts?.get(shortcut)
                         ?: GameProfileCatalog.allProfiles.first().shortcuts[shortcut].orEmpty()
-                    macroEngine.playSteps(scope, steps, loop = false, onMaskUpdated = onButtonMaskChanged)
+                    macroEngine.playSteps(scope, steps, loop = false) { resyncMask() }
                     showShortcutWheel = false
                 },
                 modifier = Modifier
@@ -402,6 +431,14 @@ fun GamepadOverlay(
             )
         }
     }
+}
+
+private fun hapticTypeFor(id: ControlElementId): HapticType = when (id) {
+    ControlElementId.L, ControlElementId.R,
+    ControlElementId.ZL, ControlElementId.ZR -> HapticType.TRIGGER
+    ControlElementId.DPAD -> HapticType.DPAD
+    ControlElementId.L3, ControlElementId.R3 -> HapticType.STICK_CLICK
+    else -> HapticType.FACE
 }
 
 private fun resolveStickAxes(
@@ -425,17 +462,19 @@ private fun findHitControl(
     pos: Offset,
     placements: List<ControlPlacement>,
     widthPx: Float,
-    topInsetPx: Float,
-    layoutHeightPx: Float,
-    sizeScale: Float,
-    density: Float
+    heightPx: Float,
+    density: Float,
+    viewportScale: Float
 ): ControlElementId? {
     var bestId: ControlElementId? = null
     var bestScore = Float.MAX_VALUE
 
     for (p in placements) {
-        val cx = p.xNorm * widthPx
-        val cy = topInsetPx + p.yNorm * layoutHeightPx
+        val (wDp, hDp) = ControllerLayoutEngine.controlSizeDp(p.id, p.scale, viewportScale)
+        val wPx = wDp * density
+        val hPx = hDp * density
+        val cx = (p.xNorm * widthPx).coerceIn(wPx / 2f, (widthPx - wPx / 2f).coerceAtLeast(wPx / 2f))
+        val cy = (p.yNorm * heightPx).coerceIn(hPx / 2f, (heightPx - hPx / 2f).coerceAtLeast(hPx / 2f))
         val isStick = p.id == ControlElementId.LEFT_STICK || p.id == ControlElementId.RIGHT_STICK
         val isPill = p.id == ControlElementId.START ||
             p.id == ControlElementId.SELECT ||
@@ -446,33 +485,28 @@ private fun findHitControl(
 
         val normDist: Float? = when {
             p.id == ControlElementId.NDS_TOUCH -> {
-                val halfW = 110f * p.scale * sizeScale * density
-                val halfH = 82.5f * p.scale * sizeScale * density
+                val halfW = wPx / 2f
+                val halfH = hPx / 2f
                 if (pos.x in (cx - halfW)..(cx + halfW) && pos.y in (cy - halfH)..(cy + halfH)) {
                     maxOf(kotlin.math.abs(pos.x - cx) / halfW, kotlin.math.abs(pos.y - cy) / halfH)
                 } else null
             }
             isPill -> {
-                val baseDp = if (p.id == ControlElementId.START || p.id == ControlElementId.SELECT) 50f else 60f
-                val halfW = (baseDp * 1.45f * 0.5f + 10f) * p.scale * sizeScale * density
-                val halfH = (baseDp * 0.68f * 0.5f + 12f) * p.scale * sizeScale * density
+                val halfW = wPx / 2f + 6f * density
+                val halfH = hPx / 2f + 8f * density
                 if (pos.x in (cx - halfW)..(cx + halfW) && pos.y in (cy - halfH)..(cy + halfH)) {
                     hypot((pos.x - cx) / halfW, (pos.y - cy) / halfH)
                 } else null
             }
             else -> {
-                val radius = when {
-                    p.id == ControlElementId.DPAD -> 54f
-                    isStick -> 56f
-                    else -> 40f
-                } * p.scale * sizeScale * density
+                val radius = (maxOf(wPx, hPx) / 2f) + (if (isStick) 10f else 6f) * density
                 val d = hypot(pos.x - cx, pos.y - cy)
                 if (d <= radius) d / radius else null
             }
         }
 
         if (normDist != null) {
-            val priorityPenalty = if (isStick) 0.15f else 0f
+            val priorityPenalty = if (isStick) 0.12f else 0f
             val score = normDist + priorityPenalty
             if (score < bestScore) {
                 bestScore = score
@@ -483,29 +517,98 @@ private fun findHitControl(
     return bestId
 }
 
+internal fun pokemonBackdropRes(theme: RemoteTheme): Int? = when (theme) {
+    RemoteTheme.POKE_PIKACHU -> R.drawable.bg_poke_pikachu
+    RemoteTheme.POKE_CHARIZARD -> R.drawable.bg_poke_charizard
+    RemoteTheme.POKE_GENGAR -> R.drawable.bg_poke_gengar
+    RemoteTheme.POKE_UMBREON -> R.drawable.bg_poke_umbreon
+    RemoteTheme.POKE_RAYQUAZA -> R.drawable.bg_poke_rayquaza
+    RemoteTheme.POKE_MEWTWO -> R.drawable.bg_poke_mewtwo
+    RemoteTheme.POKE_GRENINJA -> R.drawable.bg_poke_greninja
+    RemoteTheme.POKE_LUCARIO -> R.drawable.bg_poke_lucario
+    RemoteTheme.POKE_SYLVEON -> R.drawable.bg_poke_sylveon
+    RemoteTheme.POKE_GIRATINA -> R.drawable.bg_poke_giratina
+    else -> null
+}
+
+/**
+ * Skin backdrop: Pokémon Edition themes render full-bleed dark-vignetted artwork
+ * behind the remote controls; core themes draw gradient + accent glows + dot grid.
+ */
 @Composable
-private fun RayquazaBackdrop(modifier: Modifier = Modifier) {
-    Box(modifier = modifier.background(AppPalette.BgDeep)) {
-        Image(
-            painter = painterResource(id = R.drawable.rayquaza_bg),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            alpha = 0.34f,
-            modifier = Modifier.fillMaxSize()
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            AppPalette.BgDeep.copy(alpha = 0.50f),
-                            AppPalette.BgDeep.copy(alpha = 0.28f),
-                            AppPalette.BgDeep.copy(alpha = 0.62f)
+private fun ThemeBackdrop(
+    theme: RemoteTheme,
+    style: OverlayStyle,
+    modifier: Modifier = Modifier
+) {
+    val bgRes = pokemonBackdropRes(theme)
+    if (bgRes != null) {
+        Box(modifier = modifier.background(style.bgDeep)) {
+            Image(
+                painter = painterResource(id = bgRes),
+                contentDescription = theme.label,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(0.84f)
+            )
+            // Edge darkening + subtle bottom scrim keeps translucent controls legible.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                style.bgDeep.copy(alpha = 0.42f),
+                                style.bgDeep.copy(alpha = 0.14f),
+                                style.bgDeep.copy(alpha = 0.50f)
+                            )
                         )
                     )
-                )
+            )
+        }
+        return
+    }
+    Canvas(modifier = modifier.background(style.bgDeep)) {
+        // Vertical wash: deep base rising to the skin's glow tone, then back
+        // down so controls at both edges sit on the darkest tone.
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(style.bgDeep, style.bgGlow, style.bgDeep)
+            )
         )
+        // Soft accent glows in opposite corners.
+        val glowRadius = size.maxDimension * 0.55f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(style.accent.copy(alpha = 0.16f), Color.Transparent),
+                center = Offset(size.width * 0.12f, size.height * 0.08f),
+                radius = glowRadius
+            ),
+            radius = glowRadius,
+            center = Offset(size.width * 0.12f, size.height * 0.08f)
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(style.secondary.copy(alpha = 0.12f), Color.Transparent),
+                center = Offset(size.width * 0.92f, size.height * 0.95f),
+                radius = glowRadius
+            ),
+            radius = glowRadius,
+            center = Offset(size.width * 0.92f, size.height * 0.95f)
+        )
+        // Subtle dot grid for texture under the controls.
+        val spacing = 36f
+        val dotColor = style.textPrimary.copy(alpha = 0.05f)
+        var y = spacing / 2f
+        while (y < size.height) {
+            var x = spacing / 2f
+            while (x < size.width) {
+                drawCircle(color = dotColor, radius = 1.6f, center = Offset(x, y))
+                x += spacing
+            }
+            y += spacing
+        }
     }
 }
 
@@ -641,7 +744,7 @@ private fun ControlVisual(
                 ControlElementId.A -> style.highlight
                 ControlElementId.B -> style.secondary
                 ControlElementId.X -> style.accent
-                ControlElementId.Y -> AppPalette.AppEmerald
+                ControlElementId.Y -> style.quaternary
                 ControlElementId.L3, ControlElementId.R3 -> style.secondary
                 else -> style.textPrimary
             }
@@ -684,7 +787,7 @@ private fun ControlVisual(
                         ) -> accentColor
                         else -> style.textPrimary
                     },
-                    fontSize = if (compact) 8.sp else 11.sp,
+                    fontSize = if (compact) 7.5.sp else 10.5.sp,
                     maxLines = 1,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 0.2.sp
@@ -702,10 +805,12 @@ private fun GameAssistBar(
     showWheel: Boolean,
     onToggleWheel: () -> Unit,
     onPlayMacro: () -> Unit,
+    onStopMacro: () -> Unit,
     onTriggerShortcut: (GameShortcut) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val assist by macroEngine.assistState.collectAsState()
+    var showConfig by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.padding(end = 160.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         FlowRow(
@@ -715,7 +820,7 @@ private fun GameAssistBar(
             HudPillButton(
                 label = "Dash(L3)",
                 active = assist.autoDashHoldL3,
-                activeColor = AppPalette.AppEmerald,
+                activeColor = style.quaternary,
                 style = style
             ) { macroEngine.toggleDashL3() }
             HudPillButton(
@@ -725,15 +830,21 @@ private fun GameAssistBar(
                 style = style
             ) { macroEngine.toggleAutoRun() }
             HudPillButton(
-                label = "Turbo A",
-                active = assist.turboA,
+                label = if (assist.turboButtons == setOf(ButtonMask.A)) "Turbo A" else "Turbo",
+                active = assist.turboEnabled,
                 activeColor = style.secondary,
                 style = style
-            ) { macroEngine.toggleTurboA() }
+            ) { macroEngine.toggleTurbo() }
+            HudPillButton(
+                label = "Config",
+                active = showConfig,
+                activeColor = style.accent,
+                style = style
+            ) { showConfig = !showConfig }
             HudPillButton(
                 label = "Shortcuts",
                 active = showWheel,
-                activeColor = AppPalette.AppBlue,
+                activeColor = style.accent,
                 style = style
             ) { onToggleWheel() }
             HudPillButton(
@@ -746,10 +857,16 @@ private fun GameAssistBar(
             }
             if (assist.isPlayingMacro) {
                 HudPillButton("Stop Macro", active = true, activeColor = style.highlight, style = style) {
-                    macroEngine.stopPlayback()
+                    onStopMacro()
                 }
             } else if (assist.recordedStepCount > 0 && !assist.isRecordingMacro) {
                 HudPillButton("Play (${assist.recordedStepCount})", active = false, style = style) { onPlayMacro() }
+                HudPillButton(
+                    label = "Loop",
+                    active = assist.macroLoop,
+                    activeColor = style.quaternary,
+                    style = style
+                ) { macroEngine.toggleMacroLoop() }
             }
         }
 
@@ -779,6 +896,84 @@ private fun GameAssistBar(
                 }
             }
         }
+
+        if (showConfig) {
+            AssistConfigPanel(macroEngine = macroEngine, style = style)
+        }
+    }
+}
+
+private val ASSIST_BUTTONS: List<Pair<String, Int>> = listOf(
+    "A" to ButtonMask.A, "B" to ButtonMask.B, "X" to ButtonMask.X, "Y" to ButtonMask.Y,
+    "L" to ButtonMask.L, "R" to ButtonMask.R, "ZL" to ButtonMask.ZL, "ZR" to ButtonMask.ZR,
+    "L3" to ButtonMask.L3, "R3" to ButtonMask.R3
+)
+
+/**
+ * Per-button turbo / toggle-hold / macro-bind configuration. Turbo set and
+ * rate, macro loop and bind persist via [MacroEngine]'s store; toggle-held
+ * buttons are session-only.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AssistConfigPanel(macroEngine: MacroEngine, style: OverlayStyle) {
+    val assist by macroEngine.assistState.collectAsState()
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = style.surface.copy(alpha = 0.96f),
+        modifier = Modifier.border(1.dp, style.border, RoundedCornerShape(10.dp))
+    ) {
+        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            AssistConfigRow(label = "Turbo", style = style) {
+                ASSIST_BUTTONS.forEach { (label, mask) ->
+                    HudPillButton(label, active = mask in assist.turboButtons, activeColor = style.secondary, style = style) {
+                        macroEngine.toggleTurboButton(mask)
+                    }
+                }
+                HudPillButton("${assist.turboRateHz} Hz", active = false, style = style) {
+                    macroEngine.cycleTurboRate()
+                }
+            }
+            AssistConfigRow(label = "Hold", style = style) {
+                ASSIST_BUTTONS.forEach { (label, mask) ->
+                    HudPillButton(label, active = mask in assist.heldButtons, activeColor = style.accent, style = style) {
+                        macroEngine.toggleHeldButton(mask)
+                    }
+                }
+            }
+            AssistConfigRow(label = "Macro key", style = style) {
+                HudPillButton("None", active = assist.macroBindMask == 0, activeColor = style.quaternary, style = style) {
+                    macroEngine.setMacroBind(0)
+                }
+                ASSIST_BUTTONS.forEach { (label, mask) ->
+                    HudPillButton(label, active = assist.macroBindMask == mask, activeColor = style.quaternary, style = style) {
+                        macroEngine.setMacroBind(mask)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AssistConfigRow(
+    label: String,
+    style: OverlayStyle,
+    content: @Composable () -> Unit
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = label,
+            color = style.textSecondary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.size(width = 62.dp, height = 20.dp)
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) { content() }
     }
 }
 
@@ -790,8 +985,10 @@ private fun HudPillButton(
     activeColor: Color = style.accent,
     onClick: () -> Unit
 ) {
-    val textColor = if (active && activeColor == AppPalette.AppGold) {
-        Color(0xFF0A1B14)
+    // Secondary fills (gold/amber/sky) are light in every skin, so they
+    // take the palette's dark onSecondary text instead of near-white.
+    val textColor = if (active && activeColor == style.secondary) {
+        style.onSecondary
     } else {
         style.textPrimary
     }

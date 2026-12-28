@@ -20,18 +20,20 @@ android-app/local.properties
 *.jks
 *.keystore
 keystore.properties
-*.key
-*.p8
-*.der
-id_rsa*
 
 # macOS / Swift / Xcode
 mac-host/.build/
 mac-host/.swiftpm/
 mac-host/DerivedData/
 mac-host/dist/
-ios-app/build/
-ios-app/DerivedData/
+ios_app/.build/
+ios_app/.swiftpm/
+ios_app/DerivedData/
+ios_app/build/
+ios_app/dist/
+ios_app/GamePadIOS.xcodeproj/
+xcuserdata/
+*.ipa
 *.xcworkspace
 !*.xcworkspace/contents.xcworkspacedata
 *.xcuserstate

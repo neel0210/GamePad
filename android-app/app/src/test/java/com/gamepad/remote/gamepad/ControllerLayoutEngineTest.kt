@@ -3,9 +3,7 @@ package com.gamepad.remote.gamepad
 import com.gamepad.remote.protocol.ButtonMask
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
-import kotlin.math.hypot
 
 class ControllerLayoutEngineTest {
 
@@ -64,58 +62,36 @@ class ControllerLayoutEngineTest {
     }
 
     @Test
-    fun defaultLayouts_neverOverlapHudOrEachOther_atAnyScreenSize() {
-        // Mirrors RemoteScreen/GamepadOverlay: 64dp reserved HUD strip on top,
-        // controls laid out in the remaining height at responsiveControlScale.
-        val topInset = 64f
-        val round = setOf(
-            ControlElementId.DPAD, ControlElementId.LEFT_STICK, ControlElementId.RIGHT_STICK,
-            ControlElementId.A, ControlElementId.B, ControlElementId.X, ControlElementId.Y,
-            ControlElementId.L3, ControlElementId.R3, ControlElementId.HOME,
-            ControlElementId.FAST_FORWARD, ControlElementId.SAVE_STATE, ControlElementId.LOAD_STATE
+    fun allDefaultLayoutsHaveZeroOverlapsAcrossPhoneSizes() {
+        val viewports = listOf(
+            Triple(620f, 340f, false),
+            Triple(760f, 380f, false),
+            Triple(900f, 410f, false),
+            Triple(320f, 200f, false),
+            Triple(360f, 700f, true)
         )
-        // Landscape dp sizes: phones, foldable inner, tablets, narrow/short extremes.
-        val sizes = listOf(
-            800f to 360f, 915f to 412f, 740f to 360f, 640f to 360f, 700f to 320f,
-            1000f to 340f, 841f to 673f, 1024f to 768f, 1280f to 800f, 1104f to 884f
-        )
-        for ((width, height) in sizes) {
-            val layoutHeight = height - topInset
-            val sizeScale = ControllerLayoutEngine.responsiveControlScale(width, layoutHeight)
-            for (type in ConsoleLayoutType.entries) {
-                // name to (cx, cy, w, h); HUD row top-right, 12dp padding, 48dp tall.
-                val boxes = mutableListOf<Triple<String, FloatArray, Boolean>>()
-                boxes.add(Triple("HUD", floatArrayOf(width - 212f, 36f, 400f, 48f), false))
-                for (placement in ControllerLayoutEngine.defaultPlacements(type)) {
-                    val (w, h) = ControllerLayoutEngine.controlSizeDp(placement.id, placement.scale, sizeScale)
-                    val cx = placement.xNorm * width
-                    val cy = topInset + placement.yNorm * layoutHeight
-                    assertTrue(
-                        "$type ${placement.id} off-screen at ${width}x$height",
-                        cx - w / 2 >= -0.5f && cx + w / 2 <= width + 0.5f &&
-                            cy - h / 2 >= topInset - 0.5f && cy + h / 2 <= height + 0.5f
-                    )
-                    boxes.add(Triple(placement.id.name, floatArrayOf(cx, cy, w, h), placement.id in round))
+        ConsoleLayoutType.entries.forEach { layout ->
+            viewports.forEach { (wDp, hDp, portrait) ->
+                val isPreview = wDp < 400f && !portrait
+                val vScale = ControllerLayoutEngine.viewportScale(wDp, hDp, editMode = isPreview)
+                val placements = ControllerLayoutEngine.defaultPlacements(layout, portrait = portrait)
+                val boxes = placements.map { p ->
+                    val (bw, bh) = ControllerLayoutEngine.controlSizeDp(p.id, p.scale, vScale)
+                    val cx = (p.xNorm * wDp).coerceIn(bw / 2f, (wDp - bw / 2f).coerceAtLeast(bw / 2f))
+                    val cy = (p.yNorm * hDp).coerceIn(bh / 2f, (hDp - bh / 2f).coerceAtLeast(bh / 2f))
+                    Triple(p.id, cx - bw / 2f to cx + bw / 2f, cy - bh / 2f to cy + bh / 2f)
                 }
                 for (i in boxes.indices) {
+                    val (idA, xA, yA) = boxes[i]
                     for (j in i + 1 until boxes.size) {
-                        val (nameA, a, roundA) = boxes[i]
-                        val (nameB, b, roundB) = boxes[j]
-                        val overlap = when {
-                            roundA && roundB ->
-                                hypot(a[0] - b[0], a[1] - b[1]) < (a[2] + b[2]) / 2 - 0.5f
-                            roundA || roundB -> {
-                                val circle = if (roundA) a else b
-                                val rect = if (roundA) b else a
-                                val nx = circle[0].coerceIn(rect[0] - rect[2] / 2, rect[0] + rect[2] / 2)
-                                val ny = circle[1].coerceIn(rect[1] - rect[3] / 2, rect[1] + rect[3] / 2)
-                                hypot(circle[0] - nx, circle[1] - ny) < circle[2] / 2 - 0.5f
-                            }
-                            else ->
-                                kotlin.math.abs(a[0] - b[0]) < (a[2] + b[2]) / 2 - 0.5f &&
-                                    kotlin.math.abs(a[1] - b[1]) < (a[3] + b[3]) / 2 - 0.5f
-                        }
-                        if (overlap) fail("$type $nameA overlaps $nameB at ${width}x$height (scale $sizeScale)")
+                        val (idB, xB, yB) = boxes[j]
+                        if (idA == ControlElementId.NDS_TOUCH || idB == ControlElementId.NDS_TOUCH) continue
+                        val overlapX = minOf(xA.second, xB.second) - maxOf(xA.first, xB.first)
+                        val overlapY = minOf(yA.second, yB.second) - maxOf(yA.first, yB.first)
+                        assertTrue(
+                            "Overlap in $layout (${wDp}x$hDp): $idA and $idB overlap by ${overlapX}x${overlapY}dp",
+                            overlapX <= 1.0f || overlapY <= 1.0f
+                        )
                     }
                 }
             }

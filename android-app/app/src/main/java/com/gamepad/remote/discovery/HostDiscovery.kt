@@ -3,6 +3,8 @@ package com.gamepad.remote.discovery
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
+import com.gamepad.remote.protocol.ProtocolConstants
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -21,7 +23,7 @@ import java.net.Socket
 import java.net.URI
 import java.net.URLDecoder
 
-enum class TransportType { WIFI }
+enum class TransportType { WIFI, USB_TETHER, USB_ADB }
 
 data class DiscoveredHost(
     val id: String,
@@ -48,53 +50,15 @@ object QrPairingParser {
         if (params["v"] != "2") return null
         val secretHex = params["secret"]?.trim() ?: return null
         if (!HEX_128_REGEX.matches(secretHex)) return null
-        // A scanned QR is untrusted input: the host must be a private or
-        // link-local address (never public, loopback, or a hostname that
-        // could resolve elsewhere), and the port must be present and
-        // valid — no silent defaults.
-        val host = params["host"]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        if (!isPrivateOrLinkLocalHost(host)) return null
-        val port = params["port"]?.trim()?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+        val name = params["name"]?.takeIf { it.isNotBlank() } ?: "Host"
+        val host = params["host"]?.takeIf { it.isNotBlank() }
+        val port = params["port"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: ProtocolConstants.DEFAULT_HOST_PORT
         return QrPairingPayload(
-            name = sanitizeName(params["name"]),
+            name = name,
             host = host,
             port = port,
             secretHex = secretHex.lowercase()
         )
-    }
-
-    /** Strips control/ANSI/bidi-override characters and caps at 48 chars. */
-    fun sanitizeName(raw: String?): String {
-        if (raw.isNullOrBlank()) return "Host"
-        val clean = raw.filter { c ->
-            !c.isISOControl() && c != '\u001B' &&
-                c !in '\u202A'..'\u202E' && c !in '\u2066'..'\u2069' &&
-                c != '\u200E' && c != '\u200F' && c != '\uFEFF'
-        }.trim().take(48).trim()
-        return clean.ifEmpty { "Host" }
-    }
-
-    fun isPrivateOrLinkLocalHost(host: String): Boolean {
-        val h = host.trim().trim('[', ']').lowercase()
-        val v4 = h.split('.')
-        if (v4.size == 4 && v4.all { it.isNotEmpty() && it.all(Char::isDigit) }) {
-            val octets = v4.map { it.toIntOrNull() ?: return false }
-            if (octets.any { it !in 0..255 }) return false
-            // Reject non-canonical forms (leading zeros) that some parsers
-            // reinterpret as octal.
-            if (v4.any { it.length > 1 && it.startsWith("0") }) return false
-            val (a, b) = octets[0] to octets[1]
-            return a == 10 ||
-                (a == 172 && b in 16..31) ||
-                (a == 192 && b == 168) ||
-                (a == 169 && b == 254)
-        }
-        if (h.contains(':')) {
-            // IPv6 unique-local fc00::/7 or link-local fe80::/10 only.
-            val first = h.substringBefore(':').toIntOrNull(16) ?: return false
-            return (first and 0xFE00) == 0xFC00 || (first and 0xFFC0) == 0xFE80
-        }
-        return false
     }
 
     private fun parseQuery(rawQuery: String?): Map<String, String> {
@@ -116,6 +80,23 @@ object QrPairingParser {
         val ipv4 = Regex("^((25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\.){3}(25[0-5]|2[0-4]\\d|[01]?\\d\\d?)$")
         val hostname = Regex("^[a-zA-Z0-9.-]{1,253}$")
         return ipv4.matches(trimmed) || hostname.matches(trimmed)
+    }
+}
+
+/**
+ * Pure matching for QR codes that carry no host= address: pick the
+ * discovered host to pair with, or null when it would be a guess.
+ * Pairing secrets are attempt-limited, so never auto-pair against an
+ * ambiguous set: a unique name match wins, otherwise a single discovered
+ * host is unambiguous, anything else needs the user to choose/rescan.
+ */
+object QrHostMatcher {
+    fun match(qrName: String, discovered: List<DiscoveredHost>): DiscoveredHost? {
+        val wifi = discovered.filter { it.transport == TransportType.WIFI }
+        val byName = wifi.filter { it.name.equals(qrName.trim(), ignoreCase = true) }
+        if (byName.size == 1) return byName.single()
+        if (byName.size > 1) return null
+        return wifi.singleOrNull()
     }
 }
 
@@ -141,13 +122,14 @@ class HostDiscoveryManager(private val context: Context) {
     private var subnetScanJob: Job? = null
     private val hostsLock = Any()
     private var discoveryListener: NsdManager.DiscoveryListener? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
 
     fun startDiscovery() {
         startNsd()
         scanWifiSubnet()
     }
 
-    fun scanWifiSubnet(port: Int = 47890) {
+    fun scanWifiSubnet(port: Int = ProtocolConstants.DEFAULT_HOST_PORT) {
         subnetScanJob?.cancel()
         subnetScanJob = scanScope.launch {
             _isScanning.value = true
@@ -207,6 +189,7 @@ class HostDiscoveryManager(private val context: Context) {
     private fun startNsd() {
         val mgr = nsdManager ?: return
         if (discoveryListener != null) return
+        acquireMulticastLock()
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(regType: String) {}
             override fun onDiscoveryStopped(serviceType: String) {}
@@ -254,6 +237,30 @@ class HostDiscoveryManager(private val context: Context) {
             runCatching { nsdManager?.stopServiceDiscovery(listener) }
         }
         discoveryListener = null
+        releaseMulticastLock()
+    }
+
+    /**
+     * mDNS announcements are multicast; without a MulticastLock many
+     * devices filter them out while the screen/radio dozes, so NSD
+     * discovery silently finds nothing. Held only while discovering.
+     * Requires CHANGE_WIFI_MULTICAST_STATE (declared in the manifest).
+     */
+    private fun acquireMulticastLock() {
+        if (multicastLock?.isHeld == true) return
+        val wm = context.applicationContext
+            .getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+        multicastLock = runCatching {
+            wm.createMulticastLock("GamePad:NsdDiscovery").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }.getOrNull()
+    }
+
+    private fun releaseMulticastLock() {
+        runCatching { if (multicastLock?.isHeld == true) multicastLock?.release() }
+        multicastLock = null
     }
 
     private fun upsertHost(host: DiscoveredHost) {

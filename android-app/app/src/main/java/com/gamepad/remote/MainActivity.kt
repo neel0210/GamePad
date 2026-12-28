@@ -9,12 +9,15 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -22,7 +25,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -30,10 +35,14 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.gamepad.remote.discovery.QrPairingPayload
 import com.gamepad.remote.discovery.QrScannerScreen
+import com.gamepad.remote.protocol.ProtocolConstants
 import com.gamepad.remote.service.ConnectionState
 import com.gamepad.remote.ui.AboutScreen
+import com.gamepad.remote.ui.AppToast
+import com.gamepad.remote.ui.GlassTabBar
+import com.gamepad.remote.ui.TabItem
+import com.gamepad.remote.ui.ActivationScreen
 import com.gamepad.remote.ui.HomeScreen
 import com.gamepad.remote.ui.MainViewModel
 import com.gamepad.remote.ui.NavRoute
@@ -62,6 +71,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshLicenseHeartbeat()
+    }
+
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (viewModel.physicalMapper.onKeyEvent(event)) return true
@@ -81,8 +95,22 @@ fun GamePadApp(viewModel: MainViewModel = hiltViewModel()) {
     val currentRoute = backStack?.destination?.route
     val connState by viewModel.connectionState.collectAsState()
     var pendingOpenRemote by remember { mutableStateOf(false) }
+    var toastMessage by remember { mutableStateOf<String?>(null) }
+    var wasConnected by remember { mutableStateOf(false) }
+
+    LaunchedEffect(connState) {
+        if (connState == ConnectionState.CONNECTED && !wasConnected) {
+            toastMessage = "Connected"
+        }
+        wasConnected = connState == ConnectionState.CONNECTED
+    }
+    LaunchedEffect(toastMessage) {
+        if (toastMessage != null) {
+            kotlinx.coroutines.delay(2600)
+            toastMessage = null
+        }
+    }
     var sawConnecting by remember { mutableStateOf(false) }
-    var pendingQrPairing by remember { mutableStateOf<QrPairingPayload?>(null) }
 
     LaunchedEffect(connState, currentRoute, pendingOpenRemote) {
         if (pendingOpenRemote) {
@@ -109,13 +137,53 @@ fun GamePadApp(viewModel: MainViewModel = hiltViewModel()) {
         }
     }
 
+    val isImmersiveRoute = currentRoute == NavRoute.Remote.route || currentRoute == NavRoute.QrScanner.route
+    val showTabBar = currentRoute in listOf(
+        NavRoute.Home.route, NavRoute.Settings.route, NavRoute.About.route
+    )
+    val selectedTab = when (currentRoute) {
+        NavRoute.Home.route -> 0
+        NavRoute.Remote.route -> 1
+        NavRoute.Settings.route, NavRoute.About.route -> 2
+        else -> -1
+    }
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            if (showTabBar) {
+                GlassTabBar(
+                    tabs = listOf(
+                        TabItem("Home", Icons.Rounded.Home),
+                        TabItem("Remote", Icons.Rounded.SportsEsports),
+                        TabItem("Settings", Icons.Rounded.Settings)
+                    ),
+                    selectedIndex = selectedTab,
+                    onSelect = { index ->
+                        when (index) {
+                            0 -> navController.navigate(NavRoute.Home.route) {
+                                launchSingleTop = true
+                                popUpTo(NavRoute.Home.route) { inclusive = false }
+                            }
+                            1 -> {
+                                if (connState == ConnectionState.CONNECTED) {
+                                    navController.navigate(NavRoute.Remote.route) { launchSingleTop = true }
+                                } else {
+                                    toastMessage = "Pair a computer first"
+                                    navController.navigate(NavRoute.Home.route) { launchSingleTop = true }
+                                }
+                            }
+                            2 -> navController.navigate(NavRoute.Settings.route) { launchSingleTop = true }
+                        }
+                    }
+                )
+            }
+        }
     ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
             startDestination = NavRoute.Home.route,
-            modifier = Modifier.padding(innerPadding)
+            modifier = if (isImmersiveRoute) Modifier else Modifier.padding(innerPadding)
         ) {
             composable(NavRoute.Home.route) {
                 HomeScreen(
@@ -135,9 +203,19 @@ fun GamePadApp(viewModel: MainViewModel = hiltViewModel()) {
             }
             composable(NavRoute.QrScanner.route) {
                 QrScannerScreen(
-                    // Never pair straight from a scan: show a consent sheet
-                    // naming the host first (see pendingQrPairing below).
-                    onQrScanned = { qr -> pendingQrPairing = qr },
+                    onQrScanned = { qr ->
+                        // Host-less QRs are resolved against discovered
+                        // hosts inside pairWithQr (with an explanatory
+                        // error on Home if none matches) instead of
+                        // silently popping back.
+                        viewModel.pairWithQr(qr) { res ->
+                            res.onSuccess {
+                                pendingOpenRemote = true
+                                sawConnecting = false
+                            }
+                            navController.popBackStack(NavRoute.Home.route, inclusive = false)
+                        }
+                    },
                     onCancel = { navController.popBackStack() }
                 )
             }
@@ -153,7 +231,7 @@ fun GamePadApp(viewModel: MainViewModel = hiltViewModel()) {
                     viewModel = viewModel,
                     hostName = entry.arguments?.getString("hostName") ?: "Host",
                     address = entry.arguments?.getString("address") ?: "",
-                    port = entry.arguments?.getInt("port") ?: 47890,
+                    port = entry.arguments?.getInt("port") ?: ProtocolConstants.DEFAULT_HOST_PORT,
                     onDone = { navController.popBackStack() }
                 )
             }
@@ -174,40 +252,12 @@ fun GamePadApp(viewModel: MainViewModel = hiltViewModel()) {
                 TroubleshootingScreen(onBack = { navController.popBackStack() })
             }
         }
-
-        pendingQrPairing?.let { qr ->
-            AlertDialog(
-                onDismissRequest = { pendingQrPairing = null },
-                title = { Text("Pair with this host?") },
-                text = {
-                    Text(
-                        "\"${qr.name}\" at ${qr.host}:${qr.port}\n\n" +
-                            "Pairing lets this host receive keyboard, mouse, and " +
-                            "gamepad input from your phone. Only continue if you " +
-                            "scanned the code shown on your own computer."
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        pendingQrPairing = null
-                        val hostIp = qr.host
-                        if (!hostIp.isNullOrBlank()) {
-                            viewModel.pairWithQrSecret(hostIp, qr.port, qr.secretHex, qr.name) { res ->
-                                res.onSuccess {
-                                    pendingOpenRemote = true
-                                    sawConnecting = false
-                                    navController.popBackStack(NavRoute.Home.route, inclusive = false)
-                                }.onFailure {
-                                    navController.popBackStack(NavRoute.Home.route, inclusive = false)
-                                }
-                            }
-                        }
-                    }) { Text("Pair") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { pendingQrPairing = null }) { Text("Cancel") }
-                }
-            )
+        AppToast(
+            message = toastMessage,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = if (showTabBar) 96.dp else 28.dp)
+        )
         }
     }
 }
