@@ -1595,11 +1595,8 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         let rHalo = rBall + scale * 0.55
 
         let obsidian = CGColor(red: 20/255, green: 22/255, blue: 29/255, alpha: 1)
-        let redTop = CGColor(red: 183/255, green: 28/255, blue: 28/255, alpha: 1)
-        let redEye = CGColor(red: 211/255, green: 47/255, blue: 47/255, alpha: 1)
         let redBright = CGColor(red: 229/255, green: 57/255, blue: 53/255, alpha: 1)
-        let pearlWhite = CGColor(red: 248/255, green: 250/255, blue: 252/255, alpha: 1)
-        let accentGold = CGColor(red: 1, green: 202/255, blue: 40/255, alpha: 1)
+        let indigo = CGColor(red: 61/255, green: 52/255, blue: 139/255, alpha: 1)
 
         for my in 0..<w {
             for mx in 0..<w {
@@ -1610,48 +1607,34 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                 if hypot(cx - center, cy - center) < rHalo + scale * 0.45 { continue }
 
                 let isFinder = (mx < 7 && my < 7) || (mx >= w - 7 && my < 7) || (mx < 7 && my >= w - 7)
+                ctx.setFillColor(obsidian)
                 if isFinder {
-                    let isCore = ((2...4).contains(mx) && (2...4).contains(my))
-                        || ((w - 5...w - 3).contains(mx) && (2...4).contains(my))
-                        || ((2...4).contains(mx) && (w - 5...w - 3).contains(my))
-                    ctx.setFillColor(isCore ? redEye : obsidian)
                     ctx.fill(CGRect(x: CGFloat(mx + quiet) * scale, y: CGFloat(my + quiet) * scale, width: scale, height: scale))
                 } else {
-                    ctx.setFillColor(my < w / 2 ? redTop : obsidian)
                     let r = scale * 0.43
                     ctx.fillEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
                 }
             }
         }
 
+        // Center emblem: GamePad logo tile (indigo rounded square,
+        // white D-pad, red button) inside a white halo.
         ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
         ctx.fillEllipse(in: CGRect(x: center - rHalo, y: center - rHalo, width: rHalo * 2, height: rHalo * 2))
 
-        ctx.setFillColor(obsidian)
-        ctx.fillEllipse(in: CGRect(x: center - rBall, y: center - rBall, width: rBall * 2, height: rBall * 2))
+        let r = rBall
+        let tile = CGRect(x: center - r, y: center - r, width: r * 2, height: r * 2)
+        ctx.setFillColor(indigo)
+        ctx.addPath(CGPath(roundedRect: tile, cornerWidth: r * 0.45, cornerHeight: r * 0.45, transform: nil))
+        ctx.fillPath()
 
-        let rInner = rBall * 0.85
-        ctx.saveGState()
-        ctx.addEllipse(in: CGRect(x: center - rInner, y: center - rInner, width: rInner * 2, height: rInner * 2))
-        ctx.clip()
-        ctx.setFillColor(redBright)
-        ctx.fill(CGRect(x: center - rInner, y: center - rInner, width: rInner * 2, height: rInner))
-        ctx.setFillColor(pearlWhite)
-        ctx.fill(CGRect(x: center - rInner, y: center, width: rInner * 2, height: rInner))
-        ctx.setFillColor(obsidian)
-        let beltH = rBall * 0.26
-        ctx.fill(CGRect(x: center - rInner, y: center - beltH * 0.5, width: rInner * 2, height: beltH))
-        ctx.restoreGState()
-
-        let btnOuter = rBall * 0.34
-        let btnMid = rBall * 0.22
-        let btnCore = rBall * 0.12
-        ctx.setFillColor(obsidian)
-        ctx.fillEllipse(in: CGRect(x: center - btnOuter, y: center - btnOuter, width: btnOuter * 2, height: btnOuter * 2))
         ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-        ctx.fillEllipse(in: CGRect(x: center - btnMid, y: center - btnMid, width: btnMid * 2, height: btnMid * 2))
-        ctx.setFillColor(accentGold)
-        ctx.fillEllipse(in: CGRect(x: center - btnCore, y: center - btnCore, width: btnCore * 2, height: btnCore * 2))
+        ctx.fill(CGRect(x: center - 0.62 * r, y: center - 0.14 * r, width: 0.84 * r, height: 0.28 * r))
+        ctx.fill(CGRect(x: center - 0.34 * r, y: center - 0.42 * r, width: 0.28 * r, height: 0.84 * r))
+
+        ctx.setFillColor(redBright)
+        let btnR = 0.18 * r
+        ctx.fillEllipse(in: CGRect(x: center + 0.52 * r - btnR, y: center - btnR, width: btnR * 2, height: btnR * 2))
 
         guard let finalCG = ctx.makeImage() else { return nil }
         return NSImage(cgImage: finalCG, size: NSSize(width: pxW, height: pxW))
