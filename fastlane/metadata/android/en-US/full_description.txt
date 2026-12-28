@@ -11,4 +11,4 @@ Features:
 
 You also need the GamePad Host app running on your computer; it is open source and available from the project repository.
 
-GamePad Remote is open source under the MIT License. This edition receives security updates; see the repository for details.
+GamePad Remote is open source under the MIT License.
