@@ -1,5 +1,6 @@
 package com.gamepad.remote.ui
 
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,9 +24,21 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Dialpad
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -36,13 +49,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -54,18 +67,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.gamepad.remote.data.RemoteTheme
 import com.gamepad.remote.discovery.DiscoveredHost
 import com.gamepad.remote.discovery.QrPairingParser
 import com.gamepad.remote.discovery.TransportType
+import com.gamepad.remote.discovery.UsbStatus
 import com.gamepad.remote.gamepad.ConsoleLayoutType
 import com.gamepad.remote.gamepad.ControlElementId
 import com.gamepad.remote.gamepad.GamepadOverlay
+import com.gamepad.remote.gamepad.paletteForTheme
+import com.gamepad.remote.ui.theme.LogoBadge
+import com.gamepad.remote.protocol.ProtocolConstants
 import com.gamepad.remote.service.ConnectionState
 import com.gamepad.remote.ui.theme.AppPalette
 import com.gamepad.remote.update.UpdateState
@@ -91,16 +110,32 @@ fun HomeScreen(
     val profile by viewModel.controllerProfile.collectAsState()
     val activeGameProfile by viewModel.activeGameProfile.collectAsState()
     val savedPresets by viewModel.savedPresets.collectAsState()
+    val presetMessage by viewModel.presetMessage.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
     val isScanningHosts by viewModel.isScanningHosts.collectAsState()
     val peerVersionNotice by viewModel.peerVersionNotice.collectAsState()
+    val usbStatus by viewModel.usbStatus.collectAsState()
+    val licenseState by viewModel.licenseState.collectAsState()
 
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showPinChooser by remember { mutableStateOf(false) }
     var showConsoleDialog by remember { mutableStateOf(false) }
     var showLayoutEditor by remember { mutableStateOf(false) }
     var manualIp by remember { mutableStateOf("") }
-    var manualPort by remember { mutableStateOf("47890") }
+    var manualPort by remember { mutableStateOf(ProtocolConstants.DEFAULT_HOST_PORT.toString()) }
+    var showThemeSheet by remember { mutableStateOf(false) }
+    var showPairOptionsSheet by remember { mutableStateOf(false) }
+    var toastMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(toastMessage) {
+        if (toastMessage != null) {
+            kotlinx.coroutines.delay(2600)
+            toastMessage = null
+        }
+    }
+    LaunchedEffect(presetMessage) {
+        if (!presetMessage.isNullOrBlank()) toastMessage = presetMessage
+    }
 
     LaunchedEffect(hosts, settings.autoReconnect) {
         viewModel.attemptAutoReconnect()
@@ -120,12 +155,19 @@ fun HomeScreen(
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter
     ) {
+        PullToRefreshBox(
+            isRefreshing = isScanningHosts,
+            onRefresh = { viewModel.refreshWifiDevices() },
+            modifier = Modifier.fillMaxSize()
+        ) {
         Column(
             modifier = Modifier
+                .align(Alignment.TopCenter)
                 .widthIn(max = 540.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+                .padding(horizontal = 20.dp, vertical = 18.dp)
+                .padding(bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Top bar: Title + Gear button
@@ -134,11 +176,28 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "GamePad",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LogoBadge(size = 34.dp)
+                    Text(
+                        text = "GamePad",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    if (licenseState.isActivated) {
+                        Surface(shape = CircleShape, color = AppPalette.AppGold) {
+                            Text(
+                                text = "PRO",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF241A02),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
                 Box {
                     IconButton(
                         onClick = { showSettingsSheet = true },
@@ -208,7 +267,16 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (notice.localIsOlder && viewModel.updaterEnabled) {
+                            if (notice.localIsOlder && viewModel.isPro) {
+                                // Pro updates come from Google Play, not the
+                                // free flavor's GitHub self-updater.
+                                Text(
+                                    text = "Update GamePad Pro in Google Play to match.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else if (notice.localIsOlder) {
                                 val avail = updateState as? UpdateState.Available
                                 Button(
                                     onClick = {
@@ -224,7 +292,7 @@ fun HomeScreen(
                                 }
                             } else {
                                 Text(
-                                    text = if (notice.localIsOlder) "Update GamePad Remote from your app store to match." else "Update GamePad Host on your computer to match.",
+                                    text = "Update GamePad Host on your computer to match.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f)
@@ -307,14 +375,20 @@ fun HomeScreen(
                     ConnectionState.CONNECTING, ConnectionState.RECONNECTING -> AppPalette.AppGold
                     ConnectionState.DISCONNECTED -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
+                val transportLabel = when (stats.activeTransport) {
+                    TransportType.WIFI -> "Wi-Fi"
+                    TransportType.USB_TETHER -> "USB tethering"
+                    TransportType.USB_ADB -> "USB (ADB)"
+                }
+                val rttMs = if (stats.activeTransport == TransportType.WIFI) stats.wifiRttMs else stats.usbRttMs
                 val subtitle = when (connState) {
-                    ConnectionState.CONNECTED -> "Ready · Wi-Fi · ${stats.wifiRttMs.roundToInt()} ms"
-                    ConnectionState.CONNECTING -> "Connecting over Wi-Fi…"
+                    ConnectionState.CONNECTED -> "Ready · $transportLabel · ${rttMs.roundToInt()} ms"
+                    ConnectionState.CONNECTING -> "Connecting over $transportLabel…"
                     ConnectionState.RECONNECTING -> "Reconnecting…"
                     ConnectionState.DISCONNECTED -> primarySaved?.let { "Saved · ${it.address}:${it.port}" } ?: "Standby"
                 }
 
-                SectionCard {
+                SectionCard(modifier = Modifier.entrance(0)) {
                     Column(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -329,9 +403,26 @@ fun HomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.weight(1f)
                             ) {
+                                val pulseTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "connPulse")
+                                val pulseScale by pulseTransition.animateFloat(
+                                    initialValue = 1f,
+                                    targetValue = if (connState == ConnectionState.CONNECTED) 1.45f else 1f,
+                                    animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                                        animation = androidx.compose.animation.core.tween(750),
+                                        repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+                                    ),
+                                    label = "connPulseScale"
+                                )
                                 Box(
                                     modifier = Modifier
                                         .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor.copy(alpha = 0.35f))
+                                        .padding(2.dp)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size((10 * pulseScale).dp)
                                         .clip(CircleShape)
                                         .background(dotColor)
                                 )
@@ -390,16 +481,25 @@ fun HomeScreen(
             }
 
             // Pair a computer card
-            SectionCard {
+            SectionCard(modifier = Modifier.entrance(1)) {
                 Column(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "Pair a computer",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Pair a computer",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        TextButton(onClick = { showPairOptionsSheet = true }) {
+                            Text("Options", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
 
                     Button(
                         onClick = onOpenQrScanner,
@@ -412,6 +512,13 @@ fun HomeScreen(
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
                     ) {
+                        GradientIconTile(
+                            icon = Icons.Rounded.QrCodeScanner,
+                            colors = listOf(AppPalette.AccentRed, AppPalette.AppGold),
+                            contentDescription = null,
+                            tileSize = 34.dp, iconSize = 18.dp
+                        )
+                        Spacer(Modifier.width(10.dp))
                         Text("Scan QR code", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     }
 
@@ -426,9 +533,75 @@ fun HomeScreen(
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
                     ) {
+                        GradientIconTile(
+                            icon = Icons.Rounded.Dialpad,
+                            colors = listOf(AppPalette.IndigoShell, AppPalette.IndigoBright),
+                            contentDescription = null,
+                            tileSize = 34.dp, iconSize = 18.dp
+                        )
+                        Spacer(Modifier.width(10.dp))
                         Text("Enter 6-digit PIN", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     }
 
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.connectViaUsb(
+                                onConnected = onOpenRemote,
+                                onNeedPairing = onPairHost
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 44.dp)
+                    ) {
+                        GradientIconTile(
+                            icon = Icons.Rounded.Usb,
+                            colors = listOf(AppPalette.AppEmerald, AppPalette.AppBlue),
+                            contentDescription = null,
+                            tileSize = 34.dp, iconSize = 18.dp
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text("Connect via USB", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                    }
+
+                    if (usbStatus !is UsbStatus.Idle) {
+                        Text(
+                            text = usbStatus.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (usbStatus is UsbStatus.Error) {
+                                AppPalette.AccentRed
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                        usbStatus.fixHint?.let { hint ->
+                            Text(
+                                text = hint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (usbStatus.showChecklist) {
+                            Text(
+                                text = "USB checklist:\n" +
+                                    "• Cable plugged into the PC\n" +
+                                    "• USB tethering on (Settings → Network → Hotspot & tethering), or for the ADB path: " +
+                                    "File transfer mode + USB debugging on + authorization prompt accepted\n" +
+                                    "• GamePad Host open on the PC (allow it through the firewall on private networks)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = { viewModel.shareUsbDiagnostics() }) {
+                            Text("Share USB diagnostics", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -444,8 +617,211 @@ fun HomeScreen(
                             Text("Rescan", style = MaterialTheme.typography.labelMedium)
                         }
                     }
-                    if (isScanningHosts) {
+                    if (isScanningHosts && hosts.isEmpty()) {
+                        HostSkeletonRow()
+                        HostSkeletonRow()
+                    } else if (isScanningHosts) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+
+            // Saved computers: swipe right to connect, left to forget
+            if (savedHosts.isNotEmpty()) {
+                SectionCard(modifier = Modifier.entrance(2)) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Saved computers",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Swipe right to connect · swipe left to forget",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        savedHosts.forEach { saved ->
+                            SwipeActionRow(
+                                rightLabel = "Connect",
+                                rightIcon = Icons.Rounded.PlayArrow,
+                                rightColor = AppPalette.AppEmerald,
+                                onSwipeRight = {
+                                    viewModel.connectToHost(
+                                        DiscoveredHost(
+                                            id = saved.id,
+                                            name = saved.name,
+                                            address = saved.address,
+                                            port = saved.port,
+                                            transport = TransportType.WIFI
+                                        )
+                                    )
+                                    onOpenRemote()
+                                },
+                                leftLabel = "Forget",
+                                leftIcon = Icons.Rounded.Delete,
+                                leftColor = AppPalette.AccentRed,
+                                onSwipeLeft = {
+                                    viewModel.forgetTrustedHost(saved.id)
+                                    toastMessage = "Forgot ${saved.name}"
+                                }
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        GradientIconTile(
+                                            icon = Icons.Rounded.SportsEsports,
+                                            colors = listOf(AppPalette.IndigoShell, AppPalette.AccentRed),
+                                            contentDescription = null
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(saved.name, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                            Text(
+                                                "${saved.address}:${saved.port}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Text("›", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Quick actions
+            SectionCard(modifier = Modifier.entrance(3)) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = "Quick actions",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        val quickActions = listOf(
+                            Triple("Gyro", Icons.Rounded.Tune, listOf(AppPalette.IndigoShell, AppPalette.AppBlue)),
+                            Triple("Macros", Icons.Rounded.Bolt, listOf(AppPalette.AppGold, AppPalette.AccentRed)),
+                            Triple("Themes", Icons.Rounded.Palette, listOf(AppPalette.AccentRed, AppPalette.IndigoBright)),
+                            Triple("Layouts", Icons.Rounded.GridView, listOf(AppPalette.AppEmerald, AppPalette.AppBlue))
+                        )
+                        quickActions.forEach { (label, icon, colors) ->
+                            val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                                modifier = Modifier
+                                    .pressScale(interaction)
+                                    .clickable(interactionSource = interaction, indication = null) {
+                                        when (label) {
+                                            "Gyro", "Macros" -> showSettingsSheet = true
+                                            "Themes" -> showThemeSheet = true
+                                            else -> showLayoutEditor = true
+                                        }
+                                    }
+                            ) {
+                                GradientIconTile(
+                                    icon = icon,
+                                    colors = colors,
+                                    contentDescription = label,
+                                    tileSize = 56.dp,
+                                    iconSize = 26.dp
+                                )
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Theme carousel
+            SectionCard(modifier = Modifier.entrance(4)) {
+                Column(
+                    modifier = Modifier.padding(vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Themes",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 18.dp)
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp)
+                    ) {
+                        items(RemoteTheme.entries) { theme ->
+                            val palette = paletteForTheme(theme)
+                            val selected = settings.remoteTheme == theme
+                            val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                                modifier = Modifier
+                                    .pressScale(interaction)
+                                    .clickable(interactionSource = interaction, indication = null) {
+                                        if (theme.isAccent && licenseState.payload?.hasAccentThemesFlag != true) {
+                                            toastMessage = "${theme.label} is a Pro theme"
+                                        } else {
+                                            viewModel.setRemoteTheme(theme)
+                                            toastMessage = "${theme.label} theme applied"
+                                        }
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 92.dp, height = 64.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(Color(palette.bgGlow), Color(palette.accent), Color(palette.highlight))
+                                            )
+                                        )
+                                        .border(
+                                            if (selected) 2.dp else 1.dp,
+                                            if (selected) Color.White else Color.White.copy(alpha = 0.18f),
+                                            RoundedCornerShape(16.dp)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SportsEsports,
+                                        contentDescription = theme.label,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                                Text(
+                                    text = theme.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -506,14 +882,182 @@ fun HomeScreen(
                 }
             }
         }
+        }
+        SpeedDial(
+            actions = listOf(
+                SpeedDialAction(
+                    label = "Scan QR",
+                    icon = Icons.Rounded.QrCodeScanner,
+                    colors = listOf(AppPalette.AccentRed, AppPalette.AppGold),
+                    onClick = onOpenQrScanner
+                ),
+                SpeedDialAction(
+                    label = "Enter PIN",
+                    icon = Icons.Rounded.Dialpad,
+                    colors = listOf(AppPalette.IndigoShell, AppPalette.IndigoBright),
+                    onClick = { showPinChooser = true }
+                ),
+                SpeedDialAction(
+                    label = "Connect USB",
+                    icon = Icons.Rounded.Usb,
+                    colors = listOf(AppPalette.AppEmerald, AppPalette.AppBlue),
+                    onClick = {
+                        viewModel.connectViaUsb(
+                            onConnected = onOpenRemote,
+                            onNeedPairing = onPairHost
+                        )
+                    }
+                )
+            ),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 20.dp, bottom = 96.dp)
+        )
+        AppToast(
+            message = toastMessage,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 96.dp)
+        )
+    }
+
+    if (showPairOptionsSheet) {
+        AppBottomSheet(onDismiss = { showPairOptionsSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Pair a computer",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                val pairOptions = listOf(
+                    Triple("Scan QR code", "Fastest — point at the host QR", Icons.Rounded.QrCodeScanner),
+                    Triple("Enter 6-digit PIN", "Type the PIN shown on the host", Icons.Rounded.Dialpad),
+                    Triple("Connect via USB", "Cable connection, lowest latency", Icons.Rounded.Usb)
+                )
+                pairOptions.forEachIndexed { index, (label, subtitle, icon) ->
+                    val colors = when (index) {
+                        0 -> listOf(AppPalette.AccentRed, AppPalette.AppGold)
+                        1 -> listOf(AppPalette.IndigoShell, AppPalette.IndigoBright)
+                        else -> listOf(AppPalette.AppEmerald, AppPalette.AppBlue)
+                    }
+                    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .entrance(index)
+                            .pressScale(interaction)
+                            .clickable(interactionSource = interaction, indication = null) {
+                                showPairOptionsSheet = false
+                                when (index) {
+                                    0 -> onOpenQrScanner()
+                                    1 -> showPinChooser = true
+                                    else -> viewModel.connectViaUsb(
+                                        onConnected = onOpenRemote,
+                                        onNeedPairing = onPairHost
+                                    )
+                                }
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            GradientIconTile(icon = icon, colors = colors, contentDescription = label, tileSize = 50.dp, iconSize = 25.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(label, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text("›", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showThemeSheet) {
+        AppBottomSheet(onDismiss = { showThemeSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "Themes",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(RemoteTheme.entries) { theme ->
+                        val palette = paletteForTheme(theme)
+                        val selected = settings.remoteTheme == theme
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                            modifier = Modifier.clickable {
+                                if (theme.isAccent && licenseState.payload?.hasAccentThemesFlag != true) {
+                                    toastMessage = "${theme.label} is a Pro theme"
+                                } else {
+                                    viewModel.setRemoteTheme(theme)
+                                    toastMessage = "${theme.label} theme applied"
+                                    showThemeSheet = false
+                                }
+                            }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 92.dp, height = 64.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(palette.bgGlow), Color(palette.accent), Color(palette.highlight))
+                                        )
+                                    )
+                                    .border(
+                                        if (selected) 2.dp else 1.dp,
+                                        if (selected) Color.White else Color.White.copy(alpha = 0.18f),
+                                        RoundedCornerShape(16.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SportsEsports,
+                                    contentDescription = theme.label,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                            Text(
+                                text = theme.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (showSettingsSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showSettingsSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
+        AppBottomSheet(onDismiss = { showSettingsSheet = false }) {
             SettingsBottomSheetContent(
                 viewModel = viewModel,
                 onDone = { showSettingsSheet = false },
@@ -526,10 +1070,15 @@ fun HomeScreen(
     }
 
     if (showPinChooser) {
-        AlertDialog(
-            onDismissRequest = { showPinChooser = false },
-            title = { Text("Enter 6-digit PIN") },
-            text = {
+        AppBottomSheet(onDismiss = { showPinChooser = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Enter 6-digit PIN", style = MaterialTheme.typography.titleMedium)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -588,12 +1137,16 @@ fun HomeScreen(
                         )
                     }
                 }
-            },
-            confirmButton = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                TextButton(onClick = { showPinChooser = false }) { Text("Cancel") }
                 Button(
                     enabled = QrPairingParser.isValidIpOrHost(manualIp),
                     onClick = {
-                        val port = (manualPort.toIntOrNull() ?: 47890).coerceIn(1, 65535)
+                        val port = (manualPort.toIntOrNull() ?: ProtocolConstants.DEFAULT_HOST_PORT).coerceIn(1, 65535)
                         showPinChooser = false
                         onPairHost(
                             DiscoveredHost(
@@ -606,18 +1159,21 @@ fun HomeScreen(
                         )
                     }
                 ) { Text("Continue") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPinChooser = false }) { Text("Cancel") }
+                }
             }
-        )
+        }
     }
 
     if (showConsoleDialog) {
-        AlertDialog(
-            onDismissRequest = { showConsoleDialog = false },
-            title = { Text("Console layout") },
-            text = {
+        AppBottomSheet(onDismiss = { showConsoleDialog = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text("Console layout", style = MaterialTheme.typography.titleMedium)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -641,16 +1197,14 @@ fun HomeScreen(
                         )
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showConsoleDialog = false }) { Text("Close") }
             }
-        )
+        }
     }
 
     if (showLayoutEditor) {
         var selectedControl by remember { mutableStateOf<ControlElementId?>(null) }
         var presetNameInput by remember { mutableStateOf("") }
+        var presetGameInput by remember { mutableStateOf("") }
         var showSavePreset by remember { mutableStateOf(false) }
 
         Dialog(
@@ -719,7 +1273,12 @@ fun HomeScreen(
                         onSaveClick = { showSavePreset = true },
                         onResetClick = { viewModel.resetLayout() },
                         onApplyPreset = viewModel::applyPreset,
-                        onDeletePreset = viewModel::deletePreset
+                        onDeletePreset = viewModel::deletePreset,
+                        presetMessage = presetMessage,
+                        onDismissPresetMessage = viewModel::clearPresetMessage,
+                        exportFileName = viewModel::presetExportFileName,
+                        onExportPreset = viewModel::exportPreset,
+                        onImportPreset = viewModel::importPreset
                     )
                 }
             }
@@ -730,17 +1289,27 @@ fun HomeScreen(
                 onDismissRequest = { showSavePreset = false },
                 title = { Text("Save preset") },
                 text = {
-                    OutlinedTextField(
-                        value = presetNameInput,
-                        onValueChange = { presetNameInput = it },
-                        label = { Text("Preset name") },
-                        singleLine = true
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = presetNameInput,
+                            onValueChange = { presetNameInput = it },
+                            label = { Text("Preset name") },
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = presetGameInput,
+                            onValueChange = { presetGameInput = it },
+                            label = { Text("Bind to game (optional)") },
+                            supportingText = { Text("Auto-applies when this game is selected") },
+                            singleLine = true
+                        )
+                    }
                 },
                 confirmButton = {
                     Button(onClick = {
-                        viewModel.savePreset(presetNameInput)
+                        viewModel.savePreset(presetNameInput, presetGameInput)
                         presetNameInput = ""
+                        presetGameInput = ""
                         showSavePreset = false
                     }) { Text("Save") }
                 },

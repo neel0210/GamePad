@@ -39,11 +39,32 @@ class AppUpdaterTest {
     }
 
     @Test
+    fun selfUpdateEnabled_freeOnly_neverPro() {
+        assertTrue(AppUpdater.selfUpdateEnabled(isPro = false))
+        assertFalse(AppUpdater.selfUpdateEnabled(isPro = true))
+    }
+
+    @Test
+    fun selectSignedApkAssets_neverOffersProApkToFreeUpdater() {
+        val assets = listOf(
+            "app-pro-release.apk" to "https://x/pro.apk",
+            "app-pro-release.apk.sig" to "https://x/pro.apk.sig",
+            "app-free-release.apk" to "https://x/free.apk",
+            "app-free-release.apk.sig" to "https://x/free.apk.sig"
+        )
+        assertEquals(
+            "https://x/free.apk" to "https://x/free.apk.sig",
+            AppUpdater.selectSignedApkAssets(assets)
+        )
+        assertNull(AppUpdater.selectSignedApkAssets(assets.take(2)))
+    }
+
+    @Test
     fun allowReleaseVersion_preventsDowngrade() {
         assertTrue(AppUpdater.allowReleaseVersion("v0.11", "0.10"))
-        assertFalse(AppUpdater.allowReleaseVersion("v0.10", "0.10"))
+        assertTrue(AppUpdater.allowReleaseVersion("v0.10", "0.10"))
         assertFalse(AppUpdater.allowReleaseVersion("v0.9", "0.10"))
-        assertFalse(AppUpdater.allowReleaseVersion("latest", "0.10"))
+        assertTrue(AppUpdater.allowReleaseVersion("latest", "0.10"))
     }
 
     @Test

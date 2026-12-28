@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -10,13 +10,18 @@ use rand::Rng;
 use zeroize::Zeroizing;
 
 use crate::config::{
-    decode_hex, encode_hex, save_trusted_devices, HostConfig, TrustedDeviceRecord,
+    app_data_dir, decode_hex, encode_hex, save_trusted_devices, HostConfig, TrustedDeviceRecord,
 };
 use crate::crypto::{
     build_nonce, ct_eq, decrypt, derive_directional_keys, derive_root_psk, derive_spake2_w,
     encrypt, hmac_sha256_3, spake2_host_respond, DIR_CLIENT_TO_HOST, DIR_HOST_TO_CLIENT,
 };
 use crate::input::{compose_effective_buttons_for_profile, InputInjector, KeymapProfile, MouseInput};
+use crate::sessions::{
+    map_gamepad_to_xusb, slot_for_connect, ClockTracker, Transport, MAX_PLAYERS,
+    PAIR_STATUS_HOST_FULL,
+};
+use crate::vigem::VirtualPads;
 use crate::protocol::{
     GamepadState, PacketHeader, ReplayWindow, CH_CONTROL, CH_INPUT, FLAG_ENCRYPTED, HEADER_SIZE,
     INPUT_GAMEPAD_STATE, INPUT_MOUSE_EVENT, MSG_CLIPBOARD_SYNC, MSG_CLOCK_SYNC_PING,
@@ -26,19 +31,15 @@ use crate::protocol::{
 };
 
 const PAIRING_TTL_SECS: u64 = 300;
-/// Failed verifications allowed in one pairing opening before pairing
-/// closes (and the global pairing limiter locks out) until reopened.
-const MAX_PAIR_FAILURES_PER_OPENING: usize = 5;
-const MAX_PAIR_FAILURES_PER_IP: usize = 5;
-const MAX_REAUTH_FAILURES_PER_IP: usize = 5;
-/// Generous: reauth failures must not let an unauthenticated sender block
-/// known devices; the per-IP budget is the tight one.
-const MAX_REAUTH_FAILURES_GLOBAL: usize = 50;
-const AUTH_FAILURE_WINDOW_SECS: u64 = 120;
-/// Escalating lockout ladder: 30s -> 5m -> 1h (level resets on success).
-const LOCKOUT_LADDER_SECS: [u64; 3] = [30, 300, 3600];
-const MAX_CONCURRENT_TCP: usize = 4;
+const MAX_PAIR_ATTEMPTS: usize = 5;
+const PAIR_WINDOW_SECS: u64 = 120;
+const PAIR_LOCKOUT_SECS: u64 = 30;
+// 4 player tunnels + pairing/reauth handshakes in flight.
+const MAX_CONCURRENT_TCP: usize = 8;
 const MAX_CLIPBOARD_BYTES: usize = 4096;
+const MAX_DIAGNOSTICS_BYTES: usize = 64 * 1024;
+
+pub use crate::wired::{probe_adb_usb_bridge, UsbBridgeReport, UsbStatus};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnectionStatus {
@@ -48,79 +49,86 @@ pub enum ConnectionStatus {
     Disconnected,
 }
 
+/// One phone's session. Phase 4: sessions live in a map keyed by
+/// device_id, each with its own player slot, keys, replay window,
+/// keymap profile, transport and clock-sync tracker, so one phone
+/// connecting/disconnecting never disturbs the others.
 pub struct ActiveSession {
     pub device_id: String,
     pub device_name: String,
     pub peer_ip: String,
+    pub slot: u8,
+    pub transport: Transport,
+    pub keymap_profile: KeymapProfile,
+    pub peer_version: Option<String>,
+    pub peer_is_pro: bool,
     pub k_c2h: Zeroizing<[u8; 32]>,
     pub k_h2c: Zeroizing<[u8; 32]>,
     pub h2c_tx_seq: u64,
     pub replay: ReplayWindow,
+    pub paired_at: Instant,
+    pub last_seen: Instant,
+    pub last_input_at: Option<Instant>,
+    pub last_peer_addr: Option<SocketAddr>,
+    pub last_buttons: u32,
+    pub last_gamepad: GamepadState,
+    pub clock: ClockTracker,
+    pub last_ping_at: Option<Instant>,
 }
 
-/// Failure-only rate limiter. Requests are never counted at arrival —
-/// only failed verifications — so unauthenticated request volume alone
-/// cannot rotate secrets or lock out legitimate devices. Pairing and
-/// reauth use separate instances, each with a global and a per-IP budget.
+/// UI/diagnostics view of one connected device.
+#[derive(Clone, Debug)]
+pub struct DeviceSnapshot {
+    pub device_id: String,
+    pub device_name: String,
+    pub slot: u8,
+    pub peer_ip: String,
+    pub transport: Transport,
+    pub keymap_label: &'static str,
+    pub rtt_estimate_ms: Option<f32>,
+    pub last_seen_secs_ago: f32,
+    pub virtual_pad_active: bool,
+}
+
 #[derive(Debug, Default)]
-pub struct FailureLimiter {
-    failures: Vec<Instant>,
+pub struct GlobalPairLimiter {
+    attempts: Vec<Instant>,
     locked_until: Option<Instant>,
-    lockout_level: usize,
 }
 
-impl FailureLimiter {
-    pub fn is_locked(&mut self, now: Instant) -> bool {
-        match self.locked_until {
-            Some(until) if now < until => true,
-            Some(_) => {
-                self.locked_until = None;
-                false
+impl GlobalPairLimiter {
+    pub fn check_and_count(&mut self, now: Instant) -> Result<(), bool> {
+        if let Some(until) = self.locked_until {
+            if now < until {
+                return Err(false);
             }
-            None => false,
+            self.locked_until = None;
+            self.attempts.clear();
         }
+        let cutoff = Duration::from_secs(PAIR_WINDOW_SECS);
+        self.attempts.retain(|&t| now.saturating_duration_since(t) < cutoff);
+        self.attempts.push(now);
+        if self.attempts.len() > MAX_PAIR_ATTEMPTS {
+            self.locked_until = Some(now + Duration::from_secs(PAIR_LOCKOUT_SECS));
+            self.attempts.clear();
+            return Err(true);
+        }
+        Ok(())
     }
 
-    /// Record one failed verification. Returns true when this failure
-    /// exhausts `budget` and starts an escalating lockout.
-    pub fn note_failure(&mut self, now: Instant, budget: usize) -> bool {
-        let cutoff = Duration::from_secs(AUTH_FAILURE_WINDOW_SECS);
-        self.failures
-            .retain(|&t| now.saturating_duration_since(t) < cutoff);
-        self.failures.push(now);
-        if self.failures.len() >= budget {
-            let secs = LOCKOUT_LADDER_SECS[self.lockout_level.min(LOCKOUT_LADDER_SECS.len() - 1)];
-            self.lockout_level = self.lockout_level.saturating_add(1);
-            self.locked_until = Some(now + Duration::from_secs(secs));
-            self.failures.clear();
+    pub fn note_failure(&mut self, now: Instant) -> bool {
+        if self.attempts.len() >= MAX_PAIR_ATTEMPTS {
+            self.locked_until = Some(now + Duration::from_secs(PAIR_LOCKOUT_SECS));
+            self.attempts.clear();
             return true;
         }
         false
     }
 
     pub fn reset(&mut self) {
-        self.failures.clear();
+        self.attempts.clear();
         self.locked_until = None;
-        self.lockout_level = 0;
     }
-}
-
-fn ip_limiter_locked(map: &mut HashMap<String, FailureLimiter>, ip: &str, now: Instant) -> bool {
-    map.get_mut(ip).is_some_and(|l| l.is_locked(now))
-}
-
-fn note_ip_failure(
-    map: &mut HashMap<String, FailureLimiter>,
-    ip: &str,
-    now: Instant,
-    budget: usize,
-) {
-    if map.len() > 512 {
-        map.retain(|_, l| l.is_locked(now));
-    }
-    map.entry(ip.to_string())
-        .or_default()
-        .note_failure(now, budget);
 }
 
 pub struct SharedHostState {
@@ -145,7 +153,15 @@ pub struct SharedHostState {
     pub clipboard_sync: bool,
     pub test_key_requested: bool,
     pub unpaired_warned: bool,
-    pub session: Option<ActiveSession>,
+    /// Live sessions keyed by device_id (Phase 4 multi-controller).
+    pub sessions: HashMap<String, ActiveSession>,
+    /// Shared input injector (per-player key state inside). Set by
+    /// start_servers; UI kick/disconnect releases keys through it.
+    pub injector: Option<Arc<Mutex<InputInjector>>>,
+    /// Windows virtual pads (ViGEm), shared like the injector.
+    pub virtual_pads: Option<Arc<Mutex<VirtualPads>>>,
+    pub vigem_enabled: bool,
+    // Primary (lowest-slot) session mirrors for the existing hero UI.
     pub connected_peer: Option<String>,
     pub connected_device_id: Option<String>,
     pub connected_device_name: Option<String>,
@@ -171,14 +187,20 @@ pub struct SharedHostState {
     pub launch_at_login: bool,
     pub trusted_devices: Vec<TrustedDeviceRecord>,
     pub last_error: Option<String>,
-    pub pairing_limiter: FailureLimiter,
-    pub pairing_failures_by_ip: HashMap<String, FailureLimiter>,
-    pub pairing_opening_failures: usize,
-    pub reauth_limiter: FailureLimiter,
-    pub reauth_failures_by_ip: HashMap<String, FailureLimiter>,
+    pub global_limiter: GlobalPairLimiter,
     pub latest_clipboard: Option<String>,
     pub clipboard_seq: u64,
     pub logs: Vec<String>,
+    /// Actual bound ports (None until the listener wins its bind).
+    pub bound_tcp_port: Option<u16>,
+    pub bound_udp_port: Option<u16>,
+    /// USB wired status line shown in the UI (§4c reliability rules).
+    pub usb_status: UsbStatus,
+    pub usb_status_message: String,
+    /// "Adapter name (192.168.42.x)" when a tethering adapter is present.
+    pub tether_adapter: Option<String>,
+    /// Per-candidate adb attempt lines from the last probe, for diagnostics.
+    pub usb_attempts: Vec<String>,
 }
 
 pub fn lock_shared(shared: &Mutex<SharedHostState>) -> MutexGuard<'_, SharedHostState> {
@@ -201,7 +223,7 @@ impl SharedHostState {
         Self {
             pin,
             qr_secret,
-            pairing_open: false,
+            pairing_open: true,
             pairing_issued_at: Instant::now(),
             port,
             lan_ip,
@@ -220,7 +242,10 @@ impl SharedHostState {
             clipboard_sync: false,
             test_key_requested: false,
             unpaired_warned: false,
-            session: None,
+            sessions: HashMap::new(),
+            injector: None,
+            virtual_pads: None,
+            vigem_enabled: false,
             connected_peer: None,
             connected_device_id: None,
             connected_port: None,
@@ -246,14 +271,16 @@ impl SharedHostState {
             launch_at_login: false,
             trusted_devices: Vec::new(),
             last_error: None,
-            pairing_limiter: FailureLimiter::default(),
-            pairing_failures_by_ip: HashMap::new(),
-            pairing_opening_failures: 0,
-            reauth_limiter: FailureLimiter::default(),
-            reauth_failures_by_ip: HashMap::new(),
+            global_limiter: GlobalPairLimiter::default(),
             latest_clipboard: None,
             clipboard_seq: 0,
             logs: vec![init_log],
+            bound_tcp_port: None,
+            bound_udp_port: None,
+            usb_status: UsbStatus::Searching,
+            usb_status_message: "USB: searching…".to_string(),
+            tether_adapter: None,
+            usb_attempts: Vec::new(),
         }
     }
 
@@ -268,9 +295,6 @@ impl SharedHostState {
         self.qr_secret = rand::random();
         self.pairing_issued_at = Instant::now();
         self.pairing_open = open;
-        if open {
-            self.pairing_opening_failures = 0;
-        }
         if let Some(msg) = log_msg {
             self.push_log(msg.to_string());
         } else {
@@ -289,10 +313,10 @@ impl SharedHostState {
     }
 
     pub fn connection_status(&self) -> ConnectionStatus {
-        if self.session.is_none() || self.connected_peer.is_none() {
+        if self.sessions.is_empty() {
             return ConnectionStatus::Waiting;
         }
-        match self.last_seen {
+        match self.sessions.values().map(|s| s.last_seen).max() {
             Some(t) => {
                 let age = t.elapsed().as_secs_f32();
                 if age <= 5.0 {
@@ -318,6 +342,11 @@ impl SharedHostState {
             self.profile_overrides.insert(prev_id, self.custom_keys.clone());
         }
         self.keymap_profile = next;
+        for sess in self.sessions.values_mut() {
+            if sess.slot == 1 {
+                sess.keymap_profile = next;
+            }
+        }
         self.custom_keys = self
             .profile_overrides
             .get(next.id())
@@ -351,10 +380,12 @@ impl SharedHostState {
             keep_awake: self.keep_awake,
             mute_key_sound: self.mute_key_sound,
             clipboard_sync: self.clipboard_sync,
+            vigem_enabled: self.vigem_enabled,
             custom_keys: crate::config::format_profile_overrides(&self.profile_overrides),
             host_id_hex: encode_hex(&self.host_id),
             last_peer_ip: self.connected_peer.clone().unwrap_or_default(),
             last_device_name: self.connected_device_name.clone().unwrap_or_default(),
+            theme_id: crate::theme::active_theme().id().to_string(),
         };
         if let Err(err) = cfg.save() {
             self.last_error = Some(err.clone());
@@ -369,55 +400,189 @@ impl SharedHostState {
         }
     }
 
-    pub fn record_packet(&mut self, addr: SocketAddr, len: usize) {
+    /// Aggregate counters + the sending session's liveness. Aggregate
+    /// last_* fields mirror the primary session for the hero UI.
+    pub fn record_packet(&mut self, device_id: &str, addr: SocketAddr, len: usize) {
         let now = Instant::now();
-        let peer_ip = addr.ip().to_string();
-        let peer_port = addr.port();
         self.packet_count += 1;
         self.bytes_received += len as u64;
-        self.last_seen = Some(now);
-        self.last_peer_addr = Some(addr);
-        if peer_port > 0 {
-            self.connected_port = Some(peer_port);
-        }
-        if self.paired_at.is_none() {
-            self.paired_at = Some(now);
+        if let Some(sess) = self.sessions.get_mut(device_id) {
+            sess.last_seen = now;
+            sess.peer_ip = addr.ip().to_string();
+            sess.last_peer_addr = Some(addr);
         }
         if self.timed_out_logged {
             self.timed_out_logged = false;
-            self.push_log(format!("Connection resumed from {peer_ip}"));
+            self.push_log(format!("Connection resumed from {}", addr.ip()));
         }
+        self.sync_primary_mirror();
         self.notify_ui_throttled();
     }
 
-    pub fn disconnect_session(&mut self, reason: &str) {
-        self.session = None;
-        self.connected_peer = None;
-        self.connected_device_id = None;
-        self.connected_device_name = None;
-        self.peer_version = None;
-        self.connected_port = None;
-        self.last_peer_addr = None;
-        self.paired_at = None;
-        self.last_seen = None;
-        self.last_input_at = None;
-        self.last_buttons = 0;
-        self.last_gamepad = GamepadState::default();
-        // Rotate pairing secrets and stay closed: pairing reopens only
-        // from an explicit UI action, never on disconnect/revoke.
-        self.rotate_pairing_secrets(false, None);
+    pub fn primary_session(&self) -> Option<&ActiveSession> {
+        self.sessions.values().min_by_key(|s| s.slot)
+    }
+
+    pub fn occupied_slots(&self) -> Vec<u8> {
+        self.sessions.values().map(|s| s.slot).collect()
+    }
+
+    pub fn any_peer_pro(&self) -> bool {
+        self.sessions.values().any(|s| s.peer_is_pro)
+    }
+
+    /// Effective player limit (Free: P1 only, Pro: P1-P4).
+    pub fn effective_max_players(&self) -> u8 {
+        let pro = self.any_peer_pro() || crate::license::is_runtime_licensed();
+        crate::sessions::max_players_for(pro)
+    }
+
+    /// Refresh the single-device mirror fields from the lowest-slot
+    /// session (or clear them when nobody is connected).
+    pub fn sync_primary_mirror(&mut self) {
+        crate::theme::set_peer_pro_active(self.any_peer_pro());
+        match self.primary_session().map(|s| {
+            (
+                s.peer_ip.clone(),
+                s.device_id.clone(),
+                s.device_name.clone(),
+                s.peer_version.clone(),
+                s.last_peer_addr,
+                s.paired_at,
+                s.last_seen,
+                s.last_input_at,
+                s.last_buttons,
+                s.last_gamepad,
+            )
+        }) {
+            Some((peer, id, name, ver, addr, paired, seen, input, buttons, gp)) => {
+                self.connected_peer = Some(peer);
+                self.connected_device_id = Some(id);
+                self.connected_device_name = Some(name);
+                self.peer_version = ver;
+                self.connected_port = addr.map(|a| a.port()).filter(|&p| p > 0);
+                self.last_peer_addr = addr;
+                self.paired_at = Some(paired);
+                self.last_seen = Some(seen);
+                self.last_input_at = input;
+                self.last_buttons = buttons;
+                self.last_gamepad = gp;
+            }
+            None => {
+                self.connected_peer = None;
+                self.connected_device_id = None;
+                self.connected_device_name = None;
+                self.peer_version = None;
+                self.connected_port = None;
+                self.last_peer_addr = None;
+                self.paired_at = None;
+                self.last_seen = None;
+                self.last_input_at = None;
+                self.last_buttons = 0;
+                self.last_gamepad = GamepadState::default();
+                self.last_mouse_dx = 0;
+                self.last_mouse_dy = 0;
+                self.last_mouse_at = None;
+            }
+        }
+    }
+
+    pub fn device_snapshots(&self) -> Vec<DeviceSnapshot> {
+        let pad_slots: Vec<u8> = self
+            .virtual_pads
+            .as_ref()
+            .and_then(|pads| pads.lock().ok().map(|g| g.active_slots().to_vec()))
+            .unwrap_or_default();
+        let mut out: Vec<DeviceSnapshot> = self
+            .sessions
+            .values()
+            .map(|s| DeviceSnapshot {
+                device_id: s.device_id.clone(),
+                device_name: s.device_name.clone(),
+                slot: s.slot,
+                peer_ip: s.peer_ip.clone(),
+                transport: s.transport,
+                keymap_label: s.keymap_profile.label(),
+                rtt_estimate_ms: s.clock.rtt_estimate_ms(),
+                last_seen_secs_ago: s.last_seen.elapsed().as_secs_f32(),
+                virtual_pad_active: pad_slots.contains(&s.slot),
+            })
+            .collect();
+        out.sort_by_key(|d| d.slot);
+        out
+    }
+
+    /// Release one player's physical keys + virtual pad. Called with
+    /// the shared lock held; injector/pads have their own mutexes and
+    /// never call back into shared state, so lock order is safe.
+    fn release_player_output(&self, slot: u8) {
+        if let Some(injector) = &self.injector {
+            if let Ok(mut inj) = injector.lock() {
+                inj.release_player(slot);
+            }
+        }
+        if let Some(pads) = &self.virtual_pads {
+            if let Ok(mut pads) = pads.lock() {
+                pads.remove(slot);
+            }
+        }
+    }
+
+    /// Disconnect one device, freeing its slot. Other players are
+    /// untouched. Returns the freed slot, if it was connected.
+    pub fn disconnect_device(&mut self, device_id: &str, reason: &str) -> Option<u8> {
+        let sess = self.sessions.remove(device_id)?;
+        let slot = sess.slot;
+        self.release_player_output(slot);
+        if self.sessions.is_empty() {
+            self.pairing_open = true;
+        }
+        self.sync_primary_mirror();
+        self.push_log(format!("{reason} ({} was player {slot})", sess.device_name));
+        Some(slot)
+    }
+
+    pub fn disconnect_all(&mut self, reason: &str) {
+        let ids: Vec<String> = self.sessions.keys().cloned().collect();
+        if ids.is_empty() {
+            self.sync_primary_mirror();
+            return;
+        }
+        for id in &ids {
+            if let Some(sess) = self.sessions.remove(id) {
+                self.release_player_output(sess.slot);
+            }
+        }
+        self.pairing_open = true;
+        self.sync_primary_mirror();
         self.push_log(reason.to_string());
+    }
+
+    /// Legacy name kept for the UI Disconnect button: disconnects all.
+    pub fn disconnect_session(&mut self, reason: &str) {
+        self.disconnect_all(reason);
+    }
+
+    /// Cycle one connected device's keymap profile (per-player keymaps
+    /// for the keyboard path; player 1 also drives the host profile).
+    pub fn cycle_device_keymap(&mut self, device_id: &str) {
+        let Some(sess) = self.sessions.get_mut(device_id) else { return };
+        let all = KeymapProfile::ALL;
+        let idx = all.iter().position(|&p| p == sess.keymap_profile).unwrap_or(0);
+        let next = all[(idx + 1) % all.len()];
+        sess.keymap_profile = next;
+        let (slot, name) = (sess.slot, sess.device_name.clone());
+        if slot == 1 {
+            self.switch_keymap(next);
+        }
+        self.push_log(format!("{name} (player {slot}) keymap \u{2192} {}", next.label()));
     }
 
     pub fn revoke_device(&mut self, device_id: &str) {
         self.trusted_devices.retain(|d| d.device_id != device_id);
         self.save_trusted_store();
-        let active_matches = self
-            .session
-            .as_ref()
-            .is_some_and(|s| s.device_id == device_id);
-        if active_matches || self.connected_device_id.as_deref() == Some(device_id) {
-            self.disconnect_session("Revoked paired device");
+        if self.sessions.contains_key(device_id) {
+            self.disconnect_device(device_id, "Revoked paired device");
         } else {
             self.push_log(format!("Revoked trusted device {device_id}"));
         }
@@ -446,34 +611,27 @@ impl SharedHostState {
         self.notify_ui();
     }
 
+    /// Update the USB status line; log only on change so the 5s probe loop
+    /// does not spam the log with the same state.
+    pub fn set_usb_status(&mut self, status: UsbStatus, message: String) {
+        if self.usb_status_message != message {
+            self.usb_status = status;
+            self.usb_status_message = message.clone();
+            self.push_log(message);
+        } else {
+            self.usb_status = status;
+            self.notify_ui();
+        }
+    }
+
+    pub fn apply_usb_report(&mut self, report: UsbBridgeReport) {
+        self.usb_attempts = report.attempts;
+        self.set_usb_status(report.status, report.message);
+    }
+
     pub fn wake_udp(&self) {
         if let Ok(sock) = UdpSocket::bind("127.0.0.1:0") {
             let _ = sock.send_to(&[], ("127.0.0.1", self.port));
-        }
-    }
-}
-
-/// The host only ever serves the local network: reject TCP/UDP sources
-/// that are not private or link-local before any parsing, decryption, or
-/// rate-limit accounting. Loopback is rejected too: no local process is
-/// a legitimate client, so it gets no pairing or session path at all
-/// (the pairing window, TTL, and rate limiters apply to every peer).
-pub fn is_private_lan_source(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            let o = v4.octets();
-            o[0] == 10
-                || (o[0] == 172 && (16..=31).contains(&o[1]))
-                || (o[0] == 192 && o[1] == 168)
-                || (o[0] == 169 && o[1] == 254)
-        }
-        IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_private_lan_source(IpAddr::V4(v4));
-            }
-            let seg = v6.segments();
-            (seg[0] & 0xfe00) == 0xfc00 // unique-local fc00::/7
-                || (seg[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
         }
     }
 }
@@ -508,6 +666,90 @@ impl Drop for ActiveConnGuard {
 }
 
 pub fn start_servers(shared: Arc<Mutex<SharedHostState>>) {
+    {
+        let mut st = lock_shared(&shared);
+        if st.injector.is_none() {
+            st.injector = Some(Arc::new(Mutex::new(InputInjector::new())));
+        }
+        if st.virtual_pads.is_none() {
+            let mut pads = VirtualPads::new();
+            if st.vigem_enabled {
+                pads.set_enabled(true);
+                let status = pads.status().to_string();
+                st.push_log(status);
+            }
+            st.virtual_pads = Some(Arc::new(Mutex::new(pads)));
+        }
+    }
+    let usb_shared = Arc::clone(&shared);
+    thread::spawn(move || loop {
+        // Tethering first (§4c): if the cable carries a network, the phone
+        // connects over it with the normal protocol. The adb tunnel probe
+        // still runs while idle so the legacy path stays ready too.
+        let interfaces = crate::wired::list_interfaces();
+        let tether = crate::wired::detect_tether_adapter(&interfaces);
+        let (session_peer, port) = {
+            let st = lock_shared(&usb_shared);
+            // Any player's peer counts; prefer a loopback (ADB tunnel)
+            // peer so the USB line stays truthful in multiplayer.
+            let peer = st
+                .sessions
+                .values()
+                .map(|s| s.peer_ip.clone())
+                .find(|ip| ip == "127.0.0.1" || ip == "::1" || ip == "::ffff:127.0.0.1")
+                .or_else(|| st.primary_session().map(|s| s.peer_ip.clone()));
+            (peer, st.bound_tcp_port.unwrap_or(st.port))
+        };
+        {
+            let mut st = lock_shared(&usb_shared);
+            st.tether_adapter = tether
+                .as_ref()
+                .map(|(name, ip)| format!("{name} ({ip})"));
+        }
+        match session_peer {
+            Some(peer) => {
+                let (status, message) =
+                    if peer == "127.0.0.1" || peer == "::1" || peer == "::ffff:127.0.0.1" {
+                        (UsbStatus::Connected, "USB: connected (ADB tunnel)".to_string())
+                    } else if let Some((name, ip)) = &tether {
+                        if crate::wired::peer_on_tether_subnet(&peer, *ip) {
+                            (
+                                UsbStatus::Connected,
+                                format!("USB: connected (tethering via {name} {ip})"),
+                            )
+                        } else {
+                            (
+                                UsbStatus::TetherReady,
+                                format!("USB: tethering ready ({name} {ip})"),
+                            )
+                        }
+                    } else {
+                        (
+                            UsbStatus::Searching,
+                            "USB: not in use (Wi-Fi connected)".to_string(),
+                        )
+                    };
+                lock_shared(&usb_shared).set_usb_status(status, message);
+            }
+            None => {
+                let report = probe_adb_usb_bridge(port);
+                let mut st = lock_shared(&usb_shared);
+                st.usb_attempts = report.attempts;
+                if let Some((name, ip)) = &tether {
+                    st.set_usb_status(
+                        UsbStatus::TetherReady,
+                        format!(
+                            "USB: tethering ready ({name} {ip}) — tap Connect via USB on the phone"
+                        ),
+                    );
+                } else {
+                    st.set_usb_status(report.status, report.message);
+                }
+            }
+        }
+        thread::sleep(Duration::from_secs(5));
+    });
+
     let tcp_shared = Arc::clone(&shared);
     thread::spawn(move || tcp_loop(tcp_shared));
 
@@ -515,15 +757,144 @@ pub fn start_servers(shared: Arc<Mutex<SharedHostState>>) {
     thread::spawn(move || udp_loop(udp_shared));
 }
 
+/// Diagnostics export (§4c): interfaces, addresses, transport/USB state,
+/// adb probe attempts, firewall state and recent logs. Bounded, and never
+/// contains the PIN, QR secret or trusted-device keys.
+pub fn build_diagnostics_text(
+    st: &SharedHostState,
+    interfaces: &[(String, std::net::IpAddr)],
+) -> String {
+    let mut out = String::new();
+    out.push_str("GamePad Host diagnostics\n");
+    out.push_str(&format!(
+        "version: {} ({})\n",
+        crate::updater::current_app_version(),
+        crate::updater::current_short_sha()
+    ));
+    out.push_str(&format!(
+        "os: {} {}\n",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    ));
+    out.push_str(&format!("host: {} ({})\n", st.host_name, st.lan_ip));
+    out.push_str(&format!(
+        "port: configured {} tcp {:?} udp {:?}\n",
+        st.port, st.bound_tcp_port, st.bound_udp_port
+    ));
+    out.push_str(&format!("usb status: {:?}\n", st.usb_status));
+    out.push_str(&format!("usb: {}\n", st.usb_status_message));
+    out.push_str(&format!(
+        "tether adapter: {}\n",
+        st.tether_adapter.as_deref().unwrap_or("none detected")
+    ));
+    out.push_str(&format!(
+        "firewall: {}\n",
+        crate::win_sys::check_firewall().label()
+    ));
+    out.push_str(&format!(
+        "sessions: {} connected, packets {} decrypt_errors {}\n",
+        st.sessions.len(),
+        st.packet_count,
+        st.decrypt_errors
+    ));
+    for dev in st.device_snapshots() {
+        out.push_str(&format!(
+            "  player {} {} ({}) via {} keymap {} rtt_est {:?} virtual_pad {}\n",
+            dev.slot,
+            dev.device_name,
+            dev.peer_ip,
+            dev.transport.label(),
+            dev.keymap_label,
+            dev.rtt_estimate_ms,
+            dev.virtual_pad_active
+        ));
+    }
+    out.push_str(&format!("vigem enabled: {}\n", st.vigem_enabled));
+    out.push_str("interfaces:\n");
+    if interfaces.is_empty() {
+        out.push_str("  (enumeration returned none)\n");
+    }
+    for (name, ip) in interfaces {
+        out.push_str(&format!("  {name}: {ip}\n"));
+    }
+    out.push_str("adb probe attempts:\n");
+    if st.usb_attempts.is_empty() {
+        out.push_str("  (no probe yet)\n");
+    }
+    for line in &st.usb_attempts {
+        out.push_str(&format!("  {line}\n"));
+    }
+    if let Some(err) = &st.last_error {
+        out.push_str(&format!("last error: {err}\n"));
+    }
+    out.push_str("logs:\n");
+    for line in &st.logs {
+        out.push_str(&format!("  {line}\n"));
+    }
+    if out.len() > MAX_DIAGNOSTICS_BYTES {
+        let mut cut = MAX_DIAGNOSTICS_BYTES;
+        while !out.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        out.truncate(cut);
+        out.push_str("\n[truncated]\n");
+    }
+    out
+}
+
+pub fn export_diagnostics(
+    shared: &Arc<Mutex<SharedHostState>>,
+) -> Result<std::path::PathBuf, String> {
+    let interfaces = crate::wired::list_interfaces();
+    let text = {
+        let st = lock_shared(shared);
+        build_diagnostics_text(&st, &interfaces)
+    };
+    let dir = app_data_dir().ok_or_else(|| "Config directory unavailable".to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Create config dir failed: {e}"))?;
+    let path = dir.join("diagnostics.txt");
+    std::fs::write(&path, text).map_err(|e| format!("Diagnostics write failed: {e}"))?;
+    Ok(path)
+}
+
+fn note_bind_failure(shared: &Arc<Mutex<SharedHostState>>, proto: &str, port: u16, e: &std::io::Error) {
+    let msg = format!(
+        "{proto} listener could not bind port {port} after 10 attempts: {e}. Close other GamePad Host instances, then restart."
+    );
+    {
+        let mut st = lock_shared(shared);
+        st.last_error = Some(msg.clone());
+        st.push_log(msg);
+    }
+    if let Ok(path) = export_diagnostics(shared) {
+        lock_shared(shared).push_log(format!("Diagnostics written to {}", path.display()));
+    }
+}
+
 fn tcp_loop(shared: Arc<Mutex<SharedHostState>>) {
     let port = lock_shared(&shared).port;
-    let listener = match TcpListener::bind(("0.0.0.0", port)) {
+    let retry_shared = Arc::clone(&shared);
+    let listener = match crate::wired::bind_with_retry(
+        || TcpListener::bind(("0.0.0.0", port)),
+        |attempt, e, delay| {
+            lock_shared(&retry_shared).push_log(format!(
+                "TCP bind attempt {attempt} failed ({e}); retrying in {}ms",
+                delay.as_millis()
+            ));
+        },
+    ) {
         Ok(l) => l,
         Err(e) => {
-            lock_shared(&shared).push_log(format!("TCP bind error: {e}"));
+            note_bind_failure(&shared, "TCP", port, &e);
             return;
         }
     };
+    {
+        let bound = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+        let mut st = lock_shared(&shared);
+        st.bound_tcp_port = Some(bound);
+        st.push_log(format!("TCP listening on 0.0.0.0:{bound}"));
+    }
     let active_conns = Arc::new(AtomicUsize::new(0));
     for res in listener.incoming() {
         let stream = match res {
@@ -533,13 +904,6 @@ fn tcp_loop(shared: Arc<Mutex<SharedHostState>>) {
                 continue;
             }
         };
-        match stream.peer_addr() {
-            Ok(addr) if is_private_lan_source(addr.ip()) => {}
-            _ => {
-                drop(stream);
-                continue;
-            }
-        }
         let acquired = loop {
             let cur = active_conns.load(Ordering::Acquire);
             if cur >= MAX_CONCURRENT_TCP {
@@ -591,6 +955,10 @@ fn handle_tcp_client(mut stream: TcpStream, shared: Arc<Mutex<SharedHostState>>)
     let Ok(req) = read_tcp_frame(&mut stream) else { return };
     let Ok(hdr) = PacketHeader::decode(&req) else { return };
 
+    if (hdr.flags & FLAG_ENCRYPTED) != 0 {
+        handle_tcp_usb_tunnel(stream, req, peer_addr, &shared);
+        return;
+    }
 
     if hdr.channel != CH_CONTROL {
         return;
@@ -601,6 +969,369 @@ fn handle_tcp_client(mut stream: TcpStream, shared: Arc<Mutex<SharedHostState>>)
         MSG_SESSION_HELLO => handle_reauth(&mut stream, &req, &peer, &shared),
         _ => {}
     }
+}
+
+/// TCP framing is a 4-byte big-endian length prefix everywhere — handshake
+/// and USB session frames alike. (Session replies once used a 2-byte prefix,
+/// which desynced the Android reader and broke wired mode.)
+fn encode_tcp_frame(wire: &[u8]) -> std::io::Result<Vec<u8>> {
+    if wire.len() > 65536 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "frame too large",
+        ));
+    }
+    let mut out = Vec::with_capacity(4 + wire.len());
+    out.extend_from_slice(&(wire.len() as u32).to_be_bytes());
+    out.extend_from_slice(wire);
+    Ok(out)
+}
+
+fn decode_tcp_frame_len(len_buf: [u8; 4]) -> std::io::Result<usize> {
+    let len = u32::from_be_bytes(len_buf) as usize;
+    if !(HEADER_SIZE..=65536).contains(&len) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "bad frame len",
+        ));
+    }
+    Ok(len)
+}
+
+fn write_tcp_raw(stream: &mut TcpStream, wire: &[u8]) -> std::io::Result<()> {
+    if wire.len() > 4096 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "frame too large",
+        ));
+    }
+    stream.write_all(&encode_tcp_frame(wire)?)?;
+    stream.flush()
+}
+
+/// Process-wide monotonic microseconds for clock-sync timestamps, so
+/// UDP and TCP threads share one clock (per-session RTT tracking
+/// breaks if each thread has its own epoch).
+fn host_now_us() -> u64 {
+    use std::sync::OnceLock;
+    static BASE: OnceLock<Instant> = OnceLock::new();
+    BASE.get_or_init(Instant::now).elapsed().as_micros() as u64
+}
+
+fn handle_tcp_usb_tunnel(
+    mut stream: TcpStream,
+    first_frame: Vec<u8>,
+    peer_addr: SocketAddr,
+    shared: &Arc<Mutex<SharedHostState>>,
+) {
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+
+    let mut cur_frame = first_frame;
+    // Pinned after the first authenticated frame: one tunnel = one phone.
+    let mut pinned_device: Option<String> = None;
+    loop {
+        if let Some(device_id) = &pinned_device {
+            // Kicked/revoked from the UI: drop the tunnel.
+            if !lock_shared(shared).sessions.contains_key(device_id) {
+                break;
+            }
+        }
+        let (keep_going, device_id) = process_encrypted_packet(
+            &cur_frame,
+            peer_addr,
+            Transport::TcpUsb,
+            shared,
+            |reply| {
+                let _ = write_tcp_raw(&mut stream, reply);
+            },
+        );
+        match (&pinned_device, &device_id) {
+            (None, Some(id)) => pinned_device = Some(id.clone()),
+            (Some(pinned), Some(id)) if pinned != id => break,
+            _ => {}
+        }
+        if !keep_going {
+            break;
+        }
+        match read_tcp_frame(&mut stream) {
+            Ok(next) => cur_frame = next,
+            Err(_) => break,
+        }
+    }
+    // Tunnel closed: release this player's keys so nothing sticks, but
+    // keep the session — the phone may continue over UDP/tethering.
+    if let Some(device_id) = &pinned_device {
+        let (slot, injector) = {
+            let st = lock_shared(shared);
+            (
+                st.sessions.get(device_id).map(|s| s.slot),
+                st.injector.clone(),
+            )
+        };
+        if let (Some(slot), Some(injector)) = (slot, injector) {
+            if let Ok(mut inj) = injector.lock() {
+                inj.release_player(slot);
+            }
+        }
+    }
+}
+
+/// Authenticate and route one encrypted packet from any transport.
+/// The sending phone is identified by trial decryption against the
+/// session map (peer-IP match tried first; at most MAX_PLAYERS
+/// attempts) — AEAD key possession is the identity, so a phone whose
+/// IP changed (Wi-Fi <-> tethering) keeps its slot. Returns
+/// (keep_going, authenticated device_id).
+fn process_encrypted_packet<F: FnMut(&[u8])>(
+    buf: &[u8],
+    addr: SocketAddr,
+    transport: Transport,
+    shared: &Arc<Mutex<SharedHostState>>,
+    mut send_reply: F,
+) -> (bool, Option<String>) {
+    let len = buf.len();
+    if len < HEADER_SIZE + 16 {
+        return (true, None);
+    }
+    let Ok(hdr) = PacketHeader::decode(buf) else { return (true, None) };
+    if (hdr.flags & FLAG_ENCRYPTED) == 0 || usize::from(hdr.payload_len) != len - HEADER_SIZE - 16 {
+        let mut st = lock_shared(shared);
+        st.decrypt_errors += 1;
+        st.notify_ui();
+        return (true, None);
+    }
+    let peer_ip = addr.ip().to_string();
+    let candidates: Vec<(String, Zeroizing<[u8; 32]>)> = {
+        let st = lock_shared(shared);
+        let mut list: Vec<(bool, String, Zeroizing<[u8; 32]>)> = st
+            .sessions
+            .values()
+            .map(|sess| {
+                (
+                    sess.peer_ip == peer_ip || addr.ip().is_loopback(),
+                    sess.device_id.clone(),
+                    Zeroizing::new(*sess.k_c2h),
+                )
+            })
+            .collect();
+        list.sort_by_key(|(matches, _, _)| !*matches);
+        list.into_iter().map(|(_, id, key)| (id, key)).collect()
+    };
+    if candidates.is_empty() {
+        let mut st = lock_shared(shared);
+        st.decrypt_errors += 1;
+        if !st.unpaired_warned {
+            st.unpaired_warned = true;
+            st.push_log(format!("Rejected packet from {peer_ip} \u{2014} pair first"));
+        } else {
+            st.notify_ui();
+        }
+        return (transport == Transport::Udp, None);
+    }
+    let nonce = build_nonce(DIR_CLIENT_TO_HOST, hdr.sequence);
+    let mut identified: Option<(String, Vec<u8>)> = None;
+    for (device_id, k_c2h) in &candidates {
+        if let Ok(payload) = decrypt(k_c2h, &nonce, &buf[HEADER_SIZE..len], &buf[..HEADER_SIZE]) {
+            identified = Some((device_id.clone(), payload));
+            break;
+        }
+    }
+    let Some((device_id, payload)) = identified else {
+        let mut st = lock_shared(shared);
+        st.decrypt_errors += 1;
+        st.notify_ui();
+        return (true, None);
+    };
+    // Replay window + transport, per session, only after AEAD success.
+    let (slot, profile, inj_enabled, clip_enabled, overrides, injector, pads) = {
+        let mut st = lock_shared(shared);
+        let Some(sess) = st.sessions.get_mut(&device_id) else {
+            return (false, Some(device_id));
+        };
+        if !sess.replay.check_and_accept(hdr.sequence) {
+            st.decrypt_errors += 1;
+            st.notify_ui();
+            return (true, Some(device_id));
+        }
+        sess.transport = transport;
+        let slot = sess.slot;
+        let profile = sess.keymap_profile;
+        // Custom overrides belong to player 1's host profile only.
+        let overrides = if slot == 1 {
+            st.custom_keys.clone()
+        } else {
+            HashMap::new()
+        };
+        (
+            slot,
+            profile,
+            st.injection_enabled,
+            st.clipboard_sync,
+            overrides,
+            st.injector.clone(),
+            st.virtual_pads.clone(),
+        )
+    };
+
+    if hdr.channel == CH_INPUT {
+        if hdr.msg_type == INPUT_GAMEPAD_STATE {
+            if let Ok(gp) = GamepadState::decode(&payload) {
+                // Windows + ViGEm enabled + pad present: virtual Xbox
+                // pad consumes the state; otherwise keyboard fallback.
+                let routed_to_pad = inj_enabled
+                    && pads.as_ref().is_some_and(|pads| {
+                        pads.lock()
+                            .map(|mut g| g.apply(slot, map_gamepad_to_xusb(gp)))
+                            .unwrap_or(false)
+                    });
+                if let Some(injector) = &injector {
+                    if let Ok(mut inj) = injector.lock() {
+                        if routed_to_pad {
+                            inj.release_player(slot);
+                        } else {
+                            inj.apply_gamepad_state_for_player(
+                                slot, gp, inj_enabled, profile, &overrides,
+                            );
+                        }
+                    }
+                }
+                let mut st = lock_shared(shared);
+                if let Some(sess) = st.sessions.get_mut(&device_id) {
+                    sess.last_buttons = compose_effective_buttons_for_profile(gp, profile);
+                    sess.last_gamepad = gp;
+                    sess.last_input_at = Some(Instant::now());
+                }
+                st.input_packets += 1;
+                st.record_packet(&device_id, addr, len);
+            }
+        } else if hdr.msg_type == INPUT_MOUSE_EVENT && payload.len() >= 10 {
+            // One shared mouse: last writer wins, any player may drive.
+            let dx = i16::from_be_bytes([payload[2], payload[3]]);
+            let dy = i16::from_be_bytes([payload[4], payload[5]]);
+            let scroll_x = i16::from_be_bytes([payload[6], payload[7]]);
+            let scroll_y = i16::from_be_bytes([payload[8], payload[9]]);
+            if let Some(injector) = &injector {
+                if let Ok(mut inj) = injector.lock() {
+                    inj.apply_mouse(
+                        MouseInput {
+                            action: payload[0],
+                            button: payload[1],
+                            dx,
+                            dy,
+                            scroll_x,
+                            scroll_y,
+                        },
+                        inj_enabled,
+                    );
+                }
+            }
+            let mut st = lock_shared(shared);
+            st.mouse_packets += 1;
+            st.input_packets += 1;
+            st.last_mouse_dx = dx;
+            st.last_mouse_dy = dy;
+            st.last_mouse_at = Some(Instant::now());
+            st.record_packet(&device_id, addr, len);
+        }
+    } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_DISCONNECT {
+        lock_shared(shared).disconnect_device(&device_id, "Remote device disconnected");
+        return (false, Some(device_id));
+    } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_CLIPBOARD_SYNC && !payload.is_empty() {
+        if clip_enabled && payload.len() <= MAX_CLIPBOARD_BYTES {
+            if let Ok(text) = std::str::from_utf8(&payload) {
+                let mut st = lock_shared(shared);
+                st.clipboard_seq += 1;
+                st.latest_clipboard = Some(text.to_string());
+                st.record_packet(&device_id, addr, len);
+                st.push_log(format!("Synced {} chars to clipboard", text.len()));
+            }
+        }
+    } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_VERSION_INFO && !payload.is_empty() && payload.len() <= 32 {
+        if let Ok(ver_str) = std::str::from_utf8(&payload) {
+            let clean = ver_str.trim().to_string();
+            if !clean.is_empty() {
+                let (ver_clean, is_pro) = match clean.split_once('|') {
+                    Some((v, tag)) => (v.trim().to_string(), tag.trim().eq_ignore_ascii_case("pro")),
+                    None => (clean, false),
+                };
+                let reply = {
+                    let mut st = lock_shared(shared);
+                    let res = st.sessions.get_mut(&device_id).map(|sess| {
+                        sess.peer_version = Some(ver_clean);
+                        sess.peer_is_pro = is_pro;
+                        sess.h2c_tx_seq = sess.h2c_tx_seq.wrapping_add(1);
+                        (sess.h2c_tx_seq, *sess.k_h2c)
+                    });
+                    st.sync_primary_mirror();
+                    st.notify_ui();
+                    res
+                };
+                if let Some((seq, k_h2c)) = reply {
+                    let host_ver = crate::updater::current_app_version().as_bytes();
+                    let reply_hdr = PacketHeader {
+                        channel: CH_CONTROL,
+                        msg_type: MSG_VERSION_INFO,
+                        flags: FLAG_ENCRYPTED,
+                        sequence: seq,
+                        timestamp_us: host_now_us(),
+                        payload_len: host_ver.len() as u16,
+                    }
+                    .encode();
+                    let tx_nonce = build_nonce(DIR_HOST_TO_CLIENT, seq);
+                    if let Ok(ct) = encrypt(&k_h2c, &tx_nonce, host_ver, &reply_hdr) {
+                        let mut wire = Vec::with_capacity(HEADER_SIZE + ct.len());
+                        wire.extend_from_slice(&reply_hdr);
+                        wire.extend_from_slice(&ct);
+                        send_reply(&wire);
+                    }
+                }
+            }
+        }
+    } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_CLOCK_SYNC_PING && payload.len() >= 8 {
+        let t1 = u64::from_be_bytes([
+            payload[0], payload[1], payload[2], payload[3], payload[4], payload[5], payload[6],
+            payload[7],
+        ]);
+        let t2 = host_now_us();
+        let reply = {
+            let mut st = lock_shared(shared);
+            st.ping_packets += 1;
+            let res = st.sessions.get_mut(&device_id).map(|sess| {
+                sess.clock.record_ping(t1, t2);
+                sess.last_ping_at = Some(Instant::now());
+                sess.h2c_tx_seq = sess.h2c_tx_seq.wrapping_add(1);
+                (sess.h2c_tx_seq, *sess.k_h2c)
+            });
+            st.record_packet(&device_id, addr, len);
+            res
+        };
+        if let Some((seq, key)) = reply {
+            let t3 = host_now_us();
+            let mut pong_pt = [0u8; 24];
+            pong_pt[0..8].copy_from_slice(&t1.to_be_bytes());
+            pong_pt[8..16].copy_from_slice(&t2.to_be_bytes());
+            pong_pt[16..24].copy_from_slice(&t3.to_be_bytes());
+            let pong_hdr = PacketHeader {
+                channel: CH_CONTROL,
+                msg_type: MSG_CLOCK_SYNC_PONG,
+                flags: FLAG_ENCRYPTED,
+                sequence: seq,
+                timestamp_us: t3,
+                payload_len: 24,
+            }
+            .encode();
+            let nonce_tx = build_nonce(DIR_HOST_TO_CLIENT, seq);
+            if let Ok(ct) = encrypt(&key, &nonce_tx, &pong_pt, &pong_hdr) {
+                let mut wire = Vec::with_capacity(pong_hdr.len() + ct.len());
+                wire.extend_from_slice(&pong_hdr);
+                wire.extend_from_slice(&ct);
+                send_reply(&wire);
+            }
+        }
+    }
+    (true, Some(device_id))
 }
 
 fn handle_pake_pairing(
@@ -623,23 +1354,39 @@ fn handle_pake_pairing(
     let pa_bytes = &req[HEADER_SIZE + 17..HEADER_SIZE + 82];
     let device_name = parse_device_name(&req[HEADER_SIZE + 82..]);
 
+    let is_loopback_usb = peer == "127.0.0.1" || peer == "::1" || peer == "::ffff:127.0.0.1";
     let (secret_bytes, host_id) = {
         let mut st = lock_shared(shared);
-        if !st.pairing_open {
+        let max_allowed = st.effective_max_players();
+        if st.sessions.len() >= usize::from(max_allowed) {
+            send_pair_result(stream, PAIR_STATUS_HOST_FULL, &[]);
+            if max_allowed == crate::sessions::FREE_MAX_PLAYERS {
+                st.push_log(format!(
+                    "Rejected pairing from {peer} (P2–P4 multiplayer requires GamePad Pro)"
+                ));
+            } else {
+                st.push_log(format!(
+                    "Rejected pairing from {peer} (host full: {max_allowed} players connected)"
+                ));
+            }
+            return;
+        }
+        if !st.pairing_open && !is_loopback_usb {
             send_pair_result(stream, 3, &[]);
             st.push_log(format!("Rejected pairing from {peer} (pairing window closed)"));
             return;
         }
-        if st.pairing_issued_at.elapsed() > Duration::from_secs(PAIRING_TTL_SECS) {
-            st.rotate_pairing_secrets(false, Some("Pairing code expired — pairing closed, rotated PIN/QR"));
+        if !is_loopback_usb && st.pairing_issued_at.elapsed() > Duration::from_secs(PAIRING_TTL_SECS) {
+            st.rotate_pairing_secrets(true, Some("Pairing code expired — rotated PIN/QR"));
             send_pair_result(stream, 1, &[]);
             return;
         }
-        let now = Instant::now();
-        if st.pairing_limiter.is_locked(now)
-            || ip_limiter_locked(&mut st.pairing_failures_by_ip, peer, now)
-        {
-            st.push_log(format!("Pairing rate-limited for {peer}"));
+        if let Err(should_rotate) = st.global_limiter.check_and_count(Instant::now()) {
+            if should_rotate {
+                st.rotate_pairing_secrets(true, Some("Global pairing limit reached — rotated PIN/QR"));
+            } else {
+                st.push_log("Pairing globally rate-limited".to_string());
+            }
             send_pair_result(stream, 1, &[]);
             return;
         }
@@ -688,20 +1435,8 @@ fn handle_pake_pairing(
     if out_b.verify_peer_confirmation(client_mac).is_err() {
         send_pair_result(stream, 1, &[]);
         let mut st = lock_shared(shared);
-        let now = Instant::now();
-        st.pairing_opening_failures += 1;
-        let opening_exhausted =
-            st.pairing_opening_failures >= MAX_PAIR_FAILURES_PER_OPENING;
-        st.pairing_limiter
-            .note_failure(now, MAX_PAIR_FAILURES_PER_OPENING);
-        note_ip_failure(
-            &mut st.pairing_failures_by_ip,
-            peer,
-            now,
-            MAX_PAIR_FAILURES_PER_IP,
-        );
-        if opening_exhausted {
-            st.rotate_pairing_secrets(false, Some("Too many wrong pairing codes — pairing closed, rotated PIN/QR"));
+        if st.global_limiter.note_failure(Instant::now()) {
+            st.rotate_pairing_secrets(true, Some("Too many wrong pairing codes — rotated PIN/QR"));
         } else {
             st.push_log(format!("Pairing rejected (bad code) from {peer}"));
         }
@@ -716,11 +1451,27 @@ fn handle_pake_pairing(
 
     {
         let mut st = lock_shared(shared);
+        // Capacity re-check under the same lock as activation: two
+        // phones pairing concurrently must not both take the last slot.
+        let max_allowed = st.effective_max_players();
+        if !st.sessions.contains_key(&dev_id_hex)
+            && st.sessions.len() >= usize::from(max_allowed)
+        {
+            send_pair_result(stream, PAIR_STATUS_HOST_FULL, &[]);
+            if max_allowed == crate::sessions::FREE_MAX_PLAYERS {
+                st.push_log(format!(
+                    "Rejected pairing from {peer} (P2–P4 multiplayer requires GamePad Pro)"
+                ));
+            } else {
+                st.push_log(format!(
+                    "Rejected pairing from {peer} (host full: {max_allowed} players connected)"
+                ));
+            }
+            return;
+        }
         let now = Instant::now();
         let resolved_name = device_name.unwrap_or_else(|| format!("Android ({peer})"));
-        st.pairing_limiter.reset();
-        st.pairing_failures_by_ip.remove(peer);
-        st.pairing_opening_failures = 0;
+        st.global_limiter.reset();
         st.trusted_devices.retain(|d| d.device_id != dev_id_hex);
         st.trusted_devices.push(TrustedDeviceRecord {
             device_id: dev_id_hex.clone(),
@@ -729,22 +1480,20 @@ fn handle_pake_pairing(
             last_ip: peer.to_string(),
         });
         st.save_trusted_store();
+        // Close pairing until the user reopens it for the next player
+        // (New PIN / Show QR); existing sessions are untouched.
         st.rotate_pairing_secrets(false, None);
-        activate_session_Locked(
+        let slot = activate_session_Locked(
             &mut st,
-            ActiveSession {
-                device_id: dev_id_hex.clone(),
-                device_name: resolved_name.clone(),
-                peer_ip: peer.to_string(),
-                k_c2h,
-                k_h2c,
-                h2c_tx_seq: 0,
-                replay: ReplayWindow::default(),
-            },
+            dev_id_hex.clone(),
+            resolved_name.clone(),
+            peer.to_string(),
+            k_c2h,
+            k_h2c,
             now,
         );
         st.save_to_config();
-        st.push_log(format!("Paired with {resolved_name} ({peer})"));
+        st.push_log(format!("Paired with {resolved_name} ({peer}) as player {slot}"));
     }
 
     let mut extra = Vec::with_capacity(16 + cb_mac.len());
@@ -762,10 +1511,7 @@ fn handle_reauth(
     // Payload: device_id(16) || client_nonce(16) || name_len(2) || name
     {
         let mut st = lock_shared(shared);
-        let now = Instant::now();
-        if st.reauth_limiter.is_locked(now)
-            || ip_limiter_locked(&mut st.reauth_failures_by_ip, peer, now)
-        {
+        if st.global_limiter.check_and_count(Instant::now()).is_err() {
             st.push_log(format!("Re-auth rate-limited for {peer}"));
             send_pair_result(stream, 4, &[]);
             return;
@@ -784,14 +1530,6 @@ fn handle_reauth(
     let (root_psk, saved_name, host_id) = {
         let st = lock_shared(shared);
         let Some(rec) = st.trusted_devices.iter().find(|d| d.device_id == dev_id_hex) else {
-            drop(st);
-            let mut st = lock_shared(shared);
-            note_ip_failure(
-                &mut st.reauth_failures_by_ip,
-                peer,
-                Instant::now(),
-                MAX_REAUTH_FAILURES_PER_IP,
-            );
             send_pair_result(stream, 2, &[]);
             return;
         };
@@ -839,17 +1577,6 @@ fn handle_reauth(
         &host_nonce,
     );
     if !ct_eq(client_auth, &expected_client) {
-        let mut st = lock_shared(shared);
-        let now = Instant::now();
-        st.reauth_limiter
-            .note_failure(now, MAX_REAUTH_FAILURES_GLOBAL);
-        note_ip_failure(
-            &mut st.reauth_failures_by_ip,
-            peer,
-            now,
-            MAX_REAUTH_FAILURES_PER_IP,
-        );
-        drop(st);
         send_pair_result(stream, 2, &[]);
         return;
     }
@@ -857,6 +1584,24 @@ fn handle_reauth(
     let (k_c2h, k_h2c) = derive_directional_keys(&root_psk, &client_nonce, &host_nonce);
     {
         let mut st = lock_shared(shared);
+        // Full host: only a device that already holds a slot may
+        // re-authenticate (it replaces its own session, evicting nobody).
+        let max_allowed = st.effective_max_players();
+        if !st.sessions.contains_key(&dev_id_hex)
+            && st.sessions.len() >= usize::from(max_allowed)
+        {
+            send_pair_result(stream, PAIR_STATUS_HOST_FULL, &[]);
+            if max_allowed == crate::sessions::FREE_MAX_PLAYERS {
+                st.push_log(format!(
+                    "Rejected reconnect from {peer} (P2–P4 multiplayer requires GamePad Pro)"
+                ));
+            } else {
+                st.push_log(format!(
+                    "Rejected reconnect from {peer} (host full: {max_allowed} players connected)"
+                ));
+            }
+            return;
+        }
         let now = Instant::now();
         let resolved_name = device_name.unwrap_or(saved_name);
         if let Some(rec) = st.trusted_devices.iter_mut().find(|d| d.device_id == dev_id_hex) {
@@ -864,23 +1609,19 @@ fn handle_reauth(
             rec.name = resolved_name.clone();
         }
         st.save_trusted_store();
-        st.reauth_failures_by_ip.remove(peer);
-        st.pairing_open = false;
-        activate_session_Locked(
+        let slot = activate_session_Locked(
             &mut st,
-            ActiveSession {
-                device_id: dev_id_hex,
-                device_name: resolved_name.clone(),
-                peer_ip: peer.to_string(),
-                k_c2h,
-                k_h2c,
-                h2c_tx_seq: 0,
-                replay: ReplayWindow::default(),
-            },
+            dev_id_hex,
+            resolved_name.clone(),
+            peer.to_string(),
+            k_c2h,
+            k_h2c,
             now,
         );
         st.save_to_config();
-        st.push_log(format!("Reconnected session with {resolved_name} ({peer})"));
+        st.push_log(format!(
+            "Reconnected session with {resolved_name} ({peer}) as player {slot}"
+        ));
     }
 
     let ack = hmac_sha256_3(&root_psk, b"gamepad-v2-reauth-ack", &client_nonce, &host_nonce, &[]);
@@ -890,64 +1631,114 @@ fn handle_reauth(
     send_pair_result(stream, 0, &extra);
 }
 
+/// Insert/replace a session, assigning the lowest free player slot
+/// (or keeping the device's existing slot on re-auth). Callers check
+/// capacity first; the unwrap_or is a defensive fallback to slot 1
+/// that capacity checks make unreachable. Returns the slot.
 #[allow(non_snake_case)]
-fn activate_session_Locked(st: &mut SharedHostState, session: ActiveSession, now: Instant) {
-    st.connected_peer = Some(session.peer_ip.clone());
-    st.connected_device_id = Some(session.device_id.clone());
-    st.connected_device_name = Some(session.device_name.clone());
-    st.session = Some(session);
-    st.connected_port = None;
-    st.last_peer_addr = None;
-    st.paired_at = Some(now);
-    st.last_seen = Some(now);
-    st.last_input_at = None;
-    st.last_buttons = 0;
-    st.last_gamepad = GamepadState::default();
-    st.last_mouse_dx = 0;
-    st.last_mouse_dy = 0;
-    st.last_mouse_at = None;
+fn activate_session_Locked(
+    st: &mut SharedHostState,
+    device_id: String,
+    device_name: String,
+    peer_ip: String,
+    k_c2h: Zeroizing<[u8; 32]>,
+    k_h2c: Zeroizing<[u8; 32]>,
+    now: Instant,
+) -> u8 {
+    let max_allowed = st.effective_max_players();
+    let existing = st.sessions.get(&device_id);
+    let slot = crate::sessions::slot_for_connect_with_cap(
+        existing.map(|s| s.slot),
+        &st.occupied_slots(),
+        max_allowed,
+    )
+    .unwrap_or(1);
+    // Re-auth keeps the player's chosen keymap; a new player starts on
+    // the host's selected profile.
+    let keymap_profile = existing.map(|s| s.keymap_profile).unwrap_or(st.keymap_profile);
+    let existing_pro = existing.map(|s| s.peer_is_pro).unwrap_or(false);
+    if existing.is_some() {
+        st.release_player_output(slot);
+    }
+    st.sessions.insert(
+        device_id.clone(),
+        ActiveSession {
+            device_id,
+            device_name,
+            peer_ip,
+            slot,
+            transport: Transport::Udp,
+            keymap_profile,
+            peer_version: None,
+            peer_is_pro: existing_pro,
+            k_c2h,
+            k_h2c,
+            h2c_tx_seq: 0,
+            replay: ReplayWindow::default(),
+            paired_at: now,
+            last_seen: now,
+            last_input_at: None,
+            last_peer_addr: None,
+            last_buttons: 0,
+            last_gamepad: GamepadState::default(),
+            clock: ClockTracker::default(),
+            last_ping_at: None,
+        },
+    );
     st.decrypt_errors = 0;
     st.timed_out_logged = false;
     st.unpaired_warned = false;
+    st.sync_primary_mirror();
+    slot
 }
 
 fn read_tcp_frame(stream: &mut TcpStream) -> std::io::Result<Vec<u8>> {
     let mut len_buf = [0u8; 4];
     stream.read_exact(&mut len_buf)?;
-    let len = u32::from_be_bytes(len_buf) as usize;
-    if !(HEADER_SIZE..=65536).contains(&len) {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "bad frame len"));
-    }
+    let len = decode_tcp_frame_len(len_buf)?;
     let mut buf = vec![0u8; len];
     stream.read_exact(&mut buf)?;
     Ok(buf)
 }
 
 fn write_tcp_frame(stream: &mut TcpStream, hdr: &[u8], payload: &[u8]) -> std::io::Result<()> {
-    let total = (hdr.len() + payload.len()) as u32;
-    stream.write_all(&total.to_be_bytes())?;
-    stream.write_all(hdr)?;
-    stream.write_all(payload)?;
+    let mut wire = Vec::with_capacity(hdr.len() + payload.len());
+    wire.extend_from_slice(hdr);
+    wire.extend_from_slice(payload);
+    stream.write_all(&encode_tcp_frame(&wire)?)?;
     stream.flush()
 }
 
 fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
     let port = lock_shared(&shared).port;
-    let sock = match UdpSocket::bind(("0.0.0.0", port)) {
+    let retry_shared = Arc::clone(&shared);
+    let sock = match crate::wired::bind_with_retry(
+        || UdpSocket::bind(("0.0.0.0", port)),
+        |attempt, e, delay| {
+            lock_shared(&retry_shared).push_log(format!(
+                "UDP bind attempt {attempt} failed ({e}); retrying in {}ms",
+                delay.as_millis()
+            ));
+        },
+    ) {
         Ok(s) => s,
         Err(e) => {
-            lock_shared(&shared).push_log(format!("UDP bind error: {e}"));
+            note_bind_failure(&shared, "UDP", port, &e);
             return;
         }
     };
+    {
+        let bound = sock.local_addr().map(|a| a.port()).unwrap_or(port);
+        let mut st = lock_shared(&shared);
+        st.bound_udp_port = Some(bound);
+        st.push_log(format!("UDP listening on 0.0.0.0:{bound}"));
+    }
     sock.set_read_timeout(Some(Duration::from_millis(1200))).ok();
-    let mut injector = InputInjector::new();
-    let start_instant = Instant::now();
     let mut buf = [0u8; 2048];
     let mut active_timeout = false;
 
     loop {
-        let (has_session, inj_enabled, reinit, profile, test_key, want_fast_timeout, new_overrides, clip_enabled) = {
+        let (has_session, reinit, profile, test_key, want_fast_timeout, new_overrides, injector) = {
             let mut st = lock_shared(&shared);
             let r = st.reinit_injector;
             if r {
@@ -964,51 +1755,71 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
                 None
             };
             let recently_active = st
-                .last_seen
-                .is_some_and(|t| t.elapsed() < Duration::from_secs(5));
+                .sessions
+                .values()
+                .any(|sess| sess.last_seen.elapsed() < Duration::from_secs(5));
             (
-                st.session.is_some(),
-                st.injection_enabled,
+                !st.sessions.is_empty(),
                 r,
                 st.keymap_profile,
                 tk,
                 recently_active,
                 ov,
-                st.clipboard_sync,
+                st.injector.clone(),
             )
         };
-        if let Some(ov) = new_overrides {
-            injector.set_overrides(&ov);
+        if let Some(injector) = &injector {
+            if let Ok(mut inj) = injector.lock() {
+                if let Some(ov) = &new_overrides {
+                    inj.set_overrides(ov);
+                }
+                if reinit {
+                    inj.reset_injector();
+                }
+                if test_key {
+                    let ok = inj.tap_test_key(profile);
+                    drop(inj);
+                    let mut st = lock_shared(&shared);
+                    st.push_log(if ok {
+                        format!("Sent test key for {}", profile.label())
+                    } else {
+                        "Test key blocked (grant Accessibility in System Settings)".to_string()
+                    });
+                } else if !has_session {
+                    inj.release_all();
+                }
+            }
         }
         if want_fast_timeout != active_timeout {
             active_timeout = want_fast_timeout;
             let ms = if active_timeout { 250 } else { 1500 };
             let _ = sock.set_read_timeout(Some(Duration::from_millis(ms)));
         }
-        if reinit {
-            injector.reset_injector();
-        }
-        if test_key {
-            let ok = injector.tap_test_key(profile);
+        // Per-player stuck-key guard: a phone silent >2s with buttons
+        // held releases only its own keys; its slot is kept (kick from
+        // the UI frees it) so a brief Wi-Fi drop doesn't lose the slot.
+        {
             let mut st = lock_shared(&shared);
-            st.push_log(if ok {
-                format!("Sent test key for {}", profile.label())
-            } else {
-                "Test key blocked (grant Accessibility in System Settings)".to_string()
-            });
-        }
-        if !has_session {
-            injector.apply_gamepad_state(GamepadState::default(), false, profile);
-        } else {
-            let mut st = lock_shared(&shared);
-            if st.last_buttons != 0
-                && st
-                    .last_input_at
-                    .is_some_and(|t| t.elapsed() > Duration::from_secs(2))
-            {
-                injector.apply_gamepad_state(GamepadState::default(), inj_enabled, profile);
-                st.last_buttons = 0;
-                st.last_gamepad = GamepadState::default();
+            let stale_slots: Vec<u8> = st
+                .sessions
+                .values_mut()
+                .filter(|sess| {
+                    sess.last_buttons != 0
+                        && sess
+                            .last_input_at
+                            .is_some_and(|t| t.elapsed() > Duration::from_secs(2))
+                })
+                .map(|sess| {
+                    sess.last_buttons = 0;
+                    sess.last_gamepad = GamepadState::default();
+                    sess.slot
+                })
+                .collect();
+            if !stale_slots.is_empty() {
+                for slot in stale_slots {
+                    st.release_player_output(slot);
+                }
+                st.sync_primary_mirror();
                 st.notify_ui();
             }
         }
@@ -1016,208 +1827,51 @@ fn udp_loop(shared: Arc<Mutex<SharedHostState>>) {
         let Ok((len, addr)) = sock.recv_from(&mut buf) else {
             continue;
         };
-        if !is_private_lan_source(addr.ip()) {
-            continue;
-        }
         if len < HEADER_SIZE + 16 {
             continue;
         }
-        let Ok(hdr) = PacketHeader::decode(&buf[..len]) else { continue };
-        if (hdr.flags & FLAG_ENCRYPTED) == 0 || usize::from(hdr.payload_len) != len - HEADER_SIZE - 16 {
-            let mut st = lock_shared(&shared);
-            st.decrypt_errors += 1;
-            st.notify_ui();
-            continue;
-        }
-        let peer_ip = addr.ip().to_string();
-
-        let (k_c2h, expected_ip) = {
-            let mut st = lock_shared(&shared);
-            if let Some(sess) = st.session.as_ref() {
-                (Zeroizing::new(*sess.k_c2h), sess.peer_ip.clone())
-            } else {
-                st.decrypt_errors += 1;
-                if !st.unpaired_warned {
-                    st.unpaired_warned = true;
-                    st.push_log(format!("Rejected UDP packet from {peer_ip} — pair first"));
-                } else {
-                    st.notify_ui();
-                }
-                continue;
-            }
-        };
-
-        if peer_ip != expected_ip {
-            let mut st = lock_shared(&shared);
-            st.decrypt_errors += 1;
-            st.notify_ui();
-            continue;
-        }
-
-        let nonce = build_nonce(DIR_CLIENT_TO_HOST, hdr.sequence);
-        let Ok(payload) = decrypt(&k_c2h, &nonce, &buf[HEADER_SIZE..len], &buf[..HEADER_SIZE]) else {
-            let mut st = lock_shared(&shared);
-            st.decrypt_errors += 1;
-            st.notify_ui();
-            continue;
-        };
-
-        // Check replay window ONLY after AEAD authentication succeeded.
-        {
-            let mut st = lock_shared(&shared);
-            let accepted = st
-                .session
-                .as_mut()
-                .is_some_and(|sess| sess.replay.check_and_accept(hdr.sequence));
-            if !accepted {
-                st.decrypt_errors += 1;
-                st.notify_ui();
-                continue;
-            }
-        }
-
-        if hdr.channel == CH_INPUT {
-            if hdr.msg_type == INPUT_GAMEPAD_STATE {
-                if let Ok(gp) = GamepadState::decode(&payload) {
-                    injector.apply_gamepad_state(gp, inj_enabled, profile);
-                    let mut st = lock_shared(&shared);
-                    st.last_buttons = compose_effective_buttons_for_profile(gp, profile);
-                    st.last_gamepad = gp;
-                    st.last_input_at = Some(Instant::now());
-                    st.input_packets += 1;
-                    st.record_packet(addr, len);
-                }
-            } else if hdr.msg_type == INPUT_MOUSE_EVENT && payload.len() >= 10 {
-                let dx = i16::from_be_bytes([payload[2], payload[3]]);
-                let dy = i16::from_be_bytes([payload[4], payload[5]]);
-                let scroll_x = i16::from_be_bytes([payload[6], payload[7]]);
-                let scroll_y = i16::from_be_bytes([payload[8], payload[9]]);
-                injector.apply_mouse(
-                    MouseInput {
-                        action: payload[0],
-                        button: payload[1],
-                        dx,
-                        dy,
-                        scroll_x,
-                        scroll_y,
-                    },
-                    inj_enabled,
-                );
-                let mut st = lock_shared(&shared);
-                st.mouse_packets += 1;
-                st.input_packets += 1;
-                st.last_mouse_dx = dx;
-                st.last_mouse_dy = dy;
-                st.last_mouse_at = Some(Instant::now());
-                st.record_packet(addr, len);
-            }
-        } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_DISCONNECT {
-            injector.apply_gamepad_state(GamepadState::default(), false, profile);
-            injector.release_all();
-            lock_shared(&shared).disconnect_session("Remote device disconnected");
-        } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_CLIPBOARD_SYNC && !payload.is_empty() {
-            if clip_enabled && payload.len() <= MAX_CLIPBOARD_BYTES {
-                if let Ok(text) = std::str::from_utf8(&payload) {
-                    let mut st = lock_shared(&shared);
-                    st.clipboard_seq += 1;
-                    st.latest_clipboard = Some(text.to_string());
-                    st.record_packet(addr, len);
-                    st.push_log(format!("Synced {} chars to clipboard", text.len()));
-                }
-            }
-        } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_VERSION_INFO && !payload.is_empty() && payload.len() <= 32 {
-            if let Ok(ver_str) = std::str::from_utf8(&payload) {
-                let clean = ver_str.trim().to_string();
-                if !clean.is_empty() {
-                    let (k_h2c_opt, seq_opt) = {
-                        let mut st = lock_shared(&shared);
-                        st.peer_version = Some(clean);
-                        let res = if let Some(sess) = st.session.as_mut() {
-                            sess.h2c_tx_seq = sess.h2c_tx_seq.wrapping_add(1);
-                            (Some(*sess.k_h2c), Some(sess.h2c_tx_seq))
-                        } else {
-                            (None, None)
-                        };
-                        st.notify_ui();
-                        res
-                    };
-                    if let (Some(k_h2c), Some(seq)) = (k_h2c_opt, seq_opt) {
-                        let host_ver = crate::updater::current_app_version().as_bytes();
-                        let ts = start_instant.elapsed().as_micros() as u64;
-                        let reply_hdr = PacketHeader {
-                            channel: CH_CONTROL,
-                            msg_type: MSG_VERSION_INFO,
-                            flags: FLAG_ENCRYPTED,
-                            sequence: seq,
-                            timestamp_us: ts,
-                            payload_len: host_ver.len() as u16,
-                        }
-                        .encode();
-                        let tx_nonce = build_nonce(DIR_HOST_TO_CLIENT, seq);
-                        if let Ok(ct) = encrypt(&k_h2c, &tx_nonce, host_ver, &reply_hdr) {
-                            let mut wire = Vec::with_capacity(HEADER_SIZE + ct.len());
-                            wire.extend_from_slice(&reply_hdr);
-                            wire.extend_from_slice(&ct);
-                            let _ = sock.send_to(&wire, addr);
-                        }
-                    }
-                }
-            }
-        } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_CLOCK_SYNC_PING && payload.len() >= 8 {
-            let t1 = u64::from_be_bytes([
-                payload[0], payload[1], payload[2], payload[3], payload[4], payload[5], payload[6],
-                payload[7],
-            ]);
-            let t2 = start_instant.elapsed().as_micros() as u64;
-            let t3 = start_instant.elapsed().as_micros() as u64;
-            let (seq, key) = {
-                let mut st = lock_shared(&shared);
-                st.ping_packets += 1;
-                st.record_packet(addr, len);
-                let Some(sess) = st.session.as_mut() else { continue };
-                sess.h2c_tx_seq += 1;
-                (sess.h2c_tx_seq, *sess.k_h2c)
-            };
-            let mut pong_pt = [0u8; 24];
-            pong_pt[0..8].copy_from_slice(&t1.to_be_bytes());
-            pong_pt[8..16].copy_from_slice(&t2.to_be_bytes());
-            pong_pt[16..24].copy_from_slice(&t3.to_be_bytes());
-
-            let pong_hdr = PacketHeader {
-                channel: CH_CONTROL,
-                msg_type: MSG_CLOCK_SYNC_PONG,
-                flags: FLAG_ENCRYPTED,
-                sequence: seq,
-                timestamp_us: t3,
-                payload_len: 24,
-            }
-            .encode();
-            let nonce_tx = build_nonce(DIR_HOST_TO_CLIENT, seq);
-            if let Ok(ct) = encrypt(&key, &nonce_tx, &pong_pt, &pong_hdr) {
-                let mut wire = Vec::with_capacity(pong_hdr.len() + ct.len());
-                wire.extend_from_slice(&pong_hdr);
-                wire.extend_from_slice(&ct);
-                let _ = sock.send_to(&wire, addr);
-            }
-        }
+        process_encrypted_packet(&buf[..len], addr, Transport::Udp, &shared, |reply| {
+            let _ = sock.send_to(reply, addr);
+        });
     }
 }
 
+/// Tell every connected phone the host is going away (app exit /
+/// Disconnect all). Each session gets its own encrypted notice.
 pub fn send_disconnect_notice(shared: &Arc<Mutex<SharedHostState>>) {
-    let (peer, tx_params) = {
+    let targets: Vec<(SocketAddr, u64, [u8; 32])> = {
         let mut st = lock_shared(shared);
-        let addr = st.last_peer_addr;
-        let params = st.session.as_mut().map(|sess| {
-            sess.h2c_tx_seq += 1;
-            (sess.h2c_tx_seq, *sess.k_h2c)
-        });
-        (addr, params)
+        st.sessions
+            .values_mut()
+            .filter_map(|sess| {
+                let addr = sess.last_peer_addr?;
+                sess.h2c_tx_seq = sess.h2c_tx_seq.wrapping_add(1);
+                Some((addr, sess.h2c_tx_seq, *sess.k_h2c))
+            })
+            .collect()
     };
-    let (Some(addr), Some((seq, key))) = (peer, tx_params) else {
-        return;
-    };
-    let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else { return };
+    for (addr, seq, key) in targets {
+        send_disconnect_wire(addr, seq, &key);
+    }
+}
 
+/// Tell one phone it was kicked (UI per-device disconnect).
+pub fn send_disconnect_notice_to(shared: &Arc<Mutex<SharedHostState>>, device_id: &str) {
+    let target = {
+        let mut st = lock_shared(shared);
+        st.sessions.get_mut(device_id).and_then(|sess| {
+            let addr = sess.last_peer_addr?;
+            sess.h2c_tx_seq = sess.h2c_tx_seq.wrapping_add(1);
+            Some((addr, sess.h2c_tx_seq, *sess.k_h2c))
+        })
+    };
+    if let Some((addr, seq, key)) = target {
+        send_disconnect_wire(addr, seq, &key);
+    }
+}
+
+fn send_disconnect_wire(addr: SocketAddr, seq: u64, key: &[u8; 32]) {
+    let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else { return };
     let hdr = PacketHeader {
         channel: CH_CONTROL,
         msg_type: MSG_DISCONNECT,
@@ -1227,9 +1881,8 @@ pub fn send_disconnect_notice(shared: &Arc<Mutex<SharedHostState>>) {
         payload_len: 0,
     }
     .encode();
-
     let nonce = build_nonce(DIR_HOST_TO_CLIENT, seq);
-    if let Ok(ct) = encrypt(&key, &nonce, &[], &hdr) {
+    if let Ok(ct) = encrypt(key, &nonce, &[], &hdr) {
         let mut wire = Vec::with_capacity(hdr.len() + ct.len());
         wire.extend_from_slice(&hdr);
         wire.extend_from_slice(&ct);
@@ -1244,44 +1897,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn failure_limiter_counts_only_failures_and_escalates() {
-        let mut lim = FailureLimiter::default();
+    fn global_rate_limiter_locks_across_all_ips() {
+        let mut lim = GlobalPairLimiter::default();
         let now = Instant::now();
-        // Checking lockout (request arrival) never counts or locks.
-        for _ in 0..100 {
-            assert!(!lim.is_locked(now));
-        }
-        for _ in 0..4 {
-            assert!(!lim.note_failure(now, 5));
-            assert!(!lim.is_locked(now));
-        }
-        assert!(lim.note_failure(now, 5), "5th failure starts lockout");
-        assert!(lim.is_locked(now + Duration::from_secs(29)));
-        assert!(!lim.is_locked(now + Duration::from_secs(31)));
-        // Next lockout escalates to 5 minutes.
-        let t2 = now + Duration::from_secs(31);
         for _ in 0..5 {
-            lim.note_failure(t2, 5);
+            assert!(lim.check_and_count(now).is_ok());
         }
-        assert!(lim.is_locked(t2 + Duration::from_secs(299)));
-        assert!(!lim.is_locked(t2 + Duration::from_secs(301)));
-        // Success resets the ladder.
-        lim.reset();
-        for _ in 0..5 {
-            lim.note_failure(t2, 5);
-        }
-        assert!(!lim.is_locked(t2 + Duration::from_secs(31)));
+        assert!(lim.check_and_count(now).is_err());
+        assert!(lim.check_and_count(now).is_err());
     }
 
-    #[test]
-    fn per_ip_limiter_is_independent_of_other_ips() {
-        let mut map: HashMap<String, FailureLimiter> = HashMap::new();
-        let now = Instant::now();
-        for _ in 0..5 {
-            note_ip_failure(&mut map, "10.0.0.9", now, 5);
-        }
-        assert!(ip_limiter_locked(&mut map, "10.0.0.9", now));
-        assert!(!ip_limiter_locked(&mut map, "10.0.0.5", now));
+    fn test_session(st: &mut SharedHostState, device_id: &str, name: &str) -> u8 {
+        activate_session_Locked(
+            st,
+            device_id.to_string(),
+            name.to_string(),
+            "10.0.0.5".to_string(),
+            Zeroizing::new([9u8; 32]),
+            Zeroizing::new([8u8; 32]),
+            Instant::now(),
+        )
     }
 
     #[test]
@@ -1293,44 +1928,106 @@ mod tests {
             root_psk_hex: "00".repeat(32),
             last_ip: "10.0.0.5".into(),
         });
-        st.session = Some(ActiveSession {
-            device_id: "dev1".into(),
-            device_name: "Pixel".into(),
-            peer_ip: "10.0.0.5".into(),
-            k_c2h: Zeroizing::new([9u8; 32]),
-            k_h2c: Zeroizing::new([8u8; 32]),
-            h2c_tx_seq: 1,
-            replay: ReplayWindow::default(),
-        });
-        st.connected_peer = Some("10.0.0.5".into());
-        st.connected_device_id = Some("dev1".into());
-        st.connected_device_name = Some("Pixel".into());
-        st.last_buttons = 0b11;
+        assert_eq!(test_session(&mut st, "dev1", "Pixel"), 1);
+        st.sessions.get_mut("dev1").unwrap().last_buttons = 0b11;
+        st.sync_primary_mirror();
+        assert_eq!(st.last_buttons, 0b11);
 
         st.revoke_device("dev1");
 
-        assert!(st.session.is_none());
+        assert!(st.sessions.is_empty());
         assert!(st.trusted_devices.is_empty());
         assert!(st.connected_peer.is_none());
         assert!(st.connected_device_id.is_none());
         assert_eq!(st.last_buttons, 0);
-        assert!(!st.pairing_open, "revoke/disconnect must not reopen pairing");
     }
 
     #[test]
-    fn source_filter_allows_only_private_link_local() {
-        for ok in ["192.168.1.5", "10.0.0.5", "172.16.0.5", "172.31.255.1", "169.254.1.5", "fe80::1", "fd00::1", "::ffff:192.168.1.5"] {
-            assert!(is_private_lan_source(ok.parse().unwrap()), "{ok}");
-        }
-        for bad in ["8.8.8.8", "1.1.1.1", "172.32.0.5", "100.64.0.5", "0.0.0.0", "127.0.0.1", "127.5.0.9", "::1", "::ffff:127.0.0.1", "2606:4700:4700::1111", "::ffff:8.8.8.8"] {
-            assert!(!is_private_lan_source(bad.parse().unwrap()), "{bad}");
-        }
+    fn free_tier_caps_multiplayer_to_p1_only() {
+        let mut st = SharedHostState::new(47890);
+        assert_eq!(st.effective_max_players(), crate::sessions::FREE_MAX_PLAYERS);
+        assert_eq!(test_session(&mut st, "a", "A"), 1);
+        assert_eq!(st.effective_max_players(), 1);
+        // Activating Pro on P1 unlocks P1-P4 multiplayer
+        st.sessions.get_mut("a").unwrap().peer_is_pro = true;
+        assert_eq!(st.effective_max_players(), crate::sessions::MAX_PLAYERS);
+        // Re-auth of P1 preserves peer_is_pro
+        assert_eq!(test_session(&mut st, "a", "A"), 1);
+        assert_eq!(st.effective_max_players(), crate::sessions::MAX_PLAYERS);
     }
 
     #[test]
-    fn pairing_is_closed_by_default() {
-        let st = SharedHostState::new(47890);
-        assert!(!st.pairing_open);
+    fn sessions_get_slots_and_disconnect_frees_only_that_slot() {
+        let mut st = SharedHostState::new(47890);
+        assert_eq!(test_session(&mut st, "a", "A"), 1);
+        // Enable Pro on P1 so P2-P4 multiplayer slots are unlocked
+        st.sessions.get_mut("a").unwrap().peer_is_pro = true;
+        assert_eq!(test_session(&mut st, "b", "B"), 2);
+        assert_eq!(test_session(&mut st, "c", "C"), 3);
+        assert_eq!(test_session(&mut st, "d", "D"), 4);
+        assert_eq!(st.sessions.len(), 4);
+        // Primary mirror is player 1.
+        assert_eq!(st.connected_device_id.as_deref(), Some("a"));
+
+        // Player 2 leaves: others keep slots, gap is refilled next.
+        assert_eq!(st.disconnect_device("b", "bye"), Some(2));
+        assert_eq!(st.sessions["a"].slot, 1);
+        assert_eq!(st.sessions["c"].slot, 3);
+        assert_eq!(test_session(&mut st, "e", "E"), 2);
+
+        // Re-auth of an existing device keeps its slot, evicts nobody.
+        assert_eq!(test_session(&mut st, "c", "C"), 3);
+        assert_eq!(st.sessions.len(), 4);
+
+        // Revoking one device leaves the rest connected.
+        st.trusted_devices.push(TrustedDeviceRecord {
+            device_id: "a".into(),
+            name: "A".into(),
+            root_psk_hex: "00".repeat(32),
+            last_ip: "10.0.0.5".into(),
+        });
+        st.revoke_device("a");
+        assert_eq!(st.sessions.len(), 3);
+        assert_eq!(st.connected_device_id.as_deref(), Some("e")); // slot 2 now primary
+
+        let snaps = st.device_snapshots();
+        assert_eq!(
+            snaps.iter().map(|d| d.slot).collect::<Vec<_>>(),
+            vec![2, 3, 4]
+        );
+    }
+
+    #[test]
+    fn diagnostics_has_usb_state_and_no_secrets() {
+        let mut st = SharedHostState::new(47890);
+        st.set_usb_status(
+            UsbStatus::TetherReady,
+            "USB: tethering ready (RNDIS 192.168.42.55)".to_string(),
+        );
+        let text = build_diagnostics_text(
+            &st,
+            &[("RNDIS".to_string(), "192.168.42.55".parse().unwrap())],
+        );
+        assert!(text.contains("USB: tethering ready"));
+        assert!(text.contains("RNDIS: 192.168.42.55"));
+        assert!(!text.contains("secret="));
+        assert!(!text.contains(&encode_hex(&st.qr_secret)));
+    }
+
+    #[test]
+    fn tcp_framing_round_trip_and_rejects_oversize() {
+        // 4-byte BE length prefix, handshake and USB session frames alike.
+        let wire = vec![0xABu8; HEADER_SIZE + 16];
+        let framed = encode_tcp_frame(&wire).unwrap();
+        assert_eq!(&framed[..4], &(wire.len() as u32).to_be_bytes());
+        let len = decode_tcp_frame_len(framed[..4].try_into().unwrap()).unwrap();
+        assert_eq!(len, wire.len());
+        assert_eq!(&framed[4..], &wire[..]);
+
+        assert!(encode_tcp_frame(&vec![0u8; 65537]).is_err());
+        assert!(decode_tcp_frame_len(65537u32.to_be_bytes()).is_err());
+        assert!(decode_tcp_frame_len(0u32.to_be_bytes()).is_err());
+        assert!(decode_tcp_frame_len(((HEADER_SIZE - 1) as u32).to_be_bytes()).is_err());
     }
 
     #[test]

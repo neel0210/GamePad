@@ -1,0 +1,133 @@
+name: GamePadIOS
+options:
+  bundleIdPrefix: com.gamepad
+  deploymentTarget:
+    iOS: "16.0"
+    macOS: "13.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+configs:
+  Debug: debug
+  Release: release
+
+packages:
+  GamePadCore:
+    path: .
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    MACOSX_DEPLOYMENT_TARGET: "13.0"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEVELOPMENT_LANGUAGE: en
+  configs:
+    Debug:
+      SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+      ENABLE_TESTABILITY: YES
+      ONLY_ACTIVE_ARCH: YES
+      DEBUG_INFORMATION_FORMAT: dwarf
+    Release:
+      SWIFT_OPTIMIZATION_LEVEL: "-O"
+      SWIFT_COMPILATION_MODE: wholemodule
+      DEAD_CODE_STRIPPING: YES
+      STRIP_INSTALLED_PRODUCT: YES
+      DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+      VALIDATE_PRODUCT: YES
+
+targets:
+  GamePad:
+    type: application
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: App
+        excludes:
+          - "**/*.md"
+    dependencies:
+      - package: GamePadCore
+        product: GamePadCore
+      - package: GamePadCore
+        product: GamePadHostKit
+    settings:
+      base:
+        SDKROOT: auto
+        SUPPORTED_PLATFORMS: "iphoneos iphonesimulator macosx"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        PRODUCT_MODULE_NAME: GamePadApp
+        "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphone*]": com.gamepad.remote.ios
+        "PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]": com.gamepad.host
+        "PRODUCT_NAME[sdk=iphone*]": GamePad
+        "PRODUCT_NAME[sdk=macosx*]": GamePadHost
+        MARKETING_VERSION: "1.0.1"
+        CURRENT_PROJECT_VERSION: "2"
+        GAMEPAD_BUILD_SHA: dev
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        "COMBINE_HIDPI_IMAGES[sdk=macosx*]": YES
+        "ENABLE_APP_SANDBOX[sdk=macosx*]": NO
+        "ENABLE_HARDENED_RUNTIME[sdk=macosx*]": YES
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: App/Resources/Info.plist
+        "INFOPLIST_KEY_CFBundleDisplayName[sdk=iphone*]": "GamePad"
+        "INFOPLIST_KEY_CFBundleDisplayName[sdk=macosx*]": "GamePad Host"
+        "INFOPLIST_KEY_NSCameraUsageDescription[sdk=iphone*]": "Scan the pairing QR code displayed on your PC or Mac host."
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Discover and connect to GamePad devices on your local Wi-Fi network."
+        "INFOPLIST_KEY_NSMotionUsageDescription[sdk=iphone*]": "Optional gyro aiming for compatible games."
+        "INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphone*]": YES
+        "INFOPLIST_KEY_UIRequiresFullScreen[sdk=iphone*]": NO
+        "INFOPLIST_KEY_UIStatusBarHidden[sdk=iphone*]": NO
+        "INFOPLIST_KEY_UISupportedInterfaceOrientations[sdk=iphone*]": "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        "INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad[sdk=iphone*]": "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        "INFOPLIST_KEY_LSUIElement[sdk=macosx*]": NO
+        "INFOPLIST_KEY_NSHighResolutionCapable[sdk=macosx*]": YES
+        CODE_SIGN_STYLE: Automatic
+
+schemes:
+  GamePad:
+    build:
+      targets:
+        GamePad: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
+
+  GamePadIOS:
+    build:
+      targets:
+        GamePad: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
+
+  GamePadHost:
+    build:
+      targets:
+        GamePad: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release

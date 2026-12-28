@@ -4,17 +4,22 @@ import com.gamepad.remote.discovery.TransportType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 import javax.inject.Singleton
 
 data class TransportStats(
     val activeTransport: TransportType = TransportType.WIFI,
     val wifiRttMs: Float = 0f,
+    val usbRttMs: Float = 0f,
     val btRttMs: Float = 0f,
-    val fps: Int = 60,
-    val bitrateMbps: Float = 6.0f,
-    val decodeTimeMs: Float = 4.2f,
-    val inputLatencyMs: Float = 12.0f,
+    // Zero until measured: no video stream exists yet, so claiming 60 fps /
+    // 6 Mbps / etc. would be inventing numbers. fps is fed live from the
+    // RemoteScreen Choreographer callback when the badge is enabled.
+    val fps: Int = 0,
+    val bitrateMbps: Float = 0f,
+    val decodeTimeMs: Float = 0f,
+    val inputLatencyMs: Float = 0f,
     val packetLossPct: Float = 0.0f,
     val hostAlive: Boolean = true
 )
@@ -25,31 +30,34 @@ class TransportLatencyTracker @Inject constructor() {
     val stats: StateFlow<TransportStats> = _stats.asStateFlow()
 
     fun setActiveTransport(type: TransportType) {
-        _stats.value = _stats.value.copy(activeTransport = type, hostAlive = true)
+        _stats.update { it.copy(activeTransport = type, hostAlive = true) }
     }
 
     fun setHostAlive(alive: Boolean) {
-        if (_stats.value.hostAlive != alive) {
-            _stats.value = _stats.value.copy(hostAlive = alive)
-        }
+        _stats.update { if (it.hostAlive != alive) it.copy(hostAlive = alive) else it }
     }
 
     fun recordRtt(type: TransportType, rttMs: Float) {
-        _stats.value = when (type) {
-            TransportType.WIFI -> _stats.value.copy(wifiRttMs = rttMs)
+        _stats.update {
+            when (type) {
+                TransportType.WIFI -> it.copy(wifiRttMs = rttMs)
+                TransportType.USB_TETHER, TransportType.USB_ADB -> it.copy(usbRttMs = rttMs)
+            }
         }
     }
 
     fun updateLiveFps(fps: Int) {
-        _stats.value = _stats.value.copy(fps = fps)
+        _stats.update { it.copy(fps = fps) }
     }
 
     fun updateVideoMetrics(fps: Int, bitrateMbps: Float, decodeTimeMs: Float, packetLossPct: Float) {
-        _stats.value = _stats.value.copy(
-            fps = fps,
-            bitrateMbps = bitrateMbps,
-            decodeTimeMs = decodeTimeMs,
-            packetLossPct = packetLossPct
-        )
+        _stats.update {
+            it.copy(
+                fps = fps,
+                bitrateMbps = bitrateMbps,
+                decodeTimeMs = decodeTimeMs,
+                packetLossPct = packetLossPct
+            )
+        }
     }
 }

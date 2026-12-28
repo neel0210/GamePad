@@ -13,6 +13,6 @@ updates:
     schedule:
       interval: "weekly"
   - package-ecosystem: "swift"
-    directory: "/mac-host"
+    directory: "/ios_app"
     schedule:
       interval: "weekly"

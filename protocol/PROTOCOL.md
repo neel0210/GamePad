@@ -1,6 +1,6 @@
 # GamePad Protocol v2
 
-Input-only low-latency controller protocol over LAN (TCP handshake + ChaCha20-Poly1305 encrypted UDP). Protocol v1 (`0x01`) is rejected everywhere.
+Input-only low-latency controller protocol over LAN (TCP handshake + ChaCha20-Poly1305 encrypted UDP), plus wired USB transports (§6). Protocol v1 (`0x01`) is rejected everywhere.
 
 ## 1. Packet Header (24 bytes, big-endian)
 
@@ -22,9 +22,8 @@ The entire 24-byte header is passed as AEAD Additional Authenticated Data (AAD).
 - Pairing QR carries a fresh random 128-bit secret (`secret=<32hex>`), **never** the 6-digit PIN:
   `gamepad://pair?v=2&name=<name>&host=<ip>&port=<port>&secret=<32hex>`
 - Manual 6-digit PIN is used only for manual PIN entry.
-- Pairing is **closed by default** and opens only from an explicit host UI action ("Open pairing" / "New PIN"), which rotates the PIN/QR secret. Pairing secrets expire after 300s (expiry closes pairing), rotate on success, on disconnect/revoke, and after 5 failed verifications in one opening (which also closes pairing until the user reopens it). Disconnecting or revoking a device never reopens pairing. Trusted-device re-auth does not require pairing to be open.
+- Pairing secrets expire after 300s, rotate on success and after 5 failures, and are accepted **only while pairing mode is open** (`pairing_open = true`).
 - Global pairing rate limit counts every challenge (`MSG_PAIR_CHALLENGE`) sent, enforcing a 30s lockout after 5 attempts across all peers.
-- Hosts accept TCP/UDP only from private/link-local LAN sources; loopback sources are rejected outright, and the pairing window, secret TTL, and rate limiters apply to every peer without exception.
 
 ## 3. TCP Initial Pairing (`SPAKE2-P256-SHA256-HKDF-HMAC`, RFC 9382)
 
@@ -67,3 +66,12 @@ UDP rules:
 - Each direction maintains **one** strict monotonic `sequence` counter starting at `1` across **all** message types (`INPUT_GAMEPAD_STATE`, `INPUT_MOUSE_EVENT`, `INPUT_TOUCH_EVENT`, `MSG_CLOCK_SYNC_PING`, `MSG_CLOCK_SYNC_PONG`, `MSG_CLIPBOARD_SYNC`, `MSG_DISCONNECT`).
 - Receivers validate sender IP matches the paired endpoint, authenticate AEAD first, then enforce a 128-packet sliding replay window (`sequence >= 1`). The replay window resets only when new `(k_c2h, k_h2c)` keys are established.
 - Clipboard sync is opt-in and capped at 4096 bytes.
+
+## 6. Wired USB Transports
+
+Two wired paths carry the same v2 session; neither changes the header, keys, nonces, sequence, or replay rules above.
+
+- **USB tethering**: the cable is just a network link. The host is reached at its tether-subnet address and the session is the normal one — TCP handshake (§3/§4) + encrypted UDP data plane (§5), no framing change.
+- **ADB loopback** (`adb reverse`): the phone connects to `127.0.0.1:<port>` and the session data plane runs over TCP instead of UDP, because loopback UDP through the tunnel is not reliable. After the TCP handshake (§3/§4), the client opens a second TCP connection to the same port for the session. Every session packet — input, clock-sync ping/pong, clipboard, disconnect — is sent as one frame: `u32` BE frame length (`24..65536`, same bound as handshake frames) followed by exactly that many bytes, i.e. the identical v2 header + AEAD-sealed payload (16-byte tag included) that would have been one UDP datagram. There is no 2-byte length variant on any path. A length prefix outside `24..65536` is unrecoverable desync: the receiver rejects it and closes the connection rather than attempting to resync.
+- **Pairing on loopback**: a peer connecting from loopback (`127.0.0.1`, `::1`, `::ffff:127.0.0.1`) bypasses the pairing-window (`pairing_open`) and 300s secret-TTL checks — physical cable + ADB access is the gate. The PIN/QR secret and the full SPAKE2 exchange (§3) are still required; loopback is never unauthenticated. The sender-IP check (§5) likewise accepts loopback for the paired endpoint.
+- **Liveness**: USB sessions (tether and ADB) send `MSG_CLOCK_SYNC_PING` every 2s as usual; if no `MSG_CLOCK_SYNC_PONG` arrives for >7s (3 missed pongs), the client declares the link dead, tears the session down, and reports the USB connection closed. Wi-Fi sessions do not apply this cutoff.

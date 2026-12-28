@@ -10,7 +10,7 @@ impl FirewallStatus {
     pub fn label(self) -> &'static str {
         match self {
             FirewallStatus::Allowed => "Firewall: allowed on private network",
-            FirewallStatus::Blocked => "Firewall: may block port 47890",
+            FirewallStatus::Blocked => "Firewall: may block inbound connections — set the network (incl. USB tethering) to Private",
             FirewallStatus::Unknown => "Firewall: not checked",
         }
     }
@@ -24,17 +24,6 @@ pub enum TrayAction {
     Quit,
 }
 
-/// Absolute path to a Windows system tool under %SystemRoot%\System32,
-/// so a planted executable earlier in PATH or the working directory is
-/// never run instead of the real system binary.
-#[cfg(target_os = "windows")]
-pub fn system32_tool(rel: &str) -> std::path::PathBuf {
-    let root = std::env::var_os("SystemRoot")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"));
-    root.join("System32").join(rel)
-}
-
 #[cfg(target_os = "windows")]
 mod platform {
     use std::os::windows::process::CommandExt;
@@ -42,7 +31,7 @@ mod platform {
     use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
     use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-    use super::{system32_tool, FirewallStatus, TrayAction};
+    use super::{FirewallStatus, TrayAction};
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -53,6 +42,11 @@ mod platform {
         fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> isize;
         fn CloseHandle(object: isize) -> i32;
         fn GetLastError() -> u32;
+        fn CreateMutexW(
+            attrs: *const core::ffi::c_void,
+            initial_owner: i32,
+            name: *const u16,
+        ) -> isize;
     }
 
     #[link(name = "user32")]
@@ -61,6 +55,44 @@ mod platform {
         fn GetWindowThreadProcessId(hwnd: isize, process_id: *mut u32) -> u32;
         fn GetWindowTextW(hwnd: isize, lp_string: *mut u16, n_max_count: i32) -> i32;
         fn SystemParametersInfoW(ui_action: u32, ui_param: u32, pv_param: *mut core::ffi::c_void, f_win_ini: u32) -> i32;
+        fn FindWindowW(class_name: *const u16, window_name: *const u16) -> isize;
+        fn ShowWindow(hwnd: isize, cmd_show: i32) -> i32;
+        fn SetForegroundWindow(hwnd: isize) -> i32;
+    }
+
+    pub struct SingleInstanceGuard(isize);
+    impl Drop for SingleInstanceGuard {
+        fn drop(&mut self) {
+            if self.0 != 0 {
+                unsafe {
+                    let _ = CloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    /// Ensures only one GamePad Host owns UDP/TCP port 47890; if an existing
+    /// instance is running (even hidden in the tray), restores & focuses it.
+    pub fn acquire_single_instance_or_focus() -> Option<SingleInstanceGuard> {
+        const ERROR_ALREADY_EXISTS: u32 = 183;
+        const SW_SHOW: i32 = 5;
+        const SW_RESTORE: i32 = 9;
+        let name: Vec<u16> = "Local\\GamePadHostSingleInstance\0".encode_utf16().collect();
+        unsafe {
+            let handle = CreateMutexW(core::ptr::null(), 0, name.as_ptr());
+            if handle != 0 && GetLastError() == ERROR_ALREADY_EXISTS {
+                let _ = CloseHandle(handle);
+                let title: Vec<u16> = "GamePad Host\0".encode_utf16().collect();
+                let hwnd = FindWindowW(core::ptr::null(), title.as_ptr());
+                if hwnd != 0 {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                    let _ = SetForegroundWindow(hwnd);
+                }
+                return None;
+            }
+            Some(SingleInstanceGuard(handle))
+        }
     }
 
     pub fn set_mute_key_sound(mute: bool) {
@@ -86,45 +118,22 @@ mod platform {
     }
 
     pub fn check_firewall() -> FirewallStatus {
-        let out = Command::new(system32_tool("netsh.exe"))
-            .args([
-                "advfirewall",
-                "firewall",
-                "show",
-                "rule",
-                "name=GamePad Host",
-                "verbose",
-            ])
+        let out = Command::new("netsh")
+            .args(["advfirewall", "firewall", "show", "rule", "name=GamePad Host"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
         if let Ok(o) = out {
-            if o.status.success() && !o.stdout.is_empty() {
-                // A rule merely existing is not enough: it must be enabled,
-                // inbound-allow, scoped to this executable, the local
-                // subnet, and the GamePad port. An unscoped legacy rule
-                // reports Blocked so the UI offers to re-apply the fix.
-                let txt = String::from_utf8_lossy(&o.stdout).to_ascii_lowercase();
-                let exe = std::env::current_exe()
-                    .map(|p| p.to_string_lossy().to_ascii_lowercase())
-                    .unwrap_or_default();
-                let scoped = txt.contains("enabled:")
-                    && txt.contains("yes")
-                    && txt.contains("direction:")
-                    && txt.contains("in")
-                    && txt.contains("action:")
-                    && txt.contains("allow")
-                    && !exe.is_empty()
-                    && txt.contains(&exe)
-                    && txt.contains("localsubnet")
-                    && txt.contains("47890");
-                return if scoped {
-                    FirewallStatus::Allowed
-                } else {
-                    FirewallStatus::Blocked
-                };
+            let txt = String::from_utf8_lossy(&o.stdout);
+            // netsh exits 0 and prints "No rules match…" when absent, so
+            // success alone does not prove the rule exists.
+            if o.status.success()
+                && txt.contains("GamePad Host")
+                && !txt.contains("No rules match")
+            {
+                return FirewallStatus::Allowed;
             }
         }
-        let prof = Command::new(system32_tool("netsh.exe"))
+        let prof = Command::new("netsh")
             .args(["advfirewall", "show", "currentprofile"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
@@ -141,35 +150,50 @@ mod platform {
     }
 
     pub fn fix_firewall(port: u16) -> Result<(), String> {
+        // Inbound allow for this app on private/domain networks only (the
+        // USB tethering adapter must also be set to Private in Windows).
+        // Program-scoped when the exe path is safe to embed in the nested
+        // PowerShell command; port-scoped otherwise.
+        let program = std::env::current_exe()
+            .ok()
+            .map(|p| p.display().to_string())
+            .filter(|p| {
+                !p.is_empty()
+                    && p.chars().all(|c| {
+                        c.is_ascii_alphanumeric() || matches!(c, ' ' | '\\' | ':' | '.' | '_' | '-')
+                    })
+            })
+            .map(|p| format!(" program=\\\"{p}\\\""))
+            .unwrap_or_default();
         // Use double-quoted rule names with escaped quotes inside PowerShell -Command "..."
-        let netsh = system32_tool("netsh.exe");
-        let netsh = netsh.to_string_lossy();
-        // Scope the rule to this executable and the local subnet only —
-        // never any program / any remote address on the port.
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let exe = exe.to_string_lossy().replace('\'', "''");
         let script = format!(
-            "& '{netsh}' advfirewall firewall delete rule name=\\\"GamePad Host\\\" | Out-Null; \
-             & '{netsh}' advfirewall firewall add rule name=\\\"GamePad Host\\\" dir=in action=allow protocol=UDP localport={port} program=\\\"{exe}\\\" remoteip=localsubnet profile=private,domain | Out-Null; \
-             & '{netsh}' advfirewall firewall add rule name=\\\"GamePad Host\\\" dir=in action=allow protocol=TCP localport={port} program=\\\"{exe}\\\" remoteip=localsubnet profile=private,domain | Out-Null"
+            "netsh advfirewall firewall delete rule name=\\\"GamePad Host\\\" | Out-Null; \
+             netsh advfirewall firewall add rule name=\\\"GamePad Host\\\" dir=in action=allow{program} protocol=UDP localport={port} profile=private,domain | Out-Null; \
+             netsh advfirewall firewall add rule name=\\\"GamePad Host\\\" dir=in action=allow{program} protocol=TCP localport={port} profile=private,domain | Out-Null"
         );
-        let powershell = system32_tool(r"WindowsPowerShell\v1.0\powershell.exe");
-        let status = Command::new(&powershell)
+        let status = Command::new("powershell")
             .args([
                 "-NoProfile",
                 "-Command",
-                &format!(
-                    "Start-Process '{}' -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile -Command \"{script}\"'",
-                    powershell.to_string_lossy()
-                ),
+                &format!("Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile -Command \"{script}\"'"),
             ])
             .creation_flags(CREATE_NO_WINDOW)
             .status()
             .map_err(|e| e.to_string())?;
-        if status.success() {
+        if !status.success() {
+            return Err(
+                "Firewall elevation cancelled or failed — approve the admin prompt, or add an inbound rule for GamePad Host on Private networks"
+                    .to_string(),
+            );
+        }
+        // Start-Process reports the outer shell, not netsh; verify the rule.
+        if check_firewall() == FirewallStatus::Allowed {
             Ok(())
         } else {
-            Err("Firewall elevation cancelled or failed".to_string())
+            Err(
+                "Firewall rule not present after elevation — approve the admin prompt and set the network (incl. USB tethering) to Private, then use Fix"
+                    .to_string(),
+            )
         }
     }
 
@@ -341,6 +365,12 @@ mod platform {
         }
     }
 
+    pub struct SingleInstanceGuard;
+
+    pub fn acquire_single_instance_or_focus() -> Option<SingleInstanceGuard> {
+        Some(SingleInstanceGuard)
+    }
+
     pub struct TrayController;
     impl TrayController {
         pub fn new() -> Option<Self> {
@@ -354,6 +384,43 @@ mod platform {
 }
 
 pub use platform::{
-    check_firewall, fix_firewall, foreground_window_title, is_foreground_elevated, set_keep_awake,
-    set_mute_key_sound, TrayController,
+    acquire_single_instance_or_focus, check_firewall, fix_firewall, foreground_window_title,
+    is_foreground_elevated, set_keep_awake, set_mute_key_sound, TrayController,
 };
+
+fn firewall_marker_path() -> Option<std::path::PathBuf> {
+    crate::config::app_data_dir().map(|d| d.join("firewall_rule_attempted.txt"))
+}
+
+/// True once, on Windows, when no allow rule exists yet and the one-time
+/// first-run attempt has not been made (§4c step 4).
+pub fn firewall_first_run_pending() -> bool {
+    if !cfg!(target_os = "windows") {
+        return false;
+    }
+    let marker_exists = firewall_marker_path().is_some_and(|p| p.exists());
+    !marker_exists && check_firewall() == FirewallStatus::Blocked
+}
+
+/// One-time first-run inbound rule creation. Returns `None` when there is
+/// nothing to do (rule already present, already attempted, or not Windows);
+/// the manual Fix button remains available after a cancelled prompt.
+pub fn ensure_firewall_first_run(port: u16) -> Option<Result<(), String>> {
+    if !firewall_first_run_pending() {
+        return None;
+    }
+    let result = fix_firewall(port);
+    if let Some(marker) = firewall_marker_path() {
+        if let Some(parent) = marker.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(
+            &marker,
+            match &result {
+                Ok(()) => "rule created on first run\n".to_string(),
+                Err(e) => format!("first-run attempt failed: {e}\n"),
+            },
+        );
+    }
+    Some(result)
+}

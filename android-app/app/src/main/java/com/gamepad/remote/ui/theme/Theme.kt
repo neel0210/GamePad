@@ -28,9 +28,9 @@ object AppPalette {
     val IndigoPill = Color(0xFF5B52B0)
     val IndigoBright = Color(0xFF8E87F7)
 
-    val BgDeep = Color(0xFF0E0F12)
-    val HeaderBg = Color(0xFF111216)
-    val CardSurface = Color(0xFF15171C)
+    val BgDeep = Color(0xFF000000)
+    val HeaderBg = Color(0xFF0B0B0E)
+    val CardSurface = Color(0xFF111116)
     val CardSurfaceElevated = Color(0xFF1C1F26)
     val CardInset = Color(0xFF1C1F26)
     val CardBorder = Color(0xFF2A2D36)
@@ -131,6 +131,14 @@ fun LogoBadge(
     }
 }
 
+/**
+ * Dark-only by design (Phase 5 decision): the controller overlay floats over
+ * streamed video and every screen is built on the dark [AppPalette] surfaces
+ * with near-white text hardcoded in places, so a light scheme here alone
+ * would leave dark-on-dark cards and overlay controls. Light mode needs a
+ * palette-token pass over Home/Remote/Settings/overlay first; controller
+ * skins (RemoteTheme) provide the Phase 5 theming instead.
+ */
 @Composable
 fun GamePadTheme(
     dynamicColor: Boolean = false,

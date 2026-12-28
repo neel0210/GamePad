@@ -145,13 +145,24 @@ fun RemoteViewScreen(
         val controllerProfile by viewModel.controllerProfile.collectAsState()
         val gameProfile by viewModel.activeGameProfile.collectAsState()
         val savedPresets by viewModel.savedPresets.collectAsState()
+        val presetMessage by viewModel.presetMessage.collectAsState()
         var editLayoutMode by remember { mutableStateOf(false) }
         var showAssistBar by remember { mutableStateOf(false) }
         var showRemoteSettings by remember { mutableStateOf(false) }
         var showSavePresetDialog by remember { mutableStateOf(false) }
         var presetNameInput by remember { mutableStateOf("") }
+        var presetGameInput by remember { mutableStateOf("") }
         var confirmResetLayout by remember { mutableStateOf(false) }
         var dismissedRemoteUpdateDialog by remember { mutableStateOf(false) }
+
+        androidx.activity.compose.BackHandler {
+            if (editLayoutMode) {
+                editLayoutMode = false
+            } else {
+                viewModel.disconnect()
+                onExit()
+            }
+        }
 
         GamepadOverlay(
             profile = controllerProfile,
@@ -161,16 +172,13 @@ fun RemoteViewScreen(
             editMode = editLayoutMode,
             linkLost = linkLost,
             showAssistBar = showAssistBar,
-            // Reserve the HUD strip (12dp padding + 48dp row + gap) so
-            // controls never render underneath it on any screen size.
-            topInset = 64.dp,
             onPlacementMoved = viewModel::moveControlPlacement,
             onButtonMaskChanged = viewModel::sendButtonMask,
             onStickChanged = viewModel::sendStickAxes,
             onMouseMove = viewModel::sendMouseMove,
             onMouseClick = viewModel::sendMouseClick,
             onNdsTouch = viewModel::sendNdsTouch,
-            onHaptic = { viewModel.triggerHaptic() }
+            onHaptic = viewModel::triggerHaptic
         )
 
         if (editLayoutMode) {
@@ -206,25 +214,30 @@ fun RemoteViewScreen(
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val dotCol = if (linkLost) AppPalette.AccentRed else AppPalette.AppEmeraldBright
             val fpsSuffix = if (settings.showFpsBadge) " · ${stats.fps} fps" else ""
             Row(
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 40.dp)
+                    .defaultMinSize(minHeight = 32.dp)
                     .clip(RoundedCornerShape(50))
                     .background(pillBg.copy(alpha = 0.90f))
                     .border(1.dp, hudBorder, RoundedCornerShape(50))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dotCol))
+                val activeRtt = if (stats.activeTransport == com.gamepad.remote.discovery.TransportType.WIFI) {
+                    stats.wifiRttMs
+                } else {
+                    stats.usbRttMs
+                }
                 Text(
-                    text = if (linkLost) "Reconnecting…" else "${stats.wifiRttMs.roundToInt()} ms$fpsSuffix",
+                    text = if (linkLost) "Reconnecting…" else "${activeRtt.roundToInt()} ms$fpsSuffix",
                     color = Color.White,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold
@@ -232,6 +245,8 @@ fun RemoteViewScreen(
             }
             OutlinedButton(
                 onClick = { editLayoutMode = !editLayoutMode },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp),
                 border = BorderStroke(1.dp, if (editLayoutMode) AppPalette.AccentRed else hudBorder),
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = pillBg.copy(alpha = 0.90f),
@@ -243,6 +258,7 @@ fun RemoteViewScreen(
             IconButton(
                 onClick = { showRemoteSettings = true },
                 modifier = Modifier
+                    .size(34.dp)
                     .clip(CircleShape)
                     .background(pillBg.copy(alpha = 0.90f))
                     .border(1.dp, hudBorder, CircleShape)
@@ -250,7 +266,8 @@ fun RemoteViewScreen(
                 Icon(
                     imageVector = Icons.Default.Settings,
                     contentDescription = "Remote Settings",
-                    tint = Color.White
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
                 )
             }
             Button(
@@ -258,9 +275,11 @@ fun RemoteViewScreen(
                     viewModel.disconnect()
                     onExit()
                 },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = exitBg, contentColor = Color.White)
             ) {
-                Text("Exit", maxLines = 1, fontWeight = FontWeight.SemiBold)
+                Text("Exit", maxLines = 1, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
             }
         }
 
@@ -400,7 +419,12 @@ fun RemoteViewScreen(
                                         onSaveClick = { showSavePresetDialog = true },
                                         onResetClick = { confirmResetLayout = true },
                                         onApplyPreset = viewModel::applyPreset,
-                                        onDeletePreset = viewModel::deletePreset
+                                        onDeletePreset = viewModel::deletePreset,
+                                        presetMessage = presetMessage,
+                                        onDismissPresetMessage = viewModel::clearPresetMessage,
+                                        exportFileName = viewModel::presetExportFileName,
+                                        onExportPreset = viewModel::exportPreset,
+                                        onImportPreset = viewModel::importPreset
                                     )
                                 }
                                 else -> {
@@ -444,18 +468,29 @@ fun RemoteViewScreen(
                 onDismissRequest = { showSavePresetDialog = false },
                 title = { Text("Save preset") },
                 text = {
-                    OutlinedTextField(
-                        value = presetNameInput,
-                        onValueChange = { presetNameInput = it },
-                        label = { Text("Preset name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = presetNameInput,
+                            onValueChange = { presetNameInput = it },
+                            label = { Text("Preset name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = presetGameInput,
+                            onValueChange = { presetGameInput = it },
+                            label = { Text("Bind to game (optional)") },
+                            supportingText = { Text("Auto-applies when this game is selected") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 },
                 confirmButton = {
                     Button(onClick = {
-                        viewModel.savePreset(presetNameInput)
+                        viewModel.savePreset(presetNameInput, presetGameInput)
                         presetNameInput = ""
+                        presetGameInput = ""
                         showSavePresetDialog = false
                     }) { Text("Save", maxLines = 1) }
                 },
@@ -502,7 +537,7 @@ fun RemoteViewScreen(
                     )
                 },
                 confirmButton = {
-                    if (notice.localIsOlder && viewModel.updaterEnabled) {
+                    if (notice.localIsOlder) {
                         Button(onClick = {
                             if (activeUpdate != null) viewModel.installUpdate(activeUpdate.downloadUrl)
                             else viewModel.checkForUpdates()
@@ -513,7 +548,7 @@ fun RemoteViewScreen(
                     }
                 },
                 dismissButton = {
-                    if (notice.localIsOlder && viewModel.updaterEnabled) {
+                    if (notice.localIsOlder) {
                         OutlinedButton(onClick = { viewModel.dismissPeerVersionNotice() }) { Text("Later") }
                     }
                 }

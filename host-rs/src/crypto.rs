@@ -106,14 +106,14 @@ pub fn build_nonce(direction: u8, sequence: u64) -> [u8; 12] {
 
 pub fn encrypt(key: &[u8; 32], nonce_bytes: &[u8; 12], plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>, ()> {
     let cipher = <ChaCha20Poly1305 as chacha20poly1305::KeyInit>::new(key.into());
-    let nonce = Nonce::from_slice(nonce_bytes);
-    cipher.encrypt(nonce, Payload { msg: plaintext, aad }).map_err(|_| ())
+    let nonce = Nonce::from(*nonce_bytes);
+    cipher.encrypt(&nonce, Payload { msg: plaintext, aad }).map_err(|_| ())
 }
 
 pub fn decrypt(key: &[u8; 32], nonce_bytes: &[u8; 12], ciphertext: &[u8], aad: &[u8]) -> Result<Vec<u8>, ()> {
     let cipher = <ChaCha20Poly1305 as chacha20poly1305::KeyInit>::new(key.into());
-    let nonce = Nonce::from_slice(nonce_bytes);
-    cipher.decrypt(nonce, Payload { msg: ciphertext, aad }).map_err(|_| ())
+    let nonce = Nonce::from(*nonce_bytes);
+    cipher.decrypt(&nonce, Payload { msg: ciphertext, aad }).map_err(|_| ())
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@ const ACCENT_RED_EYE: egui::Color32 = egui::Color32::from_rgb(211, 47, 47);
 pub fn build_logo_qr_image(uri: &str) -> Option<egui::ColorImage> {
     let code = QrCode::with_error_correction_level(uri.as_bytes(), EcLevel::H).ok()?;
     let w = code.width();
-    let quiet = 3usize;
+    let quiet = 4usize;
     let total = w + quiet * 2;
     let scale = 10usize;
     let px_w = total * scale;

@@ -23,17 +23,15 @@ android {
         applicationId = "com.gamepad.remote"
         minSdk = 26
         targetSdk = 36
-        // Deterministic release version in source (bump both per release:
-        // 0.02 -> versionCode 20). CI may still override via env.
         versionCode = System.getenv("GAMEPAD_VERSION_CODE")
             ?.trim()
             ?.toIntOrNull()
-            ?.coerceAtLeast(1)
-            ?: 30
+            ?.coerceAtLeast(31)
+            ?: 31
         versionName = System.getenv("GAMEPAD_VERSION_NAME")
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-            ?: "0.03"
+            ?: "0.21"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -43,6 +41,14 @@ android {
             ?.take(7)
             ?: "dev"
         resValue("string", "gamepad_build_sha", buildSha)
+
+        val licenseServerUrl = (System.getenv("GAMEPAD_LICENSE_URL") ?: "")
+            .trim()
+            .trimEnd('/')
+            .replace("\"", "\\\"")
+        buildConfigField("String", "LICENSE_SERVER_URL", "\"$licenseServerUrl\"")
+        buildConfigField("boolean", "IS_PRO", "false")
+        buildConfigField("boolean", "SELF_UPDATE_ENABLED", "true")
     }
 
     signingConfigs {
@@ -87,27 +93,6 @@ android {
         compose = true
         buildConfig = true
     }
-
-    flavorDimensions += "distribution"
-    productFlavors {
-        create("github") {
-            dimension = "distribution"
-            isDefault = true
-            buildConfigField("boolean", "UPDATER_ENABLED", "true")
-        }
-        create("fdroid") {
-            dimension = "distribution"
-            // Store builds update through the store: no self-updater,
-            // no install-packages permission (see src/fdroid manifest).
-            buildConfigField("boolean", "UPDATER_ENABLED", "false")
-        }
-    }
-    dependenciesInfo {
-        // Required by F-Droid: strip Google's encrypted DependencyInfoBlock from APK/AAB.
-        includeInApk = false
-        includeInBundle = false
-    }
-
     packaging {
         resources {
             excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"

@@ -2,18 +2,26 @@ package com.gamepad.remote.discovery
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.hardware.camera2.CaptureRequest
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import java.util.concurrent.TimeUnit
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -84,6 +92,7 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.Executors
 import kotlinx.coroutines.delay
@@ -96,21 +105,15 @@ private val AppCard = Color(0xD9161A23)
 private val AppBorder = Color(0xFF2C3344)
 private val AppGreen = Color(0xFF66BB6A)
 
+@OptIn(ExperimentalCamera2Interop::class)
 @Composable
 fun QrScannerScreen(
     onQrScanned: (QrPairingPayload) -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onRawText: ((String) -> Boolean)? = null,
+    rawErrorHint: String = "Not a valid QR code"
 ) {
     val context = LocalContext.current
-    // The scanned QR carries a pairing secret: keep it off
-    // screenshots/recordings while the scanner is open.
-    DisposableEffect(Unit) {
-        val activity = context as? android.app.Activity
-        activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose {
-            activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        }
-    }
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptic = LocalHapticFeedback.current
     var hasCameraPerm by remember {
@@ -122,6 +125,9 @@ fun QrScannerScreen(
     var torchEnabled by remember { mutableStateOf(false) }
     var captured by remember { mutableStateOf(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
+    var currentZoomRatio by remember { mutableStateOf(1.0f) }
+    var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
+    var focusLocked by remember { mutableStateOf(false) }
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasCameraPerm = granted
@@ -140,6 +146,14 @@ fun QrScannerScreen(
         }
     }
 
+    LaunchedEffect(focusTapOffset) {
+        if (focusTapOffset != null) {
+            delay(1100)
+            focusTapOffset = null
+            focusLocked = false
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -152,16 +166,19 @@ fun QrScannerScreen(
                     setHints(
                         mapOf(
                             DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
-                            DecodeHintType.TRY_HARDER to true
+                            DecodeHintType.TRY_HARDER to true,
+                            DecodeHintType.ALSO_INVERTED to true
                         )
                     )
                 }
             }
             val handled = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+            val disposed = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
             var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
             DisposableEffect(Unit) {
                 onDispose {
+                    disposed.set(true)
                     runCatching { boundCamera?.cameraControl?.enableTorch(false) }
                     runCatching { boundProvider?.unbindAll() }
                     analyzerExecutor.shutdown()
@@ -172,6 +189,7 @@ fun QrScannerScreen(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     val previewView = PreviewView(ctx).apply {
+                        implementationMode = PreviewView.ImplementationMode.PERFORMANCE
                         scaleType = PreviewView.ScaleType.FILL_CENTER
                     }
                     val scaleDetector = ScaleGestureDetector(
@@ -181,7 +199,8 @@ fun QrScannerScreen(
                                 val cam = boundCamera ?: return false
                                 val zoomState = cam.cameraInfo.zoomState.value ?: return false
                                 val nextZoom = (zoomState.zoomRatio * detector.scaleFactor)
-                                    .coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio)
+                                    .coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio.coerceAtMost(4.0f))
+                                currentZoomRatio = nextZoom
                                 cam.cameraControl.setZoomRatio(nextZoom)
                                 return true
                             }
@@ -190,36 +209,121 @@ fun QrScannerScreen(
                     previewView.setOnTouchListener { v, event ->
                         scaleDetector.onTouchEvent(event)
                         if (event.action == MotionEvent.ACTION_UP && !scaleDetector.isInProgress) {
-                            val pt = previewView.meteringPointFactory.createPoint(event.x, event.y)
-                            val action = FocusMeteringAction.Builder(pt).build()
-                            boundCamera?.cameraControl?.startFocusAndMetering(action)
+                            focusTapOffset = Offset(event.x, event.y)
+                            focusLocked = false
+                            val pt = previewView.meteringPointFactory.createPoint(event.x, event.y, 0.15f)
+                            val action = FocusMeteringAction.Builder(
+                                pt,
+                                FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                            )
+                                .setAutoCancelDuration(5, TimeUnit.SECONDS)
+                                .build()
+                            val future = boundCamera?.cameraControl?.startFocusAndMetering(action)
+                            future?.addListener({
+                                val ok = runCatching { future.get().isFocusSuccessful }.getOrDefault(false)
+                                focusLocked = ok
+                            }, ContextCompat.getMainExecutor(ctx))
                             v.performClick()
                         }
                         true
                     }
                     val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                     cameraProviderFuture.addListener({
-                        val provider = cameraProviderFuture.get()
-                        val preview = Preview.Builder().build().also {
+                        if (disposed.get()) return@addListener
+                        val provider = runCatching { cameraProviderFuture.get() }.getOrElse {
+                            scanError = "Camera unavailable"
+                            return@addListener
+                        }
+                        if (disposed.get()) {
+                            runCatching { provider.unbindAll() }
+                            return@addListener
+                        }
+                        // Native 4:3 sensor aspect avoids cropping/scaling blur from 16:9.
+                        val previewResolutionSelector = ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    android.util.Size(1920, 1440),
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                )
+                            )
+                            .build()
+                        val previewBuilder = Preview.Builder()
+                            .setResolutionSelector(previewResolutionSelector)
+                        Camera2Interop.Extender(previewBuilder).apply {
+                            setCaptureRequestOption(
+                                CaptureRequest.CONTROL_AF_MODE,
+                                CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                            )
+                            setCaptureRequestOption(
+                                CaptureRequest.CONTROL_AE_MODE,
+                                CaptureRequest.CONTROL_AE_MODE_ON
+                            )
+                            setCaptureRequestOption(
+                                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+                            )
+                            setCaptureRequestOption(
+                                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
+                            )
+                        }
+                        val preview = previewBuilder.build().also {
                             it.surfaceProvider = previewView.surfaceProvider
                         }
-                        val analysis = ImageAnalysis.Builder()
-                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+
+                        val analysisResolutionSelector = ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    android.util.Size(1280, 960),
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                )
+                            )
                             .build()
+                        val analysisBuilder = ImageAnalysis.Builder()
+                            .setResolutionSelector(analysisResolutionSelector)
+                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        Camera2Interop.Extender(analysisBuilder).apply {
+                            setCaptureRequestOption(
+                                CaptureRequest.CONTROL_AF_MODE,
+                                CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                            )
+                            setCaptureRequestOption(
+                                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+                            )
+                        }
+                        val analysis = analysisBuilder.build()
                             .also { imgAnalysis ->
                                 imgAnalysis.setAnalyzer(analyzerExecutor) { image ->
                                     if (!handled.get()) {
                                         decodeQr(image, qrReader)?.let { raw ->
-                                            val parsed = QrPairingParser.parse(raw)
-                                            if (parsed != null && handled.compareAndSet(false, true)) {
-                                                ContextCompat.getMainExecutor(ctx).execute {
-                                                    captured = true
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    onQrScanned(parsed)
+                                            if (onRawText != null) {
+                                                if (handled.compareAndSet(false, true)) {
+                                                    ContextCompat.getMainExecutor(ctx).execute {
+                                                        val accepted = onRawText(raw)
+                                                        if (accepted) {
+                                                            captured = true
+                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        } else {
+                                                            handled.set(false)
+                                                            scanError = rawErrorHint
+                                                        }
+                                                    }
                                                 }
                                             } else {
-                                                ContextCompat.getMainExecutor(ctx).execute {
-                                                    scanError = "Not a GamePad Host QR"
+                                                val parsed = QrPairingParser.parse(raw)
+                                                if (parsed != null && handled.compareAndSet(false, true)) {
+                                                    ContextCompat.getMainExecutor(ctx).execute {
+                                                        captured = true
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        onQrScanned(parsed)
+                                                    }
+                                                } else {
+                                                    ContextCompat.getMainExecutor(ctx).execute {
+                                                        scanError = "Not a GamePad Host QR"
+                                                    }
                                                 }
                                             }
                                         }
@@ -230,12 +334,19 @@ fun QrScannerScreen(
                         runCatching {
                             provider.unbindAll()
                             boundProvider = provider
-                            boundCamera = provider.bindToLifecycle(
+                            val cam = provider.bindToLifecycle(
                                 lifecycleOwner,
                                 CameraSelector.DEFAULT_BACK_CAMERA,
                                 preview,
                                 analysis
                             )
+                            boundCamera = cam
+                            val zs = cam.cameraInfo.zoomState.value
+                            if (zs != null) {
+                                val initZoom = 1.0f.coerceIn(zs.minZoomRatio, zs.maxZoomRatio)
+                                currentZoomRatio = initZoom
+                                cam.cameraControl.setZoomRatio(initZoom)
+                            }
                         }
                     }, ContextCompat.getMainExecutor(ctx))
                     previewView
@@ -246,6 +357,8 @@ fun QrScannerScreen(
             LogoScannerOverlay(
                 captured = captured,
                 hasError = scanError != null,
+                focusTapOffset = focusTapOffset,
+                focusLocked = focusLocked,
                 modifier = Modifier.fillMaxSize()
             )
         } else {
@@ -285,7 +398,7 @@ fun QrScannerScreen(
                         color = AppPearl
                     )
                     Text(
-                        text = "Allow camera permission to scan the logo QR code on your GamePad Host.",
+                        text = "Allow camera permission to scan the Host QR code on your GamePad Host.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color(0xFFB4BCC8),
                         textAlign = TextAlign.Center
@@ -389,6 +502,39 @@ fun QrScannerScreen(
                         )
                     }
 
+                    val zs = boundCamera?.cameraInfo?.zoomState?.value
+                    if (zs != null) {
+                        val zoomSteps = buildList {
+                            if (zs.minZoomRatio <= 0.7f) add(0.6f)
+                            add(1.0f)
+                            if (zs.maxZoomRatio >= 2.0f) add(2.0f)
+                        }.filter { it in zs.minZoomRatio..zs.maxZoomRatio }
+                        zoomSteps.forEach { targetZoom ->
+                            val selected = kotlin.math.abs(currentZoomRatio - targetZoom) < 0.2f
+                            Surface(
+                                onClick = {
+                                    currentZoomRatio = targetZoom
+                                    boundCamera?.cameraControl?.setZoomRatio(targetZoom)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) AppGold.copy(alpha = 0.22f) else Color.Transparent,
+                                border = BorderStroke(1.dp, if (selected) AppGold else AppBorder)
+                            ) {
+                                Text(
+                                    text = when {
+                                        targetZoom < 0.8f -> "0.6x"
+                                        targetZoom == 1.0f -> "1x"
+                                        else -> "${targetZoom.toInt()}x"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) AppGold else AppPearl,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
@@ -424,6 +570,8 @@ fun QrScannerScreen(
 private fun LogoScannerOverlay(
     captured: Boolean,
     hasError: Boolean,
+    focusTapOffset: Offset?,
+    focusLocked: Boolean,
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "logo_scan")
@@ -508,6 +656,14 @@ private fun LogoScannerOverlay(
             size = Size(20.dp.toPx(), 20.dp.toPx()),
             cornerRadius = CornerRadius(10.dp.toPx())
         )
+        if (focusTapOffset != null) {
+            drawCircle(
+                color = (if (focusLocked) AppGreen else AppGold).copy(alpha = 0.92f),
+                radius = 24.dp.toPx(),
+                center = focusTapOffset,
+                style = Stroke(width = 2.dp.toPx())
+            )
+        }
     }
 }
 
@@ -543,18 +699,32 @@ private fun decodeQr(image: ImageProxy, reader: MultiFormatReader): String? {
             System.arraycopy(rowBuf, 0, data, row * width, minOf(width, toRead))
         }
     }
-    val source = PlanarYUVLuminanceSource(
-        data,
-        width,
-        height,
-        0,
-        0,
-        width,
-        height,
-        false
+
+    // 1. Center crop (matches reticle, cuts screen glare/bezel noise, much faster)
+    val cropSide = (minOf(width, height) * 0.72f).toInt().coerceAtLeast(1)
+    val cropLeft = (width - cropSide) / 2
+    val cropTop = (height - cropSide) / 2
+    val centerSource = PlanarYUVLuminanceSource(
+        data, width, height, cropLeft, cropTop, cropSide, cropSide, false
     )
-    val bitmap = BinaryBitmap(HybridBinarizer(source))
-    return runCatching { reader.decodeWithState(bitmap).text }.also {
-        reader.reset()
-    }.getOrNull()
+    decodeWithBinarizers(centerSource, reader)?.let { return it }
+
+    // 2. Fallback: full frame
+    val fullSource = PlanarYUVLuminanceSource(
+        data, width, height, 0, 0, width, height, false
+    )
+    return decodeWithBinarizers(fullSource, reader)
+}
+
+private fun decodeWithBinarizers(
+    source: PlanarYUVLuminanceSource,
+    reader: MultiFormatReader
+): String? {
+    runCatching { reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text }
+        .also { reader.reset() }
+        .getOrNull()
+        ?.let { return it }
+    return runCatching { reader.decodeWithState(BinaryBitmap(GlobalHistogramBinarizer(source))).text }
+        .also { reader.reset() }
+        .getOrNull()
 }

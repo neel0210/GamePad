@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.gamepad.remote.BuildConfig
 import com.gamepad.remote.R
 import com.gamepad.remote.ui.theme.AppPalette
 import com.gamepad.remote.update.UpdateState
@@ -55,9 +54,15 @@ fun AboutScreen(
             GamePadHeader(title = "About")
             SectionCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("GamePad Remote ${BuildConfig.VERSION_NAME} ($buildSha)", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Open-source, non-profit Wi-Fi gamepad remote encrypted with SPAKE2-P256 and ChaCha20-Poly1305. Zero ads, telemetry, or accounts.",
+                        "${stringResource(R.string.app_name)} ${viewModel.currentVersionName()} ($buildSha)",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+"GamePad Remote is open-source (MIT). Some capabilities unlock " +
+                            "with a license key entered in the app. Encrypted with " +
+                            "SPAKE2-P256 and ChaCha20-Poly1305. Zero ads, telemetry, " +
+                            "or accounts.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -66,87 +71,114 @@ fun AboutScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    OutlinedButton(onClick = { uriHandler.openUri(GAMEPAD_REPO_URL) }) {
-                        Text("GitHub: github.com/neel0210/GamePad", maxLines = 1)
+                    if (!viewModel.isPro) {
+                        OutlinedButton(onClick = { uriHandler.openUri(GAMEPAD_REPO_URL) }) {
+                            Text("GitHub: github.com/neel0210/GamePad", maxLines = 1)
+                        }
                     }
                 }
             }
-            if (viewModel.updaterEnabled) {
-                SectionCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Updates", style = MaterialTheme.typography.titleSmall)
-                        when (val st = updateState) {
-                            is UpdateState.Idle -> {
-                                Text(
-                                    "Check GitHub Releases for newer APK builds.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            is UpdateState.Checking -> {
-                                Text(
-                                    "Checking for updates...",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            }
-                            is UpdateState.UpToDate -> {
-                                Text(
-                                    st.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = AppPalette.AppEmeraldBright
-                                )
-                            }
-                            is UpdateState.Available -> {
-                                Text(
-                                    "Available: ${st.label}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            is UpdateState.Downloading -> {
-                                Text(
-                                    "Downloading APK (${(st.progress * 100).toInt()}%)...",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                LinearProgressIndicator(
-                                    progress = { st.progress },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                            is UpdateState.InstallPrompted -> {
-                                Text(
-                                    st.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = AppPalette.AppEmeraldBright
-                                )
-                            }
-                            is UpdateState.Error -> {
-                                Text(
-                                    st.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            }
+            SectionCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Updates", style = MaterialTheme.typography.titleSmall)
+                    if (viewModel.isPro) {
+                        Text(
+                            "Updates are delivered by Google Play.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    when (val st = updateState) {
+                        is UpdateState.Idle -> {
+                            Text(
+                                "Check GitHub Releases for newer APK builds.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        if (viewModel.updaterEnabled) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val busy = updateState is UpdateState.Checking || updateState is UpdateState.Downloading
-                            OutlinedButton(
-                                onClick = { viewModel.checkForUpdates() },
-                                enabled = !busy
-                            ) {
-                                Text("Check updates", maxLines = 1)
-                            }
-                            val available = updateState as? UpdateState.Available
-                            if (available != null) {
-                                Button(onClick = { viewModel.installUpdate(available.downloadUrl) }) {
-                                    Text("Install update", maxLines = 1)
-                                }
+                        is UpdateState.Checking -> {
+                            Text(
+                                "Checking for updates...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        is UpdateState.UpToDate -> {
+                            Text(
+                                st.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AppPalette.AppEmeraldBright
+                            )
+                        }
+                        is UpdateState.Available -> {
+                            Text(
+                                "Available: ${st.label}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        is UpdateState.Downloading -> {
+                            Text(
+                                "Downloading APK (${(st.progress * 100).toInt()}%)...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LinearProgressIndicator(
+                                progress = { st.progress },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        is UpdateState.InstallPrompted -> {
+                            Text(
+                                st.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AppPalette.AppEmeraldBright
+                            )
+                        }
+                        is UpdateState.Error -> {
+                            Text(
+                                st.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                    if (!viewModel.isPro) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val busy = updateState is UpdateState.Checking || updateState is UpdateState.Downloading
+                        OutlinedButton(
+                            onClick = { viewModel.checkForUpdates() },
+                            enabled = !busy
+                        ) {
+                            Text("Check updates", maxLines = 1)
+                        }
+                        val available = updateState as? UpdateState.Available
+                        if (available != null) {
+                            Button(onClick = { viewModel.installUpdate(available.downloadUrl) }) {
+                                Text("Install update", maxLines = 1)
                             }
                         }
                     }
+                }
+            }
+            SectionCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Open-source licenses", style = MaterialTheme.typography.titleSmall)
+                    Text(
+"GamePad Remote is MIT-licensed. It includes third-party " +
+                            "software under these licenses:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Apache License 2.0 — AndroidX, Jetpack Compose, CameraX, " +
+                            "Dagger/Hilt, Kotlin & kotlinx-coroutines, ZXing core.\n" +
+                            "MIT License — Bouncy Castle (SPAKE2-P256, ChaCha20-Poly1305).\n" +
+                            "Full notices ship with the app distribution " +
+                            "(THIRD_PARTY_NOTICES.md in the source repository).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
             Button(onClick = onOpenTroubleshooting) {

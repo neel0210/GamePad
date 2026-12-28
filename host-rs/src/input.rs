@@ -563,7 +563,7 @@ pub fn request_accessibility_prompt() {
     #[cfg(target_os = "macos")]
     {
         let _ = mac_native::prompt_if_needed();
-        let _ = std::process::Command::new("/usr/bin/open")
+        let _ = std::process::Command::new("open")
             .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
             .spawn();
     }
@@ -573,7 +573,7 @@ pub fn request_input_monitoring_prompt() {
     #[cfg(target_os = "macos")]
     {
         let _ = mac_native::prompt_listen_event();
-        let _ = std::process::Command::new("/usr/bin/open")
+        let _ = std::process::Command::new("open")
             .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")
             .spawn();
     }
@@ -582,7 +582,7 @@ pub fn request_input_monitoring_prompt() {
 pub fn open_local_network_pane() {
     #[cfg(target_os = "macos")]
     {
-        let _ = std::process::Command::new("/usr/bin/open")
+        let _ = std::process::Command::new("open")
             .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")
             .spawn();
     }
@@ -594,7 +594,7 @@ pub fn reset_old_accessibility_entries() -> bool {
         let mut ok = true;
         for service in ["Accessibility", "PostEvent", "ListenEvent"] {
             for bundle_id in ["com.gamepad.host.rs", "com.gamepad.host"] {
-                let status = std::process::Command::new("/usr/bin/tccutil")
+                let status = std::process::Command::new("tccutil")
                     .args(["reset", service, bundle_id])
                     .status();
                 if !status.map(|s| s.success()).unwrap_or(false) {
@@ -602,7 +602,7 @@ pub fn reset_old_accessibility_entries() -> bool {
                 }
             }
         }
-        let _ = std::process::Command::new("/usr/bin/open")
+        let _ = std::process::Command::new("open")
             .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
             .spawn();
         ok
@@ -613,16 +613,63 @@ pub fn reset_old_accessibility_entries() -> bool {
     }
 }
 
+/// One player's contribution to the shared physical keyboard.
+/// `desired` maps canonical key name -> shift-held flag (NxPlay
+/// right-stick arrows). The injector presses the union across players,
+/// so two phones holding the same key never release each other's key.
+#[derive(Default)]
+struct PlayerKeys {
+    desired: HashMap<String, bool>,
+}
+
+/// Desired physical keys for one player's effective button mask.
+/// Pure: unit-tested below.
+fn desired_keys_for(
+    buttons: u32,
+    profile: KeymapProfile,
+    overrides: &HashMap<u32, String>,
+) -> HashMap<String, bool> {
+    let mut out: HashMap<String, bool> = HashMap::new();
+    for bit in 0..=28u32 {
+        if buttons & (1u32 << bit) == 0 {
+            continue;
+        }
+        let name = crate::keymap::display_key_for_bit(bit, profile, overrides);
+        if name == "\u{2014}" {
+            continue; // unmapped in this profile
+        }
+        let shift_held = profile.uses_right_stick_shift()
+            && (25..=28).contains(&bit)
+            && !overrides.contains_key(&bit);
+        let entry = out.entry(name.to_string()).or_insert(false);
+        *entry = *entry || shift_held;
+    }
+    out
+}
+
+/// Union of every player's desired keys (shift if any holder wants it).
+fn union_desired(players: &HashMap<u8, PlayerKeys>) -> HashMap<String, bool> {
+    let mut out: HashMap<String, bool> = HashMap::new();
+    for player in players.values() {
+        for (name, shift) in &player.desired {
+            let entry = out.entry(name.clone()).or_insert(false);
+            *entry = *entry || *shift;
+        }
+    }
+    out
+}
+
 pub struct InputInjector {
     #[cfg(target_os = "macos")]
     mac_poster: Option<mac_native::MacEventPoster>,
     #[cfg(not(target_os = "macos"))]
     enigo: Option<Enigo>,
-    prev_buttons: u32,
-    /// Bitmask of mouse buttons (1=left, 2=right, 3=middle) currently
-    /// held down, so disconnect can release them instead of leaving a
-    /// stuck button on the host.
-    held_mouse_buttons: u8,
+    /// Per-player (slot 1..=4) desired keys; single-player use is slot 1
+    /// and behaves exactly as the old single prev_buttons mask did.
+    players: HashMap<u8, PlayerKeys>,
+    /// Keys currently pressed on the physical keyboard (name -> shift).
+    pressed: HashMap<String, bool>,
+    /// Player-1 profile/overrides, kept for tap_test_key + legacy calls.
     active_profile: KeymapProfile,
     overrides: HashMap<u32, String>,
 }
@@ -644,8 +691,8 @@ impl InputInjector {
             mac_poster: mac_native::MacEventPoster::new(),
             #[cfg(not(target_os = "macos"))]
             enigo: Enigo::new(&Settings::default()).ok(),
-            prev_buttons: 0,
-            held_mouse_buttons: 0,
+            players: HashMap::new(),
+            pressed: HashMap::new(),
             active_profile: KeymapProfile::default_for_os(),
             overrides: HashMap::new(),
         }
@@ -660,20 +707,17 @@ impl InputInjector {
         {
             self.enigo = Enigo::new(&Settings::default()).ok();
         }
+        // Physical state is unknown after a reset; forget pressed keys
+        // so the next packet re-presses whatever is still held.
+        self.pressed.clear();
     }
 
     pub fn set_profile(&mut self, profile: KeymapProfile) {
-        if self.active_profile != profile {
-            self.release_all();
-            self.active_profile = profile;
-        }
+        self.active_profile = profile;
     }
 
     pub fn set_overrides(&mut self, next: &HashMap<u32, String>) {
-        if &self.overrides != next {
-            self.release_all();
-            self.overrides = next.clone();
-        }
+        self.overrides = next.clone();
     }
 
     pub fn tap_test_key(&mut self, profile: KeymapProfile) -> bool {
@@ -712,24 +756,70 @@ impl InputInjector {
         }
     }
 
+    /// Legacy single-player entry point (slot 1, stored overrides).
+    #[allow(dead_code)]
     pub fn apply_gamepad_state(&mut self, gp: GamepadState, enabled: bool, profile: KeymapProfile) {
-        self.apply_gamepad(compose_effective_buttons_for_profile(gp, profile), enabled, profile);
+        let overrides = self.overrides.clone();
+        self.apply_gamepad_state_for_player(1, gp, enabled, profile, &overrides);
     }
 
-    pub fn apply_gamepad(&mut self, buttons: u32, enabled: bool, profile: KeymapProfile) {
-        self.set_profile(profile);
-        if !enabled {
-            self.release_all();
-            return;
+    /// Route one player's state through their own keymap profile.
+    /// Custom key overrides are a player-1 feature (they belong to the
+    /// host's selected profile); other players use profile defaults.
+    pub fn apply_gamepad_state_for_player(
+        &mut self,
+        slot: u8,
+        gp: GamepadState,
+        enabled: bool,
+        profile: KeymapProfile,
+        overrides: &HashMap<u32, String>,
+    ) {
+        if slot == 1 {
+            self.active_profile = profile;
         }
-        let changed = self.prev_buttons ^ buttons;
-        if changed == 0 {
-            return;
-        }
+        let buttons = if enabled {
+            compose_effective_buttons_for_profile(gp, profile)
+        } else {
+            0
+        };
+        let desired = desired_keys_for(buttons, profile, overrides);
+        self.players.entry(slot).or_default().desired = desired;
+        self.sync_pressed();
+    }
 
+    /// Release only this player's keys (disconnect / kick / timeout);
+    /// keys another player still holds stay pressed.
+    pub fn release_player(&mut self, slot: u8) {
+        if self.players.remove(&slot).is_some() {
+            self.sync_pressed();
+        }
+    }
+
+    pub fn release_all(&mut self) {
+        if self.players.is_empty() && self.pressed.is_empty() {
+            return;
+        }
+        self.players.clear();
+        self.sync_pressed();
+    }
+
+    /// Diff union-of-desired against physically pressed and post the
+    /// transitions. Shift-only changes re-post key-down with new flags
+    /// (macOS) / press-release the Shift key (enigo platforms).
+    fn sync_pressed(&mut self) {
+        let want = union_desired(&self.players);
+        if want == self.pressed {
+            return;
+        }
         #[cfg(target_os = "macos")]
         {
             if !is_accessibility_trusted() {
+                // Match old behavior: drop state so nothing sticks when
+                // permission returns mid-hold.
+                self.pressed.clear();
+                for player in self.players.values_mut() {
+                    player.desired.clear();
+                }
                 return;
             }
             if self.mac_poster.is_none() {
@@ -738,21 +828,20 @@ impl InputInjector {
             let Some(poster) = self.mac_poster.as_ref() else {
                 return;
             };
-            self.prev_buttons = buttons;
-            for bit in 0..=28 {
-                let mask = 1u32 << bit;
-                if (changed & mask) != 0 {
-                    if let Some(code) = resolve_mac_keycode(bit, profile, &self.overrides) {
-                        let down = (buttons & mask) != 0;
-                        let shift_held = profile.uses_right_stick_shift()
-                            && (25..=28).contains(&bit)
-                            && !self.overrides.contains_key(&bit);
-                        poster.post_key(code, down, shift_held);
+            for (name, _) in self.pressed.iter().filter(|(n, _)| !want.contains_key(*n)) {
+                if let Some(code) = crate::keymap::key_name_to_mac_keycode(name) {
+                    poster.post_key(code, false, false);
+                }
+            }
+            for (name, shift) in &want {
+                if self.pressed.get(name) != Some(shift) {
+                    if let Some(code) = crate::keymap::key_name_to_mac_keycode(name) {
+                        poster.post_key(code, true, *shift);
                     }
                 }
             }
+            self.pressed = want;
         }
-
         #[cfg(not(target_os = "macos"))]
         {
             if self.enigo.is_none() {
@@ -761,47 +850,41 @@ impl InputInjector {
             let Some(enigo) = self.enigo.as_mut() else {
                 return;
             };
-            let use_rs_shift = profile.uses_right_stick_shift();
-            let prev_rs = use_rs_shift && (self.prev_buttons & (0b1111u32 << 25)) != 0;
-            let next_rs = use_rs_shift && (buttons & (0b1111u32 << 25)) != 0;
-            self.prev_buttons = buttons;
             let mut failed = false;
-            if next_rs && !prev_rs && enigo.key(Key::Shift, Direction::Press).is_err() {
+            let want_shift = want.values().any(|&s| s);
+            let have_shift = self.pressed.values().any(|&s| s);
+            if want_shift && !have_shift && enigo.key(Key::Shift, Direction::Press).is_err() {
                 failed = true;
             }
-            for bit in 0..=28 {
-                let mask = 1u32 << bit;
-                if (changed & mask) != 0 {
-                    if let Some(key) = resolve_enigo_key(bit, profile, &self.overrides) {
-                        let dir = if (buttons & mask) != 0 {
-                            Direction::Press
-                        } else {
-                            Direction::Release
-                        };
-                        if enigo.key(key, dir).is_err() {
-                            failed = true;
-                        }
+            for name in self.pressed.keys().filter(|n| !want.contains_key(*n)) {
+                if let Some(key) = crate::keymap::key_name_to_enigo_key(name) {
+                    if enigo.key(key, Direction::Release).is_err() {
+                        failed = true;
                     }
                 }
             }
-            if prev_rs && !next_rs && enigo.key(Key::Shift, Direction::Release).is_err() {
+            for name in want.keys().filter(|n| !self.pressed.contains_key(*n)) {
+                if let Some(key) = crate::keymap::key_name_to_enigo_key(name) {
+                    if enigo.key(key, Direction::Press).is_err() {
+                        failed = true;
+                    }
+                }
+            }
+            if !want_shift && have_shift && enigo.key(Key::Shift, Direction::Release).is_err() {
                 failed = true;
             }
             if failed {
+                self.pressed.clear();
                 self.enigo = None;
+            } else {
+                self.pressed = want;
             }
         }
     }
 
     pub fn apply_mouse(&mut self, ev: MouseInput, enabled: bool) {
         if !enabled {
-            self.release_mouse_buttons();
             return;
-        }
-        match ev.action {
-            1 => self.held_mouse_buttons |= 1u8 << (ev.button.min(3)),
-            2 => self.held_mouse_buttons &= !(1u8 << (ev.button.min(3))),
-            _ => {}
         }
         let MouseInput {
             action,
@@ -891,75 +974,13 @@ impl InputInjector {
         }
     }
 
-    pub fn release_mouse_buttons(&mut self) {
-        if self.held_mouse_buttons == 0 {
-            return;
-        }
-        let held = self.held_mouse_buttons;
-        self.held_mouse_buttons = 0;
-        for button in 0..=3u8 {
-            if (held & (1u8 << button)) == 0 {
-                continue;
-            }
-            #[cfg(target_os = "macos")]
-            if let Some(poster) = self.mac_poster.as_ref() {
-                poster.mouse_button(button, false);
-            }
-            #[cfg(not(target_os = "macos"))]
-            if let Some(enigo) = self.enigo.as_mut() {
-                let btn = match button {
-                    2 => Button::Right,
-                    3 => Button::Middle,
-                    _ => Button::Left,
-                };
-                let _ = enigo.button(btn, Direction::Release);
-            }
-        }
-    }
-
-    pub fn release_all(&mut self) {
-        self.release_mouse_buttons();
-        if self.prev_buttons == 0 {
-            return;
-        }
-        let active = self.prev_buttons;
-        let profile = self.active_profile;
-        self.prev_buttons = 0;
-
-        #[cfg(target_os = "macos")]
-        {
-            if let Some(poster) = self.mac_poster.as_ref() {
-                for bit in 0..=28 {
-                    if (active & (1u32 << bit)) != 0 {
-                        if let Some(code) = resolve_mac_keycode(bit, profile, &self.overrides) {
-                            poster.post_key(code, false, false);
-                        }
-                    }
-                }
-            }
-        }
-
-        #[cfg(not(target_os = "macos"))]
-        {
-            if let Some(enigo) = self.enigo.as_mut() {
-                for bit in 0..=28 {
-                    if (active & (1u32 << bit)) != 0 {
-                        if let Some(key) = resolve_enigo_key(bit, profile, &self.overrides) {
-                            let _ = enigo.key(key, Direction::Release);
-                        }
-                    }
-                }
-                if profile.uses_right_stick_shift() && (active & (0b1111u32 << 25)) != 0 {
-                    let _ = enigo.key(Key::Shift, Direction::Release);
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::MacPermissionReport;
+    use super::{desired_keys_for, union_desired, MacPermissionReport, PlayerKeys};
+    use crate::keymap::KeymapProfile;
+    use std::collections::HashMap;
 
     #[test]
     fn mac_permission_report_requires_all_gates_and_loopback() {
@@ -981,5 +1002,36 @@ mod tests {
                 "HID Loopback"
             ]
         );
+    }
+
+    #[test]
+    fn desired_keys_respect_profile_overrides_and_unmapped_bits() {
+        let mut overrides = HashMap::new();
+        overrides.insert(0u32, "Space".to_string());
+        // A (overridden) + START; bit 17 SAVE is unmapped in Wasd? use
+        // RetroArch where SAVE has a default, so check a truly unmapped
+        // combination instead: HOME in Ryujinx has no default name.
+        let want = desired_keys_for((1 << 0) | (1 << 8), KeymapProfile::NxPlay, &overrides);
+        assert_eq!(want.get("Space"), Some(&false));
+        assert_eq!(want.get("Return"), Some(&false));
+        assert_eq!(want.len(), 2);
+        let unmapped = desired_keys_for(1 << 10, KeymapProfile::Ryujinx, &HashMap::new());
+        assert!(unmapped.is_empty(), "HOME unmapped in Ryujinx: {unmapped:?}");
+    }
+
+    #[test]
+    fn union_keeps_shared_key_until_last_holder_releases() {
+        let mut players: HashMap<u8, PlayerKeys> = HashMap::new();
+        players.insert(1, PlayerKeys { desired: HashMap::from([("W".to_string(), false)]) });
+        players.insert(2, PlayerKeys { desired: HashMap::from([
+            ("W".to_string(), true),
+            ("A".to_string(), false),
+        ]) });
+        let union = union_desired(&players);
+        assert_eq!(union.get("W"), Some(&true), "shift if any holder wants it");
+        players.remove(&2);
+        let union = union_desired(&players);
+        assert_eq!(union.get("W"), Some(&false), "P1 still holds W");
+        assert!(!union.contains_key("A"));
     }
 }

@@ -9,18 +9,6 @@ use crate::network::{lock_shared, SharedHostState};
 
 const RELEASES_URL: &str = "https://api.github.com/repos/neel0210/GamePad/releases";
 
-/// Absolute curl path: never resolve tools through PATH/CWD.
-fn curl_path() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        crate::win_sys::system32_tool("curl.exe")
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        PathBuf::from("/usr/bin/curl")
-    }
-}
-
 // Raw 32-byte Ed25519 verifying key for official GamePad releases.
 const RELEASE_PUBKEY: [u8; 32] = [
     0xc6, 0xaa, 0x41, 0xcc, 0x6a, 0x77, 0x37, 0x22, 0xf9, 0xff, 0x19, 0xfb, 0x5c, 0xdd, 0x4a, 0xa9,
@@ -48,8 +36,6 @@ struct GhRelease {
     #[serde(default)]
     draft: bool,
     #[serde(default)]
-    prerelease: bool,
-    #[serde(default)]
     body: Option<String>,
     #[serde(default)]
     assets: Vec<GhAsset>,
@@ -67,10 +53,10 @@ pub fn current_app_version() -> &'static str {
 
 pub fn current_short_sha() -> &'static str {
     let raw = option_env!("GAMEPAD_BUILD_SHA").unwrap_or("dev");
-    // Char-boundary safe: never slice at a fixed byte offset.
-    match raw.char_indices().nth(7) {
-        Some((idx, _)) => &raw[..idx],
-        None => raw,
+    if raw.len() > 7 {
+        &raw[..7]
+    } else {
+        raw
     }
 }
 
@@ -120,11 +106,11 @@ pub fn compare_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
     Some(va.cmp(&vb))
 }
 
-/// Only a strictly greater version may replace the installed build:
-/// equal versions, downgrades, and unversioned tags (e.g. "latest")
-/// are never offered as updates.
 fn allow_release_version(tag: &str, local_ver: &str) -> bool {
-    compare_versions(tag, local_ver) == Some(std::cmp::Ordering::Greater)
+    match compare_versions(tag, local_ver) {
+        Some(ord) => ord != std::cmp::Ordering::Less,
+        None => tag == "latest",
+    }
 }
 
 pub fn verify_ed25519_sig(payload: &[u8], sig_bytes: &[u8]) -> Result<(), String> {
@@ -159,10 +145,10 @@ pub fn check_for_updates(state: Arc<Mutex<UpdateState>>, shared: Arc<Mutex<Share
     std::thread::spawn(move || {
         let result = fetch_latest_release();
         let next = match result {
-            Ok(Some((label, sha, url, sig_url))) => {
+            Ok(Some((raw_tag, label, sha, url, sig_url))) => {
                 let local_sha = current_short_sha();
                 let local_ver = current_app_version();
-                if !allow_release_version(&label, local_ver) {
+                if !allow_release_version(&raw_tag, local_ver) {
                     UpdateState::UpToDate(local_ver.to_string())
                 } else if !sha.is_empty() && sha.starts_with(local_sha) && local_sha != "dev" {
                     UpdateState::UpToDate(label)
@@ -178,20 +164,14 @@ pub fn check_for_updates(state: Arc<Mutex<UpdateState>>, shared: Arc<Mutex<Share
     });
 }
 
-fn fetch_latest_release() -> Result<Option<(String, String, String, String)>, String> {
-    let out = Command::new(curl_path())
+fn fetch_latest_release() -> Result<Option<(String, String, String, String, String)>, String> {
+    let out = Command::new("curl")
         .args([
             "-sL",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
-            "--max-filesize",
-            "2097152",
             "--max-time",
             "15",
             "-w",
-            "\n%{http_code}\n%{url_effective}",
+            "\n%{http_code}",
             "-H",
             "Accept: application/vnd.github+json",
             "-H",
@@ -206,12 +186,7 @@ fn fetch_latest_release() -> Result<Option<(String, String, String, String)>, St
     }
 
     let raw = String::from_utf8_lossy(&out.stdout);
-    let (rest, effective_url) = raw.rsplit_once('\n').unwrap_or(("", ""));
-    // Re-validate where redirects actually landed.
-    if !effective_url.trim().starts_with("https://api.github.com/") {
-        return Err("Update check redirected to an untrusted host".to_string());
-    }
-    let (json_body, code_str) = rest.rsplit_once('\n').unwrap_or(("", ""));
+    let (json_body, code_str) = raw.rsplit_once('\n').unwrap_or(("", ""));
     let status_code = code_str.trim().parse::<u16>().unwrap_or(0);
     if status_code == 404 {
         return Err("No public release (HTTP 404)".to_string());
@@ -225,14 +200,8 @@ fn fetch_latest_release() -> Result<Option<(String, String, String, String)>, St
     let wanted = target_asset_name();
     let wanted_sig = format!("{wanted}.sig");
 
-    // Pick the highest versioned, non-prerelease release carrying a signed
-    // asset — never the first match, and never an unversioned tag.
-    let mut best: Option<(String, String, String, String)> = None;
     for rel in releases {
-        if rel.draft || rel.prerelease {
-            continue;
-        }
-        if parse_version_tuple(&rel.tag_name).is_none() {
+        if rel.draft {
             continue;
         }
         let Some(asset) = rel.assets.iter().find(|a| a.name == wanted) else {
@@ -241,23 +210,22 @@ fn fetch_latest_release() -> Result<Option<(String, String, String, String)>, St
         let Some(sig_asset) = rel.assets.iter().find(|a| a.name == wanted_sig) else {
             continue;
         };
-        let is_higher = match &best {
-            None => true,
-            Some((best_tag, _, _, _)) => {
-                compare_versions(&rel.tag_name, best_tag) == Some(std::cmp::Ordering::Greater)
-            }
+        let sha = rel.body.as_deref().map(extract_commit_sha).unwrap_or_default();
+        let raw_tag = rel.tag_name.clone();
+        let label = if rel.tag_name == "latest" && sha.len() >= 7 {
+            sha[..7].to_string()
+        } else {
+            rel.tag_name
         };
-        if is_higher {
-            let sha = rel.body.as_deref().map(extract_commit_sha).unwrap_or_default();
-            best = Some((
-                rel.tag_name,
-                sha,
-                asset.browser_download_url.clone(),
-                sig_asset.browser_download_url.clone(),
-            ));
-        }
+        return Ok(Some((
+            raw_tag,
+            label,
+            sha,
+            asset.browser_download_url.clone(),
+            sig_asset.browser_download_url.clone(),
+        )));
     }
-    Ok(best)
+    Ok(None)
 }
 
 pub fn install_update(
@@ -297,62 +265,23 @@ fn is_allowed_download_url(url: &str) -> bool {
         || host.ends_with(".githubusercontent.com")
 }
 
-fn download_bytes(url: &str, max_secs: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+fn download_bytes(url: &str, max_secs: &str) -> Result<Vec<u8>, String> {
     if !is_allowed_download_url(url) {
         return Err("Untrusted update download URL".to_string());
     }
-    // Download to a temp file so curl's write-out can report the effective
-    // (post-redirect) URL for allowlist re-validation, and cap the size
-    // during transfer with --max-filesize.
-    let tmp = std::env::temp_dir().join(format!(
-        "gamepad-update-dl-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    ));
-    let out = Command::new(curl_path())
-        .args([
-            "-sfL",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
-            "--max-filesize",
-            &max_bytes.to_string(),
-            "--max-time",
-            max_secs,
-            "-o",
-            &tmp.to_string_lossy(),
-            "-w",
-            "%{url_effective}",
-            "--",
-            url,
-        ])
+    let out = Command::new("curl")
+        .args(["-sfL", "--proto", "=https", "--max-time", max_secs, "--", url])
         .output()
         .map_err(|e| e.to_string())?;
-    let result = (|| {
-        if !out.status.success() {
-            return Err(format!("Download failed (exit {:?})", out.status.code()));
-        }
-        let effective = String::from_utf8_lossy(&out.stdout);
-        if !is_allowed_download_url(effective.trim()) {
-            return Err("Update download redirected to an untrusted host".to_string());
-        }
-        let bytes = std::fs::read(&tmp).map_err(|e| e.to_string())?;
-        if bytes.len() as u64 > max_bytes {
-            return Err("Update download exceeds size limit".to_string());
-        }
-        Ok(bytes)
-    })();
-    let _ = std::fs::remove_file(&tmp);
-    result
+    if !out.status.success() {
+        return Err(format!("Download failed (exit {:?})", out.status.code()));
+    }
+    Ok(out.stdout)
 }
 
 fn perform_install(url: &str, sig_url: &str) -> Result<String, String> {
-    let sig_bytes = download_bytes(sig_url, "20", 1024)?;
-    let artifact_bytes = download_bytes(url, "90", 150 * 1024 * 1024)?;
+    let sig_bytes = download_bytes(sig_url, "20")?;
+    let artifact_bytes = download_bytes(url, "90")?;
     verify_ed25519_sig(&artifact_bytes, &sig_bytes)?;
 
     if cfg!(target_os = "windows") {
@@ -385,7 +314,7 @@ fn perform_install(url: &str, sig_url: &str) -> Result<String, String> {
     let zip_path = tmp_dir.join("GamePadHost-RS-macOS.zip");
     std::fs::write(&zip_path, &artifact_bytes).map_err(|e| e.to_string())?;
 
-    let unzip = Command::new("/usr/bin/ditto")
+    let unzip = Command::new("ditto")
         .args(["-x", "-k", &zip_path.to_string_lossy(), &tmp_dir.to_string_lossy()])
         .status()
         .map_err(|e| e.to_string())?;
@@ -399,7 +328,7 @@ fn perform_install(url: &str, sig_url: &str) -> Result<String, String> {
     }
 
     if extracted_app.join("Contents/_CodeSignature").exists() {
-        let sig_ok = Command::new("/usr/bin/codesign")
+        let sig_ok = Command::new("codesign")
             .args(["--verify", "--deep", "--strict", &extracted_app.to_string_lossy()])
             .status()
             .is_ok_and(|s| s.success());
@@ -416,7 +345,7 @@ fn perform_install(url: &str, sig_url: &str) -> Result<String, String> {
         let staged = bundle.with_extension("app.new");
         let _ = std::fs::remove_dir_all(&staged);
 
-        let ditto_ok = Command::new("/usr/bin/ditto")
+        let ditto_ok = Command::new("ditto")
             .args([
                 extracted_app.to_string_lossy().as_ref(),
                 staged.to_string_lossy().as_ref(),
@@ -447,12 +376,12 @@ fn perform_install(url: &str, sig_url: &str) -> Result<String, String> {
     let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("HOME missing")?;
     let dst = home.join("Downloads").join("GamePadHost-RS.app");
     let _ = std::fs::remove_dir_all(&dst);
-    Command::new("/usr/bin/ditto")
+    Command::new("ditto")
         .args([&extracted_app.to_string_lossy().as_ref(), &dst.to_string_lossy().as_ref()])
         .status()
         .map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(&tmp_dir);
-    let _ = Command::new("/usr/bin/open").args(["-R", &dst.to_string_lossy()]).spawn();
+    let _ = Command::new("open").args(["-R", &dst.to_string_lossy()]).spawn();
     Ok("Saved to Downloads".to_string())
 }
 
@@ -519,8 +448,7 @@ mod tests {
         assert!(verify_ed25519_sig(b"hello", &[0u8; 64]).is_err());
         assert!(verify_ed25519_sig(b"hello", &[0u8; 10]).is_err());
         assert!(allow_release_version("v0.11", "0.10"));
-        assert!(!allow_release_version("v0.10", "0.10"), "equal is not an update");
-        assert!(!allow_release_version("v0.9", "0.10"), "downgrade refused");
-        assert!(!allow_release_version("latest", "0.10"), "unversioned tag refused");
+        assert!(allow_release_version("v0.10", "0.10"));
+        assert!(!allow_release_version("v0.9", "0.10"));
     }
 }

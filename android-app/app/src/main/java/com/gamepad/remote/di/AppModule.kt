@@ -2,6 +2,7 @@ package com.gamepad.remote.di
 
 import android.content.Context
 import com.gamepad.remote.discovery.HostDiscoveryManager
+import com.gamepad.remote.security.LicenseStore
 import com.gamepad.remote.security.TrustedHostStore
 import dagger.Module
 import dagger.Provides
@@ -26,4 +27,9 @@ object AppModule {
     @Singleton
     fun provideTrustedHostStore(@ApplicationContext context: Context): TrustedHostStore =
         TrustedHostStore(context)
+
+    @Provides
+    @Singleton
+    fun provideLicenseStore(@ApplicationContext context: Context): LicenseStore =
+        LicenseStore(context)
 }

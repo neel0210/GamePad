@@ -10,9 +10,9 @@ cargo test
 ```
 Covers Protocol v2 header/replay window enforcement, SPAKE2-P256 pairing & wrong-PIN rejection, directional key/nonce uniqueness, global rate limiter, QR v2 URI generation, Keychain/DPAPI config scrubbing, keymap mappings (`protocol/keymaps.json`), and Ed25519 updater signature/anti-downgrade verification.
 
-### macOS Swift Host (`mac-host`)
+### macOS Swift Host (`ios_app`)
 ```bash
-cd mac-host
+cd ios_app
 swift test
 ```
 Covers RFC 9382 Appendix B P-256 SPAKE2 test vectors (`CBearSSL`), wrong-PIN confirmation failure, non-repeating directional key/nonce pairs, Ed25519 signature rejection, v2 header / v1 rejection, 128-packet replay window, keymaps, and updater checks.

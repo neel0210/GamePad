@@ -45,11 +45,11 @@ class RemoteSessionClient @Inject constructor(
 ) {
     private companion object {
         const val HANDSHAKE_TIMEOUT_MS = 5_000
-        /** Overall wall-clock budget for a whole pairing/re-auth handshake. */
-        const val HANDSHAKE_DEADLINE_MS = 10_000L
         const val MAX_CLIPBOARD_BYTES = 4096
         const val MAX_DEVICE_NAME_BYTES = 48
         const val UDP_RX_BUF_BYTES = 4096
+        // 3 missed clock-sync pongs (2 s cadence) declare a USB link dead.
+        const val USB_PONG_TIMEOUT_MS = 7_000L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -58,8 +58,12 @@ class RemoteSessionClient @Inject constructor(
     private val rxReplay = ReplayGuard()
 
     @Volatile private var udpSocket: DatagramSocket? = null
+    @Volatile private var usbTcpSocket: Socket? = null
+    @Volatile private var usbTcpOut: DataOutputStream? = null
     @Volatile private var peerAddress: InetAddress? = null
-    @Volatile private var peerPort: Int = 47890
+    @Volatile private var peerPort: Int = ProtocolConstants.DEFAULT_HOST_PORT
+    @Volatile private var activeTransport: TransportType = TransportType.WIFI
+    @Volatile private var lastPongAtMs: Long = 0L
     @Volatile private var c2hKey: ByteArray? = null
     @Volatile private var h2cKey: ByteArray? = null
 
@@ -67,31 +71,6 @@ class RemoteSessionClient @Inject constructor(
     private var rxJob: Job? = null
     private var clockJob: Job? = null
     private val generation = AtomicLong(0L)
-
-    // Handshake (pairing / re-auth) cancellation: blocking socket I/O does
-    // not respond to coroutine cancellation, so cancel closes the socket
-    // to unblock it, and the generation guard stops a superseded attempt
-    // from starting a session after a newer attempt or a cancel.
-    private val handshakeGeneration = AtomicLong(0L)
-    @Volatile private var handshakeSocket: Socket? = null
-
-    /** Cancels any in-flight pairing/re-auth handshake immediately. */
-    fun cancelHandshake() {
-        handshakeGeneration.incrementAndGet()
-        runCatching { handshakeSocket?.close() }
-        handshakeSocket = null
-    }
-
-    private fun beginHandshake(): Long {
-        val gen = handshakeGeneration.incrementAndGet()
-        runCatching { handshakeSocket?.close() }
-        handshakeSocket = null
-        return gen
-    }
-
-    private fun requireHandshakeCurrent(gen: Long) {
-        if (handshakeGeneration.get() != gen) error("Pairing cancelled")
-    }
 
     @Volatile
     var onHostDisconnected: ((String) -> Unit)? = null
@@ -101,6 +80,14 @@ class RemoteSessionClient @Inject constructor(
 
     @Volatile
     var localAppVersion: String = "0.21"
+
+    @Volatile
+    var isProActive: Boolean = false
+
+    /** Corrects latency/dead-link attribution after pairing over USB tethering. */
+    fun setActiveTransportHint(transport: TransportType) {
+        activeTransport = transport
+    }
 
     private val txQueue = ArrayBlockingQueue<Pair<ByteArray, Boolean>>(128)
 
@@ -146,7 +133,6 @@ class RemoteSessionClient @Inject constructor(
         secret: ByteArray,
         hostName: String
     ): Result<TrustedHost> = withContext(Dispatchers.IO) {
-        val gen = beginHandshake()
         runCatching {
             val w = CryptoEngine.deriveSpake2W(secret, authMode)
             secret.fill(0)
@@ -157,13 +143,9 @@ class RemoteSessionClient @Inject constructor(
 
             var resolvedPeer: InetAddress? = null
             var sessionKeys: DirectionalKeys? = null
-            val deadlineMs = System.currentTimeMillis() + HANDSHAKE_DEADLINE_MS
-            val handshakeSock = Socket()
-            handshakeSocket = handshakeSock
-            val trusted = handshakeSock.use { sock ->
-                sock.soTimeout = handshakeRemainingMs(deadlineMs)
-                sock.connect(InetSocketAddress(address, port), handshakeRemainingMs(deadlineMs))
-                requireHandshakeCurrent(gen)
+            val trusted = Socket().use { sock ->
+                sock.soTimeout = HANDSHAKE_TIMEOUT_MS
+                sock.connect(InetSocketAddress(address, port), HANDSHAKE_TIMEOUT_MS)
                 val out = DataOutputStream(sock.getOutputStream())
                 val inp = DataInputStream(sock.getInputStream())
 
@@ -179,13 +161,14 @@ class RemoteSessionClient @Inject constructor(
                 sendTcpFrame(out, ControlMsg.PAIR_REQUEST, 0L, reqPayload)
 
                 // 2. PAIR_CHALLENGE: hostNonce(16) || pB(65)
-                val chFrame = readTcpFrame(inp, sock, deadlineMs)
+                val chFrame = readTcpFrame(inp)
                 val chHdr = PacketHeader.readFrom(ByteBuffer.wrap(chFrame))
                 if (chHdr.channel == Channel.CONTROL && chHdr.msgType == ControlMsg.PAIR_RESULT) {
                     val status = chFrame.getOrNull(ProtocolConstants.HEADER_SIZE)?.toInt() ?: 1
                     val msg = when (status) {
                         3 -> "Pairing window closed — click New PIN on host"
                         4 -> "Too many attempts — wait 30s and retry"
+                        5 -> "Host full — P2–P4 multiplayer requires GamePad Pro"
                         else -> "PIN expired or rejected — click New PIN on host"
                     }
                     error(msg)
@@ -210,12 +193,15 @@ class RemoteSessionClient @Inject constructor(
                 sendTcpFrame(out, ControlMsg.PAIR_VERIFY, 1L, verPayload)
 
                 // 4. PAIR_RESULT: status(1) || [hostId(16) || cB(32)]
-                val resFrame = readTcpFrame(inp, sock, deadlineMs)
+                val resFrame = readTcpFrame(inp)
                 val resHdr = PacketHeader.readFrom(ByteBuffer.wrap(resFrame))
                 require(resHdr.channel == Channel.CONTROL && resHdr.msgType == ControlMsg.PAIR_RESULT) {
                     "Unexpected result frame"
                 }
                 val resPayload = resFrame.copyOfRange(ProtocolConstants.HEADER_SIZE, resFrame.size)
+                if (resPayload.isNotEmpty() && resPayload[0] == 5.toByte()) {
+                    error("Host full — P2–P4 multiplayer requires GamePad Pro")
+                }
                 require(resPayload.isNotEmpty() && resPayload[0] == 0.toByte()) {
                     "Pairing rejected by host (wrong PIN/QR or locked out)"
                 }
@@ -242,14 +228,11 @@ class RemoteSessionClient @Inject constructor(
                 rootPsk.fill(0)
                 hostRecord
             }
-            if (handshakeSocket === handshakeSock) handshakeSocket = null
-            requireHandshakeCurrent(gen)
-            check(
-                startActiveUdpSession(
-                    requireNotNull(resolvedPeer), port, requireNotNull(sessionKeys),
-                    expectedHandshakeGen = gen
-                )
-            ) { "Pairing cancelled" }
+            val peer = requireNotNull(resolvedPeer)
+            startActiveUdpSession(
+                peer, port, requireNotNull(sessionKeys),
+                if (peer.isLoopbackAddress) TransportType.USB_ADB else TransportType.WIFI
+            )
             trusted
         }
     }
@@ -258,7 +241,6 @@ class RemoteSessionClient @Inject constructor(
         host: DiscoveredHost,
         trusted: TrustedHost
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        val gen = beginHandshake()
         runCatching {
             val deviceId = CryptoEngine.hexToBytes(trusted.deviceIdHex)
             require(deviceId.size == 16) { "Corrupt stored deviceId" }
@@ -269,16 +251,9 @@ class RemoteSessionClient @Inject constructor(
                 val clientNonce = CryptoEngine.randomBytes(16)
                 val nameBytes = deviceNameBytes()
 
-                val deadlineMs = System.currentTimeMillis() + HANDSHAKE_DEADLINE_MS
-                val handshakeSock = Socket()
-                handshakeSocket = handshakeSock
-                handshakeSock.use { sock ->
-                    sock.soTimeout = handshakeRemainingMs(deadlineMs)
-                    sock.connect(
-                        InetSocketAddress(host.address, host.port),
-                        handshakeRemainingMs(deadlineMs)
-                    )
-                    requireHandshakeCurrent(gen)
+                Socket().use { sock ->
+                    sock.soTimeout = HANDSHAKE_TIMEOUT_MS
+                    sock.connect(InetSocketAddress(host.address, host.port), HANDSHAKE_TIMEOUT_MS)
                     val out = DataOutputStream(sock.getOutputStream())
                     val inp = DataInputStream(sock.getInputStream())
 
@@ -293,7 +268,7 @@ class RemoteSessionClient @Inject constructor(
                     sendTcpFrame(out, ControlMsg.SESSION_HELLO, 0L, helloPayload)
 
                     // 2. SESSION_CHALLENGE: hostNonce(16) || HMAC(root_psk, "gamepad-v2-reauth-host" || devId || cNonce || hNonce)
-                    val chFrame = readTcpFrame(inp, sock, deadlineMs)
+                    val chFrame = readTcpFrame(inp)
                     val chHdr = PacketHeader.readFrom(ByteBuffer.wrap(chFrame))
                     if (chHdr.msgType == ControlMsg.PAIR_RESULT) {
                         error("Host revoked trust for this device. Please re-pair.")
@@ -326,12 +301,15 @@ class RemoteSessionClient @Inject constructor(
                     sendTcpFrame(out, ControlMsg.SESSION_FINISH, 1L, clientFinishMac)
 
                     // 4. PAIR_RESULT
-                    val resFrame = readTcpFrame(inp, sock, deadlineMs)
+                    val resFrame = readTcpFrame(inp)
                     val resHdr = PacketHeader.readFrom(ByteBuffer.wrap(resFrame))
                     require(resHdr.channel == Channel.CONTROL && resHdr.msgType == ControlMsg.PAIR_RESULT) {
                         "Expected PAIR_RESULT ack"
                     }
                     val resPayload = resFrame.copyOfRange(ProtocolConstants.HEADER_SIZE, resFrame.size)
+                    if (resPayload.isNotEmpty() && resPayload[0] == 5.toByte()) {
+                        error("Host full — P2–P4 multiplayer requires GamePad Pro")
+                    }
                     require(resPayload.size == 49 && resPayload[0] == 0.toByte()) {
                         "Session re-auth rejected by host"
                     }
@@ -349,75 +327,112 @@ class RemoteSessionClient @Inject constructor(
                     }
 
                     val keys = CryptoEngine.deriveDirectionalKeys(rootPsk, clientNonce, hostNonce)
-                    requireHandshakeCurrent(gen)
-                    check(
-                        startActiveUdpSession(
-                            sock.inetAddress, host.port, keys,
-                            expectedHandshakeGen = gen
-                        )
-                    ) { "Connection cancelled" }
+                    startActiveUdpSession(sock.inetAddress, host.port, keys, host.transport)
                 }
-                if (handshakeSocket === handshakeSock) handshakeSocket = null
             } finally {
                 rootPsk.fill(0)
             }
         }
     }
 
-    /**
-     * Starts the UDP session unless the handshake that produced [keys]
-     * was cancelled/superseded meanwhile. Returns false in that case so
-     * no orphaned session is left running.
-     */
     @Synchronized
     private fun startActiveUdpSession(
         address: InetAddress,
         port: Int,
         keys: DirectionalKeys,
-        expectedHandshakeGen: Long
-    ): Boolean {
-        if (handshakeGeneration.get() != expectedHandshakeGen) return false
+        transport: TransportType
+    ) {
         stopSession(sendNotice = false)
         val gen = generation.incrementAndGet()
         peerAddress = address
         peerPort = port
+        activeTransport = transport
+        lastPongAtMs = System.currentTimeMillis()
         c2hKey = keys.c2hKey
         h2cKey = keys.h2cKey
         txSeq.set(0L)
         rxReplay.reset()
         txQueue.clear()
 
-        val sock = DatagramSocket().apply {
-            soTimeout = 0
-            trafficClass = 0x10 // IPTOS_LOWDELAY
-        }
-        udpSocket = sock
-
-        txJob = scope.launch {
-            val txPkt = DatagramPacket(ByteArray(0), 0)
-            while (isActive && generation.get() == gen) {
-                val item = runCatching { txQueue.poll(150L, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull()
-                    ?: continue
-                val frame = item.first
-                val addr = peerAddress ?: continue
-                txPkt.setData(frame, 0, frame.size)
-                txPkt.address = addr
-                txPkt.port = peerPort
-                runCatching { sock.send(txPkt) }
+        if (address.isLoopbackAddress) {
+            val tcpSock = Socket().apply {
+                tcpNoDelay = true
+                connect(InetSocketAddress(address, port), 5_000)
+                soTimeout = 0
             }
-        }
+            usbTcpSocket = tcpSock
+            val outStream = DataOutputStream(tcpSock.getOutputStream())
+            usbTcpOut = outStream
+            val inStream = DataInputStream(tcpSock.getInputStream())
 
-        rxJob = scope.launch {
-            val buf = ByteArray(UDP_RX_BUF_BYTES)
-            val pkt = DatagramPacket(buf, buf.size)
-            while (isActive && generation.get() == gen) {
-                runCatching {
-                    sock.receive(pkt)
-                    if (pkt.address == peerAddress && pkt.port == peerPort) {
-                        handleIncomingUdp(gen, pkt.data, pkt.length)
+            txJob = scope.launch {
+                while (isActive && generation.get() == gen) {
+                    val item = runCatching { txQueue.poll(150L, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull()
+                        ?: continue
+                    val frame = item.first
+                    // Same 4-byte BE length-prefixed framing as the handshake
+                    // and both hosts. Synchronized so a disconnect notice
+                    // written from stopSession cannot interleave mid-frame.
+                    val ok = runCatching {
+                        synchronized(outStream) { TcpFrameFraming.writeFrame(outStream, frame) }
+                    }.isSuccess
+                    if (!ok && isActive && generation.get() == gen) {
+                        onHostDisconnected?.invoke("USB connection closed")
+                        break
                     }
-                }.onFailure {
-                    if (!isActive || generation.get() != gen) return@launch
+                }
+            }
+
+            rxJob = scope.launch {
+                while (isActive && generation.get() == gen) {
+                    val ok = runCatching {
+                        val frame = TcpFrameFraming.readFrame(inStream)
+                        handleIncomingUdp(gen, frame, frame.size)
+                    }.isSuccess
+                    if (!ok) {
+                        if (isActive && generation.get() == gen) {
+                            // Oversized/invalid length or EOF: the stream
+                            // cannot be resynced, so close it outright.
+                            runCatching { tcpSock.close() }
+                            onHostDisconnected?.invoke("USB connection closed")
+                        }
+                        break
+                    }
+                }
+            }
+        } else {
+            val sock = DatagramSocket().apply {
+                soTimeout = 0
+                trafficClass = 0x10 // IPTOS_LOWDELAY
+            }
+            udpSocket = sock
+
+            txJob = scope.launch {
+                val txPkt = DatagramPacket(ByteArray(0), 0)
+                while (isActive && generation.get() == gen) {
+                    val item = runCatching { txQueue.poll(150L, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull()
+                        ?: continue
+                    val frame = item.first
+                    val addr = peerAddress ?: continue
+                    txPkt.setData(frame, 0, frame.size)
+                    txPkt.address = addr
+                    txPkt.port = peerPort
+                    runCatching { sock.send(txPkt) }
+                }
+            }
+
+            rxJob = scope.launch {
+                val buf = ByteArray(UDP_RX_BUF_BYTES)
+                val pkt = DatagramPacket(buf, buf.size)
+                while (isActive && generation.get() == gen) {
+                    runCatching {
+                        sock.receive(pkt)
+                        if (pkt.address == peerAddress && pkt.port == peerPort) {
+                            handleIncomingUdp(gen, pkt.data, pkt.length)
+                        }
+                    }.onFailure {
+                        if (!isActive || generation.get() != gen) return@launch
+                    }
                 }
             }
         }
@@ -427,14 +442,23 @@ class RemoteSessionClient @Inject constructor(
             while (isActive && generation.get() == gen) {
                 sendClockSyncPing()
                 delay(2000L)
+                if (activeTransport != TransportType.WIFI &&
+                    generation.get() == gen &&
+                    System.currentTimeMillis() - lastPongAtMs > USB_PONG_TIMEOUT_MS
+                ) {
+                    stopSession(sendNotice = false)
+                    onHostDisconnected?.invoke("USB connection closed")
+                    break
+                }
             }
         }
-        return true
     }
 
-    private fun sendVersionInfo() {
-        val verBytes = localAppVersion.trim().take(32).toByteArray(Charsets.UTF_8)
-        if (verBytes.isEmpty()) return
+    fun sendVersionInfo() {
+        val ver = localAppVersion.trim().take(24)
+        if (ver.isEmpty()) return
+        val tag = if (isProActive) "pro" else "free"
+        val verBytes = "$ver|$tag".toByteArray(Charsets.UTF_8)
         val nowUs = System.nanoTime() / 1000L
         val seq = txSeq.incrementAndGet()
         val raw = ByteBuffer.allocate(ProtocolConstants.HEADER_SIZE + verBytes.size)
@@ -458,6 +482,9 @@ class RemoteSessionClient @Inject constructor(
         txQueue.clear()
         runCatching { udpSocket?.close() }
         udpSocket = null
+        runCatching { usbTcpSocket?.close() }
+        usbTcpSocket = null
+        usbTcpOut = null
         c2hKey = null
         h2cKey = null
         peerAddress = null
@@ -504,8 +531,6 @@ class RemoteSessionClient @Inject constructor(
 
     private fun sendDisconnectNotice() {
         val key = c2hKey ?: return
-        val sock = udpSocket ?: return
-        val addr = peerAddress ?: return
         val nowUs = System.nanoTime() / 1000L
         val seq = txSeq.incrementAndGet()
         val hdr = PacketHeader(Channel.CONTROL, ControlMsg.DISCONNECT, ProtocolConstants.FLAG_ENCRYPTED, seq, nowUs, 0)
@@ -513,7 +538,17 @@ class RemoteSessionClient @Inject constructor(
         val nonce = CryptoEngine.buildNonce(CryptoEngine.DIRECTION_PHONE_TO_HOST, seq)
         val sealed = CryptoEngine.encrypt(key, nonce, ByteArray(0), hdrBytes)
         val wire = hdrBytes + sealed
-        runCatching { sock.send(DatagramPacket(wire, wire.size, addr, peerPort)) }
+        val sock = udpSocket
+        val addr = peerAddress
+        val usbOut = usbTcpOut
+        when {
+            sock != null && addr != null ->
+                runCatching { sock.send(DatagramPacket(wire, wire.size, addr, peerPort)) }
+            // USB (ADB loopback) sessions have no UDP socket; send the same
+            // sealed DISCONNECT as a framed TCP packet before close.
+            usbOut != null ->
+                runCatching { synchronized(usbOut) { TcpFrameFraming.writeFrame(usbOut, wire) } }
+        }
     }
 
     private fun sendClockSyncPing() {
@@ -525,6 +560,7 @@ class RemoteSessionClient @Inject constructor(
         enqueueProtected(raw.array(), Channel.CONTROL, ControlMsg.CLOCK_SYNC_PING, seq, t1, highPriority = true)
     }
 
+    @Synchronized
     private fun enqueueProtected(
         rawPacket: ByteArray,
         channel: Channel,
@@ -577,7 +613,8 @@ class RemoteSessionClient @Inject constructor(
                     val t4 = System.nanoTime() / 1000L
                     val pong = ClockSyncPong.readFrom(ByteBuffer.wrap(payload))
                     val rttUs = pong.computeRttUs(t4).coerceAtLeast(0L)
-                    latencyTracker.recordRtt(TransportType.WIFI, rttUs / 1000f)
+                    lastPongAtMs = System.currentTimeMillis()
+                    latencyTracker.recordRtt(activeTransport, rttUs / 1000f)
                 }
                 ControlMsg.VERSION_INFO -> if (payload.isNotEmpty() && payload.size <= 32) {
                     val peerVer = String(payload, Charsets.UTF_8).trim()
@@ -606,24 +643,7 @@ class RemoteSessionClient @Inject constructor(
         out.flush()
     }
 
-    /** Milliseconds left before [deadlineMs]; throws once it has passed. */
-    private fun handshakeRemainingMs(deadlineMs: Long): Int {
-        val remaining = deadlineMs - System.currentTimeMillis()
-        if (remaining <= 0) error("Handshake timed out")
-        return remaining.coerceAtMost(HANDSHAKE_TIMEOUT_MS.toLong()).toInt()
-    }
-
-    private fun readTcpFrame(inp: DataInputStream, sock: Socket, deadlineMs: Long): ByteArray {
-        sock.soTimeout = handshakeRemainingMs(deadlineMs)
-        val totalLen = inp.readInt()
-        sock.soTimeout = handshakeRemainingMs(deadlineMs)
-        require(totalLen in ProtocolConstants.HEADER_SIZE..65_536) {
-            "Invalid TCP frame size: $totalLen"
-        }
-        val buf = ByteArray(totalLen)
-        inp.readFully(buf)
-        return buf
-    }
+    private fun readTcpFrame(inp: DataInputStream): ByteArray = TcpFrameFraming.readFrame(inp)
 
     private fun deviceNameBytes(): ByteArray {
         val raw = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifEmpty { "Android Device" }

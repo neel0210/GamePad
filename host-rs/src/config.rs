@@ -13,10 +13,13 @@ pub struct HostConfig {
     pub keep_awake: bool,
     pub mute_key_sound: bool,
     pub clipboard_sync: bool,
+    /// Phase 4: Windows virtual Xbox pads via ViGEmBus (default off).
+    pub vigem_enabled: bool,
     pub custom_keys: String,
     pub host_id_hex: String,
     pub last_peer_ip: String,
     pub last_device_name: String,
+    pub theme_id: String,
 }
 
 impl Default for HostConfig {
@@ -29,10 +32,12 @@ impl Default for HostConfig {
             keep_awake: true,
             mute_key_sound: false,
             clipboard_sync: false,
+            vigem_enabled: false,
             custom_keys: String::new(),
             host_id_hex: String::new(),
             last_peer_ip: String::new(),
             last_device_name: String::new(),
+            theme_id: "classic".to_string(),
         }
     }
 }
@@ -194,10 +199,12 @@ impl HostConfig {
                     "keep_awake" => cfg.keep_awake = v.trim() != "false",
                     "mute_key_sound" => cfg.mute_key_sound = v.trim() == "true",
                     "clipboard_sync" => cfg.clipboard_sync = v.trim() == "true",
+                    "vigem_enabled" => cfg.vigem_enabled = v.trim() == "true",
                     "custom_keys" => cfg.custom_keys = v.trim().to_string(),
                     "host_id_hex" => cfg.host_id_hex = v.trim().to_string(),
                     "last_peer_ip" => cfg.last_peer_ip = v.trim().to_string(),
                     "last_device_name" => cfg.last_device_name = v.trim().to_string(),
+                    "theme_id" => cfg.theme_id = v.trim().to_string(),
                     "session_key_hex" => had_legacy_secret = true,
                     _ => {}
                 }
@@ -208,7 +215,7 @@ impl HostConfig {
 
     pub fn serialize(&self) -> String {
         format!(
-            "keymap_label={}\nauto_switch_keymap={}\ninjection_enabled={}\nlaunch_at_login={}\nkeep_awake={}\nmute_key_sound={}\nclipboard_sync={}\ncustom_keys={}\nhost_id_hex={}\nlast_peer_ip={}\nlast_device_name={}\n",
+            "keymap_label={}\nauto_switch_keymap={}\ninjection_enabled={}\nlaunch_at_login={}\nkeep_awake={}\nmute_key_sound={}\nclipboard_sync={}\nvigem_enabled={}\ncustom_keys={}\nhost_id_hex={}\nlast_peer_ip={}\nlast_device_name={}\ntheme_id={}\n",
             self.keymap_label,
             self.auto_switch_keymap,
             self.injection_enabled,
@@ -216,10 +223,12 @@ impl HostConfig {
             self.keep_awake,
             self.mute_key_sound,
             self.clipboard_sync,
+            self.vigem_enabled,
             self.custom_keys,
             self.host_id_hex,
             self.last_peer_ip,
-            self.last_device_name
+            self.last_device_name,
+            self.theme_id
         )
     }
 
@@ -231,13 +240,13 @@ impl HostConfig {
             let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
             let status = if enable {
                 let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-                std::process::Command::new(crate::win_sys::system32_tool("reg.exe"))
+                std::process::Command::new("reg")
                     .args(["add", key, "/v", "GamePadHost", "/t", "REG_SZ", "/d", &format!("\"{}\"", exe.display()), "/f"])
                     .creation_flags(CREATE_NO_WINDOW)
                     .status()
                     .map_err(|e| e.to_string())?
             } else {
-                std::process::Command::new(crate::win_sys::system32_tool("reg.exe"))
+                std::process::Command::new("reg")
                     .args(["delete", key, "/v", "GamePadHost", "/f"])
                     .creation_flags(CREATE_NO_WINDOW)
                     .status()
@@ -637,10 +646,12 @@ mod tests {
             keep_awake: false,
             mute_key_sound: true,
             clipboard_sync: true,
+            vigem_enabled: true,
             custom_keys: "0:Space,1:B".to_string(),
             host_id_hex: "00112233445566778899aabbccddeeff".to_string(),
             last_peer_ip: "192.168.1.12".to_string(),
             last_device_name: "Pixel".to_string(),
+            theme_id: "solar".to_string(),
         };
         let serialized = cfg.serialize();
         assert!(!serialized.contains("session_key_hex"));
