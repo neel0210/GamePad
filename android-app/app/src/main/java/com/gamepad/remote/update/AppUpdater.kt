@@ -48,8 +48,8 @@ class AppUpdater @Inject constructor(
 
     fun currentVersionName(): String =
         runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.21"
-        }.getOrDefault("0.21")
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.91"
+        }.getOrDefault("0.91")
 
     suspend fun checkForUpdates() {
         // Pro flavor: Google Play delivers updates; never self-update
@@ -236,8 +236,8 @@ class AppUpdater @Inject constructor(
         val releases = JSONArray(body)
         val localSha = currentBuildSha().lowercase()
         val versionName = runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.10"
-        }.getOrDefault("0.10")
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.91"
+        }.getOrDefault("0.91")
 
         for (i in 0 until releases.length()) {
             val rel = releases.optJSONObject(i) ?: continue

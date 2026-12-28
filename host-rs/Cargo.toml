@@ -1,6 +1,6 @@
 [package]
 name = "gamepad-host"
-version = "0.10.0"
+version = "0.91.0"
 edition = "2021"
 description = "Cross-platform native Rust host for GamePad Remote (Windows & macOS)"
 license = "MIT"

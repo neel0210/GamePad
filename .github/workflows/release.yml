@@ -77,7 +77,6 @@ jobs:
         working-directory: android-app
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
-          GAMEPAD_VERSION_CODE: ${{ github.run_number + 100 }}
           GAMEPAD_VERSION_NAME: ${{ needs.resolve-version.outputs.version }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}

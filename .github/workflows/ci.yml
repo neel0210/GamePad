@@ -26,7 +26,7 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
       tag: ${{ steps.ver.outputs.tag }}
     steps:
-      - name: Compute next 0.21+ version
+      - name: Compute release version
         id: ver
         env:
           GH_TOKEN: ${{ github.token }}
@@ -36,7 +36,7 @@ jobs:
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import os, re, subprocess
-          minors = [20]
+          minors = [90]
           for endpoint, jq_expr in (("releases", ".[].tag_name"), ("tags", ".[].name")):
               try:
                   out = subprocess.check_output(
@@ -102,7 +102,6 @@ jobs:
         working-directory: android-app
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
-          GAMEPAD_VERSION_CODE: ${{ github.run_number + 100 }}
           GAMEPAD_VERSION_NAME: ${{ needs.resolve-version.outputs.version }}
         run: |
           chmod +x gradlew
@@ -156,7 +155,7 @@ jobs:
           RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=.
         run: |
           SHA_SHORT="${GITHUB_SHA:0:7}"
-          APP_VERSION="${GAMEPAD_APP_VERSION:-0.10}"
+          APP_VERSION="${GAMEPAD_APP_VERSION:-0.91}"
           cargo test --locked
           cargo build --locked --release --target aarch64-apple-darwin
           cargo build --locked --release --target x86_64-apple-darwin

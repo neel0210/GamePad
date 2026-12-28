@@ -556,7 +556,7 @@ public final class LicenseStore: ObservableObject {
             "device_id": deviceId,
             "platform": "macos",
             "device_name": Host.current().localizedName ?? "Mac",
-            "app_version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.10"
+            "app_version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.91"
         ]
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         guard let (data, _) = try? await URLSession.shared.data(for: req) else { return nil }

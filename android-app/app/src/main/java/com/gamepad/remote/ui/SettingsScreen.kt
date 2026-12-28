@@ -88,7 +88,7 @@ fun SettingsBottomSheetContent(
     val buildSha = remember { viewModel.currentBuildSha() }
     val ctx = LocalContext.current
     val versionName = remember(ctx) {
-        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "0.21"
+        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "0.91"
     }
 
     var showClipboardDialog by remember { mutableStateOf(false) }
