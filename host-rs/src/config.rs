@@ -467,16 +467,6 @@ mod mac_keychain {
     }
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) fn mac_keychain_load(service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
-    mac_keychain::load_named(service, account)
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn mac_keychain_save(service: &str, account: &str, data: &[u8]) -> Result<(), String> {
-    mac_keychain::save_named(service, account, data)
-}
-
 #[cfg(target_os = "windows")]
 mod win_dpapi {
     use std::fs;

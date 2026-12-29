@@ -64,7 +64,7 @@ class LicenseVerifierTest {
         val pk = LicenseVerifier.reconstructPubKey()
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(pk)
         val hex = digest.joinToString("") { "%02x".format(it) }
-        assertEquals("a98317e3e38ba43b350b5a3271a2bece7800826b4289eb1d2b10504364509ecb", hex)
+        assertEquals("bab6188b8f082fbfdff28cc14ed53367eb23708887755c20829aacd496d4c889", hex)
         assertEquals(19, LicenseVerifier.reconstructLicDomain().size)
         assertEquals(21, LicenseVerifier.reconstructLeaseDomain().size)
     }

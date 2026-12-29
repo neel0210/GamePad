@@ -4,7 +4,7 @@ import XCTest
 
 final class SmokeTests: XCTestCase {
     func testHostProtocolAndPaywallConstants() {
-        XCTAssertEqual(ProtocolConstants.headerSize, 20)
+        XCTAssertEqual(ProtocolConstants.headerSize, 24)
         XCTAssertEqual(ProtocolConstants.aeadTagSize, 16)
         XCTAssertEqual(PlayerSlots.freeMaxPlayers, 1)
         XCTAssertEqual(PlayerSlots.maxPlayers(isPro: false), 1)

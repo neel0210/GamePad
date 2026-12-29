@@ -132,7 +132,7 @@ final class GamePadCoreTests: XCTestCase {
         let pub = LicenseVerifier.reconstructPubKey()
         XCTAssertEqual(pub.count, 32)
         let digest = Data(SHA256.hash(data: pub)).hexEncodedString()
-        XCTAssertEqual(digest, "a98317e3e38ba43b350b5a3271a2bece7800826b4289eb1d2b10504364509ecb")
+        XCTAssertEqual(digest, "bab6188b8f082fbfdff28cc14ed53367eb23708887755c20829aacd496d4c889")
         XCTAssertEqual(LicenseVerifier.reconstructLicDomain().count, 19)
         XCTAssertEqual(LicenseVerifier.reconstructLeaseDomain().count, 21)
     }
