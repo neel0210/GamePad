@@ -33,7 +33,10 @@ data class AppSettings(
     val gyroInvertY: Boolean = false,
     val gyroActivation: GyroActivation = GyroActivation.ZL,
     val gyroTarget: GyroTarget = GyroTarget.RIGHT_STICK
-)
+) {
+    fun effectiveTheme(accentAllowed: Boolean): RemoteTheme =
+        if (remoteTheme.isAccent && !accentAllowed) RemoteTheme.DEFAULT else remoteTheme
+}
 
 @Singleton
 class SettingsRepository @Inject constructor(context: Context) {

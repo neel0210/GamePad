@@ -47,6 +47,7 @@ pub fn lowest_free_slot_with_cap(occupied: &[u8], max_players: u8) -> Option<u8>
 }
 
 /// Lowest free player slot in 1..=MAX_PLAYERS, or None when full.
+#[cfg(test)]
 pub fn lowest_free_slot(occupied: &[u8]) -> Option<u8> {
     lowest_free_slot_with_cap(occupied, MAX_PLAYERS)
 }
@@ -67,6 +68,7 @@ pub fn slot_for_connect_with_cap(
 }
 
 /// Slot a (re)connecting device should get within MAX_PLAYERS.
+#[cfg(test)]
 pub fn slot_for_connect(existing_slot: Option<u8>, occupied: &[u8]) -> Option<u8> {
     slot_for_connect_with_cap(existing_slot, occupied, MAX_PLAYERS)
 }

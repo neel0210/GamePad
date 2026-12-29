@@ -49,18 +49,25 @@ public final class HostController: ObservableObject {
     }
     @Published public private(set) var isLocalPro: Bool = false
     @Published public private(set) var isPeerPro: Bool = false
-    /// Verified peer lease expiry (unix seconds) by pairing device id.
-    private var peerProExpiryByDevice: [String: Int64] = [:]
+    /// Verified peer lease claims (expiry unix + accent flag) by pairing device id.
+    private var peerProClaimsByDevice: [String: (expiry: Int64, accent: Bool)] = [:]
 
-    /// Peer status counts only while a verified lease is unexpired;
-    /// checked at read time so an expired lease never unlocks, even
-    /// before the periodic prune updates `isPeerPro`.
+    /// Peer status counts only while a verified lease is unexpired under monotonic clock.
     private var peerProActiveNow: Bool {
-        let now = Int64(Date().timeIntervalSince1970)
-        return peerProExpiryByDevice.values.contains { now <= $0 }
+        let now = LicenseVerifier.effectiveNowUnix()
+        return peerProClaimsByDevice.values.contains { now < $0.expiry }
+    }
+
+    private var peerAccentActiveNow: Bool {
+        let now = LicenseVerifier.effectiveNowUnix()
+        return peerProClaimsByDevice.values.contains { now < $0.expiry && $0.accent }
     }
 
     public var isProUnlocked: Bool { isLocalPro || peerProActiveNow }
+
+    public var hasAccentThemes: Bool {
+        (isLocalPro && licenseStore.hasAccentThemes) || peerAccentActiveNow
+    }
 
     /// Effective simultaneous player limit (Free: P1 only, Pro: P1–P4).
     public var maxAllowedPlayers: Int {
@@ -72,7 +79,7 @@ public final class HostController: ObservableObject {
         }
     }
     public var effectiveTheme: HostThemeId {
-        if selectedTheme.isAccent && !isProUnlocked { return .classic }
+        if selectedTheme.isAccent && !hasAccentThemes { return .classic }
         return selectedTheme
     }
     @Published public var forcePairMode = false {
@@ -258,9 +265,9 @@ public final class HostController: ObservableObject {
     /// Prunes expired peer leases and republishes `isPeerPro`.
     /// Call on the main queue (it mutates published state).
     private func refreshPeerProState() {
-        let now = Int64(Date().timeIntervalSince1970)
-        peerProExpiryByDevice = peerProExpiryByDevice.filter { now <= $0.value }
-        let anyPro = !peerProExpiryByDevice.isEmpty
+        let now = LicenseVerifier.effectiveNowUnix()
+        peerProClaimsByDevice = peerProClaimsByDevice.filter { now < $0.value.expiry }
+        let anyPro = !peerProClaimsByDevice.isEmpty
         if isPeerPro != anyPro {
             isPeerPro = anyPro
         }
@@ -268,10 +275,10 @@ public final class HostController: ObservableObject {
     }
 
     private func syncProState() {
-        let unlocked = isLocalPro || peerProActiveNow
-        HostTheme.peerProActive = unlocked
+        let accentOk = hasAccentThemes
+        HostTheme.peerProActive = accentOk
         advertiser.setLocalPro(isLocalPro)
-        if !unlocked && selectedTheme.isAccent {
+        if !accentOk && selectedTheme.isAccent {
             selectedTheme = .classic
         }
     }
@@ -520,15 +527,31 @@ public final class HostController: ObservableObject {
         advertiser.onNetworkHealthChanged = { [weak self] bonjourReady, udpBound, issue in
             self?.permissions.updateNetworkHealth(bonjourReady: bonjourReady, udpBound: udpBound, issue: issue)
         }
-        advertiser.onPeerEntitlement = { [weak self] deviceId, expiry in
+        advertiser.onPeerEntitlement = { [weak self] deviceId, claims in
             guard let self else { return }
             DispatchQueue.main.async {
-                if let expiry {
-                    self.peerProExpiryByDevice[deviceId] = expiry
+                if let claims {
+                    let accent = (claims.flags & Int(LicenseVerifier.flagAccentThemes)) != 0
+                    self.peerProClaimsByDevice[deviceId] = (claims.leasedUntilUnix, accent)
                 } else {
-                    self.peerProExpiryByDevice.removeValue(forKey: deviceId)
+                    self.peerProClaimsByDevice.removeValue(forKey: deviceId)
                 }
                 self.refreshPeerProState()
+            }
+        }
+        advertiser.onUsbTunnelClosed = { [weak self] deviceId in
+            guard let self else { return }
+            DispatchQueue.main.async {
+                if let dev = self.connectedDevices.first(where: { $0.deviceId == deviceId }) {
+                    self.inputInjector.releaseKeys(slot: dev.slot)
+                    self.statsLock.lock()
+                    self.liveLastButtonsBySlot[dev.slot] = 0
+                    self.statsLock.unlock()
+                    if dev.slot == self.connectedDevices.first?.slot {
+                        self.lastButtons = 0
+                        self.lastGamepad = GamepadState()
+                    }
+                }
             }
         }
         advertiser.onPeerVersion = { [weak self] rawRemote, _ in
@@ -547,7 +570,7 @@ public final class HostController: ObservableObject {
                     self.updater.checkForUpdates()
                 } else if cmp > 0 {
                     self.peerVersionNotice = PeerVersionNotice(hostVersion: hostVer, remoteVersion: remoteVer, hostIsOlder: false)
-                    HostLogger.shared.log("Remote v\(remoteVer) is older than Host v\(hostVer) — update Android Remote", level: .warn)
+                    HostLogger.shared.log("Remote v\(remoteVer) is older than Host v\(hostVer) — update mobile Remote app", level: .warn)
                 } else {
                     self.peerVersionNotice = nil
                 }
@@ -705,7 +728,7 @@ public final class HostController: ObservableObject {
                 HostLogger.shared.log(reason)
             }
             self.connectedDevices.removeAll { $0.deviceId == id }
-            self.peerProExpiryByDevice.removeValue(forKey: id)
+            self.peerProClaimsByDevice.removeValue(forKey: id)
             self.refreshPeerProState()
             self.syncPrimaryMirror()
             if self.connectedDevices.isEmpty {
@@ -731,7 +754,7 @@ public final class HostController: ObservableObject {
                 self.lastMouseDy = 0
                 self.lastMouseAt = nil
                 self.peerVersionNotice = nil
-                self.peerProExpiryByDevice.removeAll()
+                self.peerProClaimsByDevice.removeAll()
                 self.refreshPeerProState()
                 self.timedOutLogged = false
                 self.unpairedWarned = false
@@ -773,7 +796,7 @@ public final class HostController: ObservableObject {
             self.lastMouseDy = 0
             self.lastMouseAt = nil
             self.peerVersionNotice = nil
-            self.peerProExpiryByDevice.removeAll()
+            self.peerProClaimsByDevice.removeAll()
             self.refreshPeerProState()
             self.timedOutLogged = false
             self.unpairedWarned = false
@@ -808,7 +831,7 @@ public final class HostController: ObservableObject {
             self.lastButtons = 0
             self.lastGamepad = GamepadState()
             self.peerVersionNotice = nil
-            self.peerProExpiryByDevice.removeAll()
+            self.peerProClaimsByDevice.removeAll()
             self.refreshPeerProState()
             self.timedOutLogged = false
             self.unpairedWarned = false

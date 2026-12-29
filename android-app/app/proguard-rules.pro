@@ -1,4 +1,5 @@
 -keep class com.gamepad.remote.protocol.** { *; }
--keep class org.bouncycastle.** { *; }
+-allowaccessmodification
+-repackageclasses 'o'
 -dontwarn org.bouncycastle.**
 -dontwarn com.google.errorprone.annotations.**

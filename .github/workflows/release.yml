@@ -35,6 +35,13 @@ jobs:
             echo "::error::LICENSE_SERVER_URL secret is not set; activation would be unconfigured in release builds"
             exit 1
           fi
+          case "$GAMEPAD_LICENSE_URL" in
+            https://*) ;;
+            *)
+              echo "::error::LICENSE_SERVER_URL must use https:// in release builds"
+              exit 1
+              ;;
+          esac
           if ! printf '%s' "$TAG_NAME" | grep -Eq '^v0\.[0-9]+$'; then
             echo "::error::Release tag must look like v0.<number>, got: $TAG_NAME"
             exit 1
@@ -105,7 +112,7 @@ jobs:
           if-no-files-found: error
 
   build-macos-release:
-    name: Build macOS Apps & DMGs (Swift & Rust)
+    name: Build Apple Apps (macOS DMGs, Rust Host & iOS IPA)
     needs: [resolve-version]
     runs-on: macos-15
     timeout-minutes: 45
@@ -146,17 +153,21 @@ jobs:
             security list-keychains -d user -s "$KC_PATH" $(security list-keychains -d user | tr -d '"') >/dev/null
           fi
 
-      - name: Build GamePadHost.app & GamePadHost.dmg
-        working-directory: ios_app
+      - name: Build GamePad-iOS.ipa (unsigned sideload package) & GamePadHost.app/DMG
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
           GAMEPAD_VERSION_NAME: ${{ needs.resolve-version.outputs.version }}
           GAMEPAD_LICENSE_URL: ${{ secrets.LICENSE_SERVER_URL }}
           DEVELOPER_ID_APP: ${{ secrets.DEVELOPER_ID_APP }}
         run: |
-          chmod +x scripts/build_dmg.sh
-          ./scripts/build_dmg.sh --dmg
-          ditto -c -k --keepParent dist/GamePadHost.app dist/GamePadHost-macOS.zip
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          chmod +x ios.sh ios_app/scripts/build_dmg.sh
+          ./ios.sh --ipa
+          cp -f ios_app/dist/GamePad-iOS.ipa "$RUNNER_TEMP/GamePad-iOS.ipa"
+          ./ios_app/scripts/build_dmg.sh --all
+          cp -f "$RUNNER_TEMP/GamePad-iOS.ipa" ios_app/dist/GamePad-iOS.ipa
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
@@ -177,6 +188,7 @@ jobs:
         run: |
           SHA_SHORT="${GITHUB_SHA:0:7}"
           APP_VERSION="${GAMEPAD_APP_VERSION:?release version not resolved}"
+          BUILD_NUM="$(echo "$APP_VERSION" | awk -F. '{printf "%d", ($1*100)+$2}')"
           export GAMEPAD_APP_VERSION="$APP_VERSION"
           cargo test --locked
           cargo build --locked --release --target aarch64-apple-darwin
@@ -208,9 +220,20 @@ jobs:
             <key>CFBundleIconFile</key><string>AppIcon</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>${APP_VERSION}</string>
+            <key>CFBundleVersion</key><string>${BUILD_NUM}</string>
+            <key>CFBundleURLTypes</key>
+            <array><dict>
+              <key>CFBundleTypeRole</key><string>Viewer</string>
+              <key>CFBundleURLName</key><string>com.gamepad.activate</string>
+              <key>CFBundleURLSchemes</key><array><string>gpp</string></array>
+            </dict></array>
             <key>GamePadBuildSHA</key><string>${SHA_SHORT}</string>
+            <key>GamePadLicenseURL</key><string>${GAMEPAD_LICENSE_URL}</string>
+            <key>ITSAppUsesNonExemptEncryption</key><false/>
             <key>LSMinimumSystemVersion</key><string>13.0</string>
             <key>NSHighResolutionCapable</key><true/>
+            <key>NSLocalNetworkUsageDescription</key><string>GamePad Host advertises via Bonjour and receives low-latency encrypted input on your local Wi-Fi network.</string>
+            <key>NSBonjourServices</key><array><string>_gamepad._tcp</string></array>
           </dict></plist>
           PLIST
           strip -x dist/GamePadHost-RS.app/Contents/MacOS/gamepad-host 2>/dev/null || true
@@ -218,9 +241,14 @@ jobs:
             echo "::error::DEVELOPER_ID_APP secret is required to publish a release"
             exit 1
           fi
-          codesign --force --deep --sign "$DEVELOPER_ID_APP" dist/GamePadHost-RS.app
-          ditto -c -k --keepParent dist/GamePadHost-RS.app dist/GamePadHost-RS-macOS.zip
-          hdiutil create -volname "GamePad Host RS" -srcfolder dist/GamePadHost-RS.app -ov -format UDZO dist/GamePadHost-RS.dmg
+          codesign --force --options runtime --deep --sign "$DEVELOPER_ID_APP" dist/GamePadHost-RS.app
+          ditto -c -k --sequesterRsrc --keepParent dist/GamePadHost-RS.app dist/GamePadHost-RS-macOS.zip
+          rm -rf dist/.dmg-stage
+          mkdir -p dist/.dmg-stage
+          ditto dist/GamePadHost-RS.app dist/.dmg-stage/GamePadHost-RS.app
+          ln -s /Applications dist/.dmg-stage/Applications
+          hdiutil create -volname "GamePad Host RS" -srcfolder dist/.dmg-stage -ov -format UDZO dist/GamePadHost-RS.dmg
+          rm -rf dist/.dmg-stage
 
       - name: Clean up temporary signing keychain
         if: always()
@@ -228,13 +256,14 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/gamepad-signing.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/gamepad-signing.keychain-db"
 
-      - name: Upload macOS Artifacts
+      - name: Upload Apple Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: gamepad-macos
           path: |
             ios_app/dist/GamePadHost.dmg
             ios_app/dist/GamePadHost-macOS.zip
+            ios_app/dist/GamePad-iOS.ipa
             host-rs/dist/GamePadHost-RS.dmg
             host-rs/dist/GamePadHost-RS-macOS.zip
           if-no-files-found: error
@@ -302,6 +331,7 @@ jobs:
             artifacts/gamepad-android-release/app-release.apk \
             artifacts/gamepad-macos/GamePadHost.dmg \
             artifacts/gamepad-macos/GamePadHost-macOS.zip \
+            artifacts/gamepad-macos/GamePad-iOS.ipa \
             artifacts/gamepad-macos/GamePadHost-RS.dmg \
             artifacts/gamepad-macos/GamePadHost-RS-macOS.zip \
             artifacts/gamepad-windows-exe/gamepad-host.exe; do
@@ -322,6 +352,7 @@ jobs:
               "artifacts/gamepad-android-release/app-release.apk",
               "artifacts/gamepad-macos/GamePadHost.dmg",
               "artifacts/gamepad-macos/GamePadHost-macOS.zip",
+              "artifacts/gamepad-macos/GamePad-iOS.ipa",
               "artifacts/gamepad-macos/GamePadHost-RS.dmg",
               "artifacts/gamepad-macos/GamePadHost-RS-macOS.zip",
               "artifacts/gamepad-windows-exe/gamepad-host.exe",
@@ -349,7 +380,7 @@ jobs:
         with:
           fail_on_unmatched_files: true
           body: |
-            ### macOS Installer
+            ### One-Line Installer (macOS, Windows Git Bash & Connected Android via ADB)
             ```bash
             curl -fsSL https://raw.githubusercontent.com/neel0210/GamePad/main/install.sh | bash
             ```
@@ -362,6 +393,8 @@ jobs:
             artifacts/gamepad-macos/GamePadHost.dmg.sig
             artifacts/gamepad-macos/GamePadHost-macOS.zip
             artifacts/gamepad-macos/GamePadHost-macOS.zip.sig
+            artifacts/gamepad-macos/GamePad-iOS.ipa
+            artifacts/gamepad-macos/GamePad-iOS.ipa.sig
             artifacts/gamepad-macos/GamePadHost-RS.dmg
             artifacts/gamepad-macos/GamePadHost-RS.dmg.sig
             artifacts/gamepad-macos/GamePadHost-RS-macOS.zip

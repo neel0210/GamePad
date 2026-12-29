@@ -463,6 +463,7 @@ pub fn hairline_separator(ui: &mut egui::Ui) {
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_header(
     ui: &mut egui::Ui,
     inj_enabled: &mut bool,

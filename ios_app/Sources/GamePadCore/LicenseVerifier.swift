@@ -45,10 +45,9 @@ public struct SignedLease: Equatable, Sendable {
     }
 }
 
-/// Offline Ed25519 GPP1 license key verifier matching Windows, macOS, and Android.
+/// Ed25519 GPP1 license & LEASE1 verifier matching Windows, macOS, and Android.
+/// Verifying key and domain tags are reconstructed at runtime from XOR-masked shards.
 public enum LicenseVerifier {
-    private static let domain = Data("GAMEPAD-PRO-LIC-V1\u{00}".utf8)
-    private static let leaseDomain = Data("GAMEPAD-PRO-LEASE-V1\u{00}".utf8)
     public static let licenseVersion = 0x01
     private static let payloadLen = 12
     private static let sigLen = 64
@@ -61,16 +60,106 @@ public enum LicenseVerifier {
     public static let flagMacOS = 0x02
     public static let flagAndroid = 0x04
     public static let flagAccentThemes = 0x08
+    public static let flagIOS = 0x10
+    /// Existing multi-platform GPP1 keys carry `0x04` (mobile) within `0x0F`; dedicated iOS keys may set `0x10`.
+    public static let flagMobileOrIOS = flagAndroid | flagIOS
 
-    public static let licensePubKeyHex =
-        "179236732984b39ea4788faf0822b2f24f389b2fd42b1974dd3992062c63adde"
+    public static let revokedLicenseIds: Set<String> = []
+
+    private static let k2Mask: [UInt8] = [
+        0x6d, 0x5a, 0x9e, 0x3b, 0xc1, 0xf4, 0x28, 0x71
+    ]
+
+    private static let pubShard: [UInt8] = [
+        0xdf, 0x48, 0x47, 0x82, 0xd9, 0x6c, 0xe0, 0x49,
+        0x44, 0xca, 0xc6, 0xa6, 0xd0, 0x92, 0x39, 0x0d,
+        0xd7, 0xb2, 0x3a, 0x0e, 0x54, 0x73, 0xba, 0xf3,
+        0x6d, 0x5b, 0x6b, 0x7f, 0x44, 0x03, 0x76, 0x71
+    ]
+
+    private static let licShard: [UInt8] = [
+        0xed, 0xe9, 0x7e, 0x26, 0x82, 0x7b, 0x95, 0xe8,
+        0x52, 0x12, 0x04, 0x96, 0x36, 0xcb, 0x4a, 0x80,
+        0xac, 0x29, 0xe3
+    ]
+
+    private static let lseShard: [UInt8] = [
+        0x41, 0x4b, 0xce, 0xa4, 0x16, 0xf9, 0x65, 0xaa,
+        0x8e, 0x70, 0xf4, 0xf4, 0x22, 0x25, 0x38, 0x3c,
+        0xf3, 0xf7, 0x85, 0x00, 0x36
+    ]
+
+    private static let clockLock = NSLock()
+    private static var bootAnchor: (uptime: TimeInterval, wallUnix: Int64)?
+    private static var sessionHighWaterUnix: Int64 = 0
+
+    @inline(never)
+    internal static func reconstructPubKey() -> Data {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        for i in 0..<32 {
+            let m = UInt8(((i * 37) ^ 0xA5) & 0xFF)
+            bytes[i] = pubShard[i] ^ m ^ k2Mask[i & 7]
+        }
+        defer {
+            for i in 0..<bytes.count { bytes[i] = 0 }
+        }
+        return Data(bytes)
+    }
+
+    @inline(never)
+    internal static func reconstructLicDomain() -> Data {
+        var bytes = [UInt8](repeating: 0, count: 19)
+        for i in 0..<19 {
+            let m = UInt8(((i * 53) ^ 0xC7) & 0xFF)
+            bytes[i] = licShard[i] ^ m ^ k2Mask[i & 7]
+        }
+        defer {
+            for i in 0..<bytes.count { bytes[i] = 0 }
+        }
+        return Data(bytes)
+    }
+
+    @inline(never)
+    internal static func reconstructLeaseDomain() -> Data {
+        var bytes = [UInt8](repeating: 0, count: 21)
+        for i in 0..<21 {
+            let m = UInt8(((i * 59) ^ 0x6B) & 0xFF)
+            bytes[i] = lseShard[i] ^ m ^ k2Mask[i & 7]
+        }
+        defer {
+            for i in 0..<bytes.count { bytes[i] = 0 }
+        }
+        return Data(bytes)
+    }
+
+    /// Monotonic + high-water clamped unix timestamp to block local clock rollback.
+    public static func effectiveNowUnix(
+        nowEpochSecs: Int64 = Int64(Date().timeIntervalSince1970),
+        highWaterUnix: Int64 = 0
+    ) -> Int64 {
+        let up = ProcessInfo.processInfo.systemUptime
+        clockLock.lock()
+        defer { clockLock.unlock() }
+        if bootAnchor == nil {
+            bootAnchor = (up, nowEpochSecs)
+        }
+        let anchor = bootAnchor!
+        let monoDelta = Int64(max(0, up - anchor.uptime))
+        let monoFloor = anchor.wallUnix + monoDelta
+        let clamped = max(nowEpochSecs, max(monoFloor, max(highWaterUnix, sessionHighWaterUnix)))
+        if clamped > sessionHighWaterUnix {
+            sessionHighWaterUnix = clamped
+        }
+        return clamped
+    }
 
     public static func currentDay(nowEpochSecs: Int64 = Int64(Date().timeIntervalSince1970)) -> Int {
         guard nowEpochSecs > epoch2025Secs else { return 0 }
         return Int(min(65535, (nowEpochSecs - epoch2025Secs) / secsPerDay))
     }
 
-    /// Extracts a GPP1 license key from either a raw key string or a `gpp://activate?key=...` URI.
+    /// Extracts ONLY the `key` parameter from a `gpp://activate?key=...` URI.
+    /// Any `server=` query override is ignored to prevent activation redirection.
     public static func extractKey(from rawInput: String) -> String {
         let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.lowercased().hasPrefix("gpp://activate"),
@@ -87,7 +176,9 @@ public enum LicenseVerifier {
         keyStr: String,
         nowDay: Int = currentDay(),
         highWaterDay: Int = 0,
-        pubKeyHex: String = licensePubKeyHex
+        pubKeyHex: String? = nil,
+        revokedIds: Set<String> = revokedLicenseIds,
+        requiredFlags: Int = flagMobileOrIOS
     ) -> LicenseResult {
         let trimmed = extractKey(from: keyStr)
         let upper = trimmed.uppercased()
@@ -116,7 +207,15 @@ public enum LicenseVerifier {
         }
 
         let flags = Int(raw[1])
-        let licenseIdHex = Data(raw[2..<8]).hexEncodedString()
+        if requiredFlags != 0 && (flags & requiredFlags) == 0 {
+            return .invalid(reason: "License key is not valid for iOS or iPadOS")
+        }
+
+        let licenseIdHex = Data(raw[2..<8]).hexEncodedString().lowercased()
+        if revokedIds.contains(licenseIdHex) {
+            return .invalid(reason: "This license key has been revoked")
+        }
+
         let issuedDay = (Int(raw[8]) << 8) | Int(raw[9])
         let expiresDay = (Int(raw[10]) << 8) | Int(raw[11])
 
@@ -128,13 +227,25 @@ public enum LicenseVerifier {
             return .invalid(reason: "Device clock is behind issue date")
         }
 
-        guard let pubKeyBytes = Data(hexString: pubKeyHex),
-              let pubKey = try? Curve25519.Signing.PublicKey(rawRepresentation: pubKeyBytes) else {
+        let keyData: Data
+        if let pubKeyHex {
+            guard let parsed = Data(hexString: pubKeyHex) else {
+                return .invalid(reason: "Invalid verifying key")
+            }
+            keyData = parsed
+        } else {
+            keyData = reconstructPubKey()
+        }
+        guard let pubKey = try? Curve25519.Signing.PublicKey(rawRepresentation: keyData) else {
             return .invalid(reason: "Invalid verifying key")
         }
-        var msg = Data()
+
+        var domain = reconstructLicDomain()
+        var msg = Data(capacity: domain.count + payloadLen)
         msg.append(domain)
         msg.append(raw.prefix(payloadLen))
+        domain.resetBytes(in: 0..<domain.count)
+
         let sig = Data(raw[payloadLen..<(payloadLen + sigLen)])
         guard pubKey.isValidSignature(sig, for: msg) else {
             return .invalid(reason: "Invalid license signature")
@@ -152,19 +263,14 @@ public enum LicenseVerifier {
         )
     }
 
-    /// Verifies a server lease as a bearer token: signature, `active`
-    /// status, and expiry are checked, and the license/device ids are
-    /// taken from the signed body itself. A host receiving a lease from a
-    /// peer has no expected ids to compare against — the peer's pairing
-    /// device id is a different identifier from the lease device id — so
-    /// possession of a valid, unexpired lease is the credential. The
-    /// short server-side TTL (refreshed by heartbeat) bounds how long a
-    /// copied lease stays usable and how quickly revocation takes effect.
+    /// Verifies a server lease as a bearer token: signature, non-revoked license ID,
+    /// `active` status, and strict `nowEpochSecs < leasedUntil` expiry are checked.
     public static func verifyLeaseBearer(
         leaseBody: String,
         leaseSigHex: String,
         nowEpochSecs: Int64 = Int64(Date().timeIntervalSince1970),
-        pubKeyHex: String = licensePubKeyHex
+        pubKeyHex: String? = nil,
+        revokedIds: Set<String> = revokedLicenseIds
     ) -> LeaseClaims? {
         let parts = leaseBody.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 6,
@@ -176,46 +282,63 @@ public enum LicenseVerifier {
               !parts[2].contains(where: { $0.isWhitespace }),
               parts[3] == "active",
               let leasedUntil = Int64(parts[4]),
-              nowEpochSecs <= leasedUntil,
+              nowEpochSecs < leasedUntil,
               let flags = parseFlagsHex(parts[5]),
               let sigData = Data(hexString: leaseSigHex),
-              sigData.count == sigLen,
-              let pubKeyBytes = Data(hexString: pubKeyHex),
-              let pubKey = try? Curve25519.Signing.PublicKey(rawRepresentation: pubKeyBytes)
+              sigData.count == sigLen
         else { return nil }
 
+        let licId = parts[1].lowercased()
+        guard !revokedIds.contains(licId) else { return nil }
+
+        let keyData: Data
+        if let pubKeyHex {
+            guard let parsed = Data(hexString: pubKeyHex) else { return nil }
+            keyData = parsed
+        } else {
+            keyData = reconstructPubKey()
+        }
+        guard let pubKey = try? Curve25519.Signing.PublicKey(rawRepresentation: keyData) else {
+            return nil
+        }
+
+        var leaseDomain = reconstructLeaseDomain()
         var msg = Data(capacity: leaseDomain.count + leaseBody.utf8.count)
         msg.append(leaseDomain)
         msg.append(Data(leaseBody.utf8))
+        leaseDomain.resetBytes(in: 0..<leaseDomain.count)
+
         guard pubKey.isValidSignature(sigData, for: msg) else { return nil }
 
         return LeaseClaims(
-            licenseIdHex: parts[1].lowercased(),
+            licenseIdHex: licId,
             deviceId: parts[2],
             leasedUntilUnix: leasedUntil,
             flags: flags
         )
     }
 
-    /// Lease check for the device the lease was issued to: bearer
-    /// verification plus license/device id match, mirroring the macOS
-    /// host and Android verifiers.
+    /// Lease check for the device the lease was issued to: bearer verification
+    /// plus license/device ID match and mobile/iOS flag check.
     public static func verifyLease(
         leaseBody: String,
         leaseSigHex: String,
         expectedLicenseId: String,
         expectedDeviceId: String,
         nowEpochSecs: Int64 = Int64(Date().timeIntervalSince1970),
-        pubKeyHex: String = licensePubKeyHex
+        pubKeyHex: String? = nil,
+        revokedIds: Set<String> = revokedLicenseIds
     ) -> Bool {
         guard let claims = verifyLeaseBearer(
             leaseBody: leaseBody,
             leaseSigHex: leaseSigHex,
             nowEpochSecs: nowEpochSecs,
-            pubKeyHex: pubKeyHex
+            pubKeyHex: pubKeyHex,
+            revokedIds: revokedIds
         ) else { return false }
         return claims.licenseIdHex == expectedLicenseId.lowercased()
             && claims.deviceId == expectedDeviceId
+            && (claims.flags & flagMobileOrIOS) != 0
     }
 
     private static func parseFlagsHex(_ raw: String) -> Int? {

@@ -16,10 +16,7 @@ public struct GamePadHostMainScene: Scene {
             )
             .frame(minWidth: 720, minHeight: 560)
             .onOpenURL { url in
-                guard url.scheme?.lowercased() == "gpp" else { return }
-                Task { @MainActor in
-                    _ = await controller.activateLicense(url.absoluteString)
-                }
+                controller.licenseStore.stageDeepLinkURL(url)
             }
         }
         .defaultSize(width: 900, height: 680)

@@ -38,11 +38,11 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     public var onPeerDisconnected: ((String) -> Void)?
     public var onDecryptError: ((String) -> Void)?
     public var onPeerVersion: ((String, String) -> Void)?
-    /// Verified peer lease expiry (unix seconds), or nil when the peer's
-    /// lease was cleared or rejected. Arguments: deviceId, expiry.
-    public var onPeerEntitlement: ((String, Int64?) -> Void)?
+    /// Verified peer lease claims, or nil when the peer's lease was cleared or rejected.
+    public var onPeerEntitlement: ((String, LeaseClaims?) -> Void)?
+    public var onUsbTunnelClosed: ((String) -> Void)?
     public var onNetworkHealthChanged: ((_ bonjourReady: Bool, _ udpBound: Bool, _ issue: String?) -> Void)?
-    public var localAppVersion: String = "0.21"
+    public var localAppVersion: String = "0.91"
 
     public override init() {
         super.init()
@@ -68,6 +68,8 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     private var pairingIssuedAt = Date()
     private var globalAttempts: [Date] = []
     private var globalLockedUntil: Date?
+    private var reauthFailureAttempts: [Date] = []
+    private var reauthLockedUntil: Date?
     private var concurrentTcpCount: Int = 0
 
     /// One phone's session: own keys, replay window, slot, transport.
@@ -98,9 +100,9 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     /// Effective simultaneous player limit under `stateLock` (Free: P1, Pro: P1-P4).
     /// A peer counts only while its verified lease is unexpired.
     private func activeMaxPlayersLocked() -> Int {
-        let now = Int64(Date().timeIntervalSince1970)
+        let now = LicenseVerifier.effectiveNowUnix()
         let anyPro = localProActive || sessions.values.contains {
-            $0.isPro && now <= $0.proExpiresAtUnix
+            $0.isPro && now < $0.proExpiresAtUnix
         }
         return PlayerSlots.maxPlayers(isPro: anyPro)
     }
@@ -110,28 +112,31 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     /// status comes only from a verified, unexpired lease. An invalid
     /// or oversized payload clears any prior lease for the session.
     private func handleEntitlement(deviceId: String, payload: Data) {
-        var expiry: Int64?
+        var verifiedClaims: LeaseClaims?
+        let now = LicenseVerifier.effectiveNowUnix()
         if !payload.isEmpty,
            payload.count <= ProtocolConstants.maxEntitlementPayloadBytes,
            let text = String(data: payload, encoding: .utf8) {
             let parts = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
             if parts.count == 2,
-               let claims = LicenseVerifier.verifyLeaseBearer(leaseBody: parts[0], leaseSigHex: parts[1]) {
-                expiry = claims.leasedUntilUnix
+               let claims = LicenseVerifier.verifyLeaseBearer(
+                   leaseBody: parts[0],
+                   leaseSigHex: parts[1],
+                   nowEpochSecs: now
+               ) {
+                verifiedClaims = claims
             }
         }
         stateLock.lock()
         var sessionExists = false
         if var sess = sessions[deviceId] {
             sessionExists = true
-            sess.isPro = expiry != nil
-            sess.proExpiresAtUnix = expiry ?? 0
+            sess.isPro = verifiedClaims != nil
+            sess.proExpiresAtUnix = verifiedClaims?.leasedUntilUnix ?? 0
             sessions[deviceId] = sess
         }
         stateLock.unlock()
-        // A lease for a session that has already been dropped must not
-        // resurrect peer status in the controller.
-        onPeerEntitlement?(deviceId, sessionExists ? expiry : nil)
+        onPeerEntitlement?(deviceId, sessionExists ? verifiedClaims : nil)
     }
     /// Live sessions keyed by deviceId (Phase 4 multi-controller).
     private var sessions: [String: Session] = [:]
@@ -516,36 +521,59 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     }
 
     private func handleTcpUsbTunnel(_ conn: NWConnection, firstFrame: Data, peerIp: String, finish: @escaping () -> Void) {
-        if !processEncryptedTcpFrame(firstFrame, conn: conn, peerIp: peerIp) {
+        var pinnedDeviceId: String?
+        let closeTunnel = { [weak self] in
+            if let devId = pinnedDeviceId {
+                self?.onUsbTunnelClosed?(devId)
+            }
             finish()
+        }
+        if !processEncryptedTcpFrame(firstFrame, conn: conn, peerIp: peerIp, pinnedDeviceId: &pinnedDeviceId) {
+            closeTunnel()
             return
         }
         func readNext() {
             readTcpFrame(conn) { [weak self] frame in
                 guard let self, let frame else {
-                    finish()
+                    closeTunnel()
                     return
                 }
-                if self.processEncryptedTcpFrame(frame, conn: conn, peerIp: peerIp) {
+                if self.processEncryptedTcpFrame(frame, conn: conn, peerIp: peerIp, pinnedDeviceId: &pinnedDeviceId) {
                     readNext()
                 } else {
-                    finish()
+                    closeTunnel()
                 }
             }
         }
         readNext()
     }
 
-    private func processEncryptedTcpFrame(_ pktData: Data, conn: NWConnection, peerIp: String) -> Bool {
+    private func processEncryptedTcpFrame(
+        _ pktData: Data,
+        conn: NWConnection,
+        peerIp: String,
+        pinnedDeviceId: inout String?
+    ) -> Bool {
         guard pktData.count >= ProtocolConstants.headerSize + ProtocolConstants.aeadTagSize,
               let hdr = try? PacketHeader.decode(from: pktData) else {
-            return true
+            return false
+        }
+        if let pinned = pinnedDeviceId, !activeSessionMatches(deviceId: pinned) {
+            return false
         }
         let isEnc = (hdr.flags & ProtocolConstants.flagEncrypted) != 0
         guard isEnc,
               let auth = authenticatePacket(pktData, hdr: hdr, peerIp: peerIp, transport: .tcpUsb) else {
             onDecryptError?(peerIp)
-            return connectedSessionCount > 0
+            if let pinned = pinnedDeviceId {
+                return activeSessionMatches(deviceId: pinned)
+            }
+            return false
+        }
+        if let pinned = pinnedDeviceId {
+            guard auth.deviceId == pinned else { return false }
+        } else {
+            pinnedDeviceId = auth.deviceId
         }
         let (deviceId, slot, kOut, payload) = (auth.deviceId, auth.slot, auth.kh2c, auth.payload)
 
@@ -906,6 +934,8 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                 case .other(let stateName):
                     noteFailure(rank: 3, message: "USB: device in unexpected state '\(stateName)' \u{2014} replug the cable")
                 }
+                // A working adb binary already queried the private ADB server; don't re-probe duplicates on PATH.
+                if case .ready = state {} else { break }
             }
 
             if attempts.isEmpty {
@@ -1096,7 +1126,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                 let maxAllowedCommit = self.activeMaxPlayersLocked()
                 let existingSession = self.sessions[devIdHex]
                 let existingPro = (existingSession?.isPro ?? false)
-                    && Int64(Date().timeIntervalSince1970) <= (existingSession?.proExpiresAtUnix ?? 0)
+                    && LicenseVerifier.effectiveNowUnix() < (existingSession?.proExpiresAtUnix ?? 0)
                 let existingProExpiry = existingPro ? (existingSession?.proExpiresAtUnix ?? 0) : 0
                 guard let slot = PlayerSlots.slotForConnect(
                     existingSlot: self.sessions[devIdHex]?.slot,
@@ -1139,24 +1169,27 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
         }
     }
 
+    private func recordReauthFailureLocked(now: Date = Date()) {
+        reauthFailureAttempts.removeAll { now.timeIntervalSince($0) >= Self.pairWindowSeconds }
+        reauthFailureAttempts.append(now)
+        if reauthFailureAttempts.count > Self.maxPairAttempts {
+            reauthLockedUntil = now.addingTimeInterval(Self.pairLockoutSeconds)
+            reauthFailureAttempts.removeAll()
+        }
+    }
+
     private func handleSessionHello(_ conn: NWConnection, req: Data, peerIp: String, finish: @escaping () -> Void) {
         let now = Date()
         stateLock.lock()
-        if let until = globalLockedUntil, until > now {
-            stateLock.unlock()
-            HostLogger.shared.log("Re-auth rate-limited for \(peerIp)", level: .warn)
-            sendPairResult(conn, status: 4, completion: finish)
-            return
-        }
-        globalAttempts.removeAll { now.timeIntervalSince($0) >= Self.pairWindowSeconds }
-        globalAttempts.append(now)
-        if globalAttempts.count > Self.maxPairAttempts {
-            globalLockedUntil = now.addingTimeInterval(Self.pairLockoutSeconds)
-            globalAttempts.removeAll()
-            stateLock.unlock()
-            HostLogger.shared.log("Global auth limit reached from \(peerIp)", level: .warn)
-            sendPairResult(conn, status: 4, completion: finish)
-            return
+        if let until = reauthLockedUntil {
+            if until > now {
+                stateLock.unlock()
+                HostLogger.shared.log("Re-auth rate-limited for \(peerIp)", level: .warn)
+                sendPairResult(conn, status: 4, completion: finish)
+                return
+            }
+            reauthLockedUntil = nil
+            reauthFailureAttempts.removeAll()
         }
         stateLock.unlock()
 
@@ -1174,6 +1207,9 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
               let pskB64 = trusted.sessionKeyBase64,
               let pskData = Data(base64Encoded: pskB64),
               pskData.count == 32 else {
+            stateLock.lock()
+            recordReauthFailureLocked()
+            stateLock.unlock()
             sendPairResult(conn, status: 2, completion: finish)
             return
         }
@@ -1217,6 +1253,9 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                     parts: [devIdData, clientNonce, hostNonce]
                 )
                 guard CryptoEngine.constantTimeEqual(clientAuth, expectedClient) else {
+                    self.stateLock.lock()
+                    self.recordReauthFailureLocked()
+                    self.stateLock.unlock()
                     self.sendPairResult(conn, status: 2, completion: finish)
                     return
                 }
@@ -1228,12 +1267,14 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
                 )
                 let resolvedName = deviceName ?? trusted.name
                 self.stateLock.lock()
+                self.reauthFailureAttempts.removeAll()
+                self.reauthLockedUntil = nil
                 // Full host: only a device already holding a slot may
                 // re-authenticate (replaces its own session).
                 let maxAllowedReconnect = self.activeMaxPlayersLocked()
                 let existingSession = self.sessions[devIdHex]
                 let existingPro = (existingSession?.isPro ?? false)
-                    && Int64(Date().timeIntervalSince1970) <= (existingSession?.proExpiresAtUnix ?? 0)
+                    && LicenseVerifier.effectiveNowUnix() < (existingSession?.proExpiresAtUnix ?? 0)
                 let existingProExpiry = existingPro ? (existingSession?.proExpiresAtUnix ?? 0) : 0
                 guard let slot = PlayerSlots.slotForConnect(
                     existingSlot: self.sessions[devIdHex]?.slot,

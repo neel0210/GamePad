@@ -2,12 +2,14 @@ package com.gamepad.remote.security
 
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
+import java.util.Arrays
 
 /**
  * Pure-Kotlin offline Ed25519 license key verifier (GPP1 format).
  *
- * Byte-for-byte identical across Windows (host-rs), macOS (ios_app),
- * Android (android-app), and tools/keygen.
+ * Byte-for-byte identical across Windows (host-rs), macOS/iOS (ios_app),
+ * and Android (android-app). Verifying key and domain tags are reconstructed
+ * at runtime from XOR-masked shards and zeroized immediately after use.
  */
 data class LicensePayload(
     val version: Int,
@@ -27,8 +29,6 @@ sealed class LicenseResult {
 }
 
 object LicenseVerifier {
-    private val DOMAIN = "GAMEPAD-PRO-LIC-V1\u0000".toByteArray(Charsets.UTF_8)
-    private val LEASE_DOMAIN = "GAMEPAD-PRO-LEASE-V1\u0000".toByteArray(Charsets.UTF_8)
     const val LICENSE_VERSION = 0x01
     private const val PAYLOAD_LEN = 12
     private const val SIG_LEN = 64
@@ -42,11 +42,43 @@ object LicenseVerifier {
     const val FLAG_MACOS = 0x02
     const val FLAG_ANDROID = 0x04
     const val FLAG_ACCENT_THEMES = 0x08
+    const val FLAG_IOS = 0x10
 
-    /** Dedicated GamePad Pro license Ed25519 verifying key (raw 32 bytes). */
-    val LICENSE_PUBKEY: ByteArray = hexToBytes(
-        "179236732984b39ea4788faf0822b2f24f389b2fd42b1974dd3992062c63adde"
+    private val K2_MASK = intArrayOf(0x6d, 0x5a, 0x9e, 0x3b, 0xc1, 0xf4, 0x28, 0x71)
+
+    private val PUB_SHARD = intArrayOf(
+        0xdf, 0x48, 0x47, 0x82, 0xd9, 0x6c, 0xe0, 0x49,
+        0x44, 0xca, 0xc6, 0xa6, 0xd0, 0x92, 0x39, 0x0d,
+        0xd7, 0xb2, 0x3a, 0x0e, 0x54, 0x73, 0xba, 0xf3,
+        0x6d, 0x5b, 0x6b, 0x7f, 0x44, 0x03, 0x76, 0x71
     )
+
+    private val LIC_SHARD = intArrayOf(
+        0xed, 0xe9, 0x7e, 0x26, 0x82, 0x7b, 0x95, 0xe8,
+        0x52, 0x12, 0x04, 0x96, 0x36, 0xcb, 0x4a, 0x80,
+        0xac, 0x29, 0xe3
+    )
+
+    private val LSE_SHARD = intArrayOf(
+        0x41, 0x4b, 0xce, 0xa4, 0x16, 0xf9, 0x65, 0xaa,
+        0x8e, 0x70, 0xf4, 0xf4, 0x22, 0x25, 0x38, 0x3c,
+        0xf3, 0xf7, 0x85, 0x00, 0x36
+    )
+
+    internal fun reconstructPubKey(): ByteArray = ByteArray(32) { i ->
+        val m = ((i * 37) xor 0xA5) and 0xFF
+        (PUB_SHARD[i] xor m xor K2_MASK[i and 7]).toByte()
+    }
+
+    internal fun reconstructLicDomain(): ByteArray = ByteArray(19) { i ->
+        val m = ((i * 53) xor 0xC7) and 0xFF
+        (LIC_SHARD[i] xor m xor K2_MASK[i and 7]).toByte()
+    }
+
+    internal fun reconstructLeaseDomain(): ByteArray = ByteArray(21) { i ->
+        val m = ((i * 59) xor 0x6B) and 0xFF
+        (LSE_SHARD[i] xor m xor K2_MASK[i and 7]).toByte()
+    }
 
     /** Compiled-in revocation list (12-char lowercase hex license IDs). */
     private val REVOKED_LICENSE_IDS: Set<String> = emptySet()
@@ -60,7 +92,7 @@ object LicenseVerifier {
         keyStr: String,
         nowDay: Int = currentDay(),
         highWaterDay: Int = 0,
-        pubKey: ByteArray = LICENSE_PUBKEY,
+        pubKey: ByteArray? = null,
         revokedIds: Set<String> = REVOKED_LICENSE_IDS,
         requiredFlag: Int = FLAG_ANDROID
     ): LicenseResult {
@@ -111,13 +143,20 @@ object LicenseVerifier {
         }
 
         val sig = raw.copyOfRange(PAYLOAD_LEN, PAYLOAD_LEN + SIG_LEN)
-        val validSig = runCatching {
-            val signer = Ed25519Signer()
-            signer.init(false, Ed25519PublicKeyParameters(pubKey, 0))
-            signer.update(DOMAIN, 0, DOMAIN.size)
-            signer.update(raw, 0, PAYLOAD_LEN)
-            signer.verifySignature(sig)
-        }.getOrDefault(false)
+        val keyBytes = pubKey?.copyOf() ?: reconstructPubKey()
+        val domain = reconstructLicDomain()
+        val validSig = try {
+            runCatching {
+                val signer = Ed25519Signer()
+                signer.init(false, Ed25519PublicKeyParameters(keyBytes, 0))
+                signer.update(domain, 0, domain.size)
+                signer.update(raw, 0, PAYLOAD_LEN)
+                signer.verifySignature(sig)
+            }.getOrDefault(false)
+        } finally {
+            Arrays.fill(keyBytes, 0.toByte())
+            Arrays.fill(domain, 0.toByte())
+        }
 
         if (!validSig) {
             return LicenseResult.Invalid("Invalid license signature")
@@ -130,39 +169,70 @@ object LicenseVerifier {
             issuedDay = issuedDay,
             expiresDay = expiresDay
         )
-        return LicenseResult.Valid(payload, trimmed.uppercase())
+        return LicenseResult.Valid(payload, upper)
     }
 
     /**
      * Verifies an Ed25519-signed server lease token:
      * `LEASE1|<license_id>|<device_id>|<status>|<leased_until_unix>|<flags_hex>`
+     * returning the verified `flags` bitmask when valid and unexpired.
      */
+    fun verifyLeaseWithFlags(
+        leaseBody: String,
+        leaseSigHex: String,
+        expectedLicenseId: String,
+        expectedDeviceId: String,
+        nowEpochSecs: Long = System.currentTimeMillis() / 1000L,
+        pubKey: ByteArray? = null,
+        revokedIds: Set<String> = REVOKED_LICENSE_IDS
+    ): Int? {
+        val parts = leaseBody.split('|')
+        if (parts.size != 6 || parts[0] != "LEASE1") return null
+        val licId = parts[1].lowercase()
+        if (licId != expectedLicenseId.lowercase() || licId in revokedIds) return null
+        if (parts[2] != expectedDeviceId) return null
+        if (parts[3] != "active") return null
+        val leasedUntil = parts[4].toLongOrNull() ?: return null
+        if (nowEpochSecs >= leasedUntil) return null
+        val flagsHex = parts[5].trim().removePrefix("0x").removePrefix("0X")
+        if (flagsHex.isEmpty() || flagsHex.length > 8) return null
+        val leaseFlags = flagsHex.toIntOrNull(16) ?: return null
+        val sigBytes = runCatching { hexToBytes(leaseSigHex) }.getOrNull() ?: return null
+        if (sigBytes.size != SIG_LEN) return null
+
+        val keyBytes = pubKey?.copyOf() ?: reconstructPubKey()
+        val leaseDomain = reconstructLeaseDomain()
+        val ok = try {
+            runCatching {
+                val signer = Ed25519Signer()
+                signer.init(false, Ed25519PublicKeyParameters(keyBytes, 0))
+                signer.update(leaseDomain, 0, leaseDomain.size)
+                val bodyBytes = leaseBody.toByteArray(Charsets.UTF_8)
+                signer.update(bodyBytes, 0, bodyBytes.size)
+                signer.verifySignature(sigBytes)
+            }.getOrDefault(false)
+        } finally {
+            Arrays.fill(keyBytes, 0.toByte())
+            Arrays.fill(leaseDomain, 0.toByte())
+        }
+        return if (ok) leaseFlags else null
+    }
+
     fun verifyLease(
         leaseBody: String,
         leaseSigHex: String,
         expectedLicenseId: String,
         expectedDeviceId: String,
         nowEpochSecs: Long = System.currentTimeMillis() / 1000L,
-        pubKey: ByteArray = LICENSE_PUBKEY
-    ): Boolean {
-        val parts = leaseBody.split('|')
-        if (parts.size != 6 || parts[0] != "LEASE1") return false
-        if (parts[1] != expectedLicenseId) return false
-        if (parts[2] != expectedDeviceId) return false
-        if (parts[3] != "active") return false
-        val leasedUntil = parts[4].toLongOrNull() ?: return false
-        if (nowEpochSecs > leasedUntil) return false
-        val sigBytes = runCatching { hexToBytes(leaseSigHex) }.getOrNull() ?: return false
-        if (sigBytes.size != SIG_LEN) return false
-        return runCatching {
-            val signer = Ed25519Signer()
-            signer.init(false, Ed25519PublicKeyParameters(pubKey, 0))
-            signer.update(LEASE_DOMAIN, 0, LEASE_DOMAIN.size)
-            val bodyBytes = leaseBody.toByteArray(Charsets.UTF_8)
-            signer.update(bodyBytes, 0, bodyBytes.size)
-            signer.verifySignature(sigBytes)
-        }.getOrDefault(false)
-    }
+        pubKey: ByteArray? = null
+    ): Boolean = verifyLeaseWithFlags(
+        leaseBody = leaseBody,
+        leaseSigHex = leaseSigHex,
+        expectedLicenseId = expectedLicenseId,
+        expectedDeviceId = expectedDeviceId,
+        nowEpochSecs = nowEpochSecs,
+        pubKey = pubKey
+    ) != null
 
     internal fun crc16Ccitt(data: ByteArray, offset: Int, length: Int): Int {
         var crc = 0xFFFF
@@ -186,7 +256,7 @@ object LicenseVerifier {
         var bits = 0
         for (ch in input) {
             val c = ch.uppercaseChar()
-            if (c == '-' || c.isWhitespace()) continue
+            if (c == '-' || c.isWhitespace() || c == '=') continue
             val v = when (c) {
                 '0', 'O' -> 0
                 '1', 'I', 'L' -> 1

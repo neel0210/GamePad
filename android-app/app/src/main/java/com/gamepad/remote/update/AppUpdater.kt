@@ -52,12 +52,6 @@ class AppUpdater @Inject constructor(
         }.getOrDefault("0.91")
 
     suspend fun checkForUpdates() {
-        // Pro flavor: Google Play delivers updates; never self-update
-        // (also REQUEST_INSTALL_PACKAGES is removed from the pro manifest).
-        if (!selfUpdateEnabled(BuildConfig.IS_PRO)) {
-            _state.value = UpdateState.UpToDate("Updates are delivered by Google Play.")
-            return
-        }
         if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading) return
         _state.value = UpdateState.Checking
 
@@ -70,10 +64,6 @@ class AppUpdater @Inject constructor(
     }
 
     suspend fun downloadAndInstall(downloadUrl: String) {
-        if (!selfUpdateEnabled(BuildConfig.IS_PRO)) {
-            _state.value = UpdateState.Error("Self-update is disabled in GamePad Pro; use Google Play.")
-            return
-        }
         if (_state.value is UpdateState.Downloading) return
         val sigUrl = pendingSigUrls[downloadUrl]
         if (sigUrl.isNullOrBlank()) {
@@ -267,7 +257,7 @@ class AppUpdater @Inject constructor(
             }
 
             if (tag.isNotEmpty() && tag.removePrefix("v") == versionName &&
-                (remoteSha == null || remoteSha == localSha)
+                (remoteSha == null || remoteSha == localSha || localSha == "dev")
             ) {
                 return UpdateState.UpToDate("Up to date ($versionName)")
             }
@@ -280,9 +270,6 @@ class AppUpdater @Inject constructor(
     }
 
     companion object {
-        /** Self-update is a free-edition feature only; Pro updates via Play. */
-        internal fun selfUpdateEnabled(isPro: Boolean): Boolean = !isPro
-
         private const val RELEASES_API =
             "https://api.github.com/repos/neel0210/GamePad/releases?per_page=10"
 
@@ -324,9 +311,6 @@ class AppUpdater @Inject constructor(
                 if (!name.endsWith(".apk", ignoreCase = true)) continue
                 if (name.contains("unsigned", ignoreCase = true)) continue
                 if (name.contains("debug", ignoreCase = true)) continue
-                // The free self-updater must never offer the Pro APK
-                // (different applicationId; Play delivers Pro updates).
-                if (name.contains("-pro", ignoreCase = true)) continue
                 val sigUrl = assetMap["$name.sig"] ?: continue
                 return url to sigUrl
             }

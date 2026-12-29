@@ -4,7 +4,7 @@ cask "gamepad-host" do
 
   url "https://github.com/neel0210/GamePad/releases/latest/download/GamePadHost.dmg"
   name "GamePad Host"
-  desc "Encrypted Wi-Fi gamepad, keyboard, and mouse host for Android"
+  desc "Encrypted Wi-Fi & USB gamepad, keyboard, and mouse host for iOS, iPadOS, and Android"
   homepage "https://gamepad-remote.pages.dev/"
 
   depends_on macos: ">= :ventura"
@@ -14,5 +14,6 @@ cask "gamepad-host" do
   zap trash: [
     "~/Library/Preferences/com.gamepad.host.plist",
     "~/Library/Application Support/GamePadHost",
+    "~/Library/Application Support/GamePad",
   ]
 end

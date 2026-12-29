@@ -53,8 +53,6 @@ android {
             .trimEnd('/')
             .replace("\"", "\\\"")
         buildConfigField("String", "LICENSE_SERVER_URL", "\"$licenseServerUrl\"")
-        buildConfigField("boolean", "IS_PRO", "false")
-        buildConfigField("boolean", "SELF_UPDATE_ENABLED", "true")
     }
 
     signingConfigs {

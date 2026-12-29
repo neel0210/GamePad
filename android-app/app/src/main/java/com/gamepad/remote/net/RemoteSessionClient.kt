@@ -81,9 +81,6 @@ class RemoteSessionClient @Inject constructor(
     @Volatile
     var localAppVersion: String = "0.91"
 
-    @Volatile
-    var isProActive: Boolean = false
-
     /**
      * Supplies the current lease body and signature for ENTITLEMENT, or null
      * when there is none to present. Set by the ViewModel; read at session
@@ -466,8 +463,7 @@ class RemoteSessionClient @Inject constructor(
     fun sendVersionInfo() {
         val ver = localAppVersion.trim().take(24)
         if (ver.isEmpty()) return
-        val tag = if (isProActive) "pro" else "free"
-        val verBytes = "$ver|$tag".toByteArray(Charsets.UTF_8)
+        val verBytes = ver.toByteArray(Charsets.UTF_8)
         val nowUs = System.nanoTime() / 1000L
         val seq = txSeq.incrementAndGet()
         val raw = ByteBuffer.allocate(ProtocolConstants.HEADER_SIZE + verBytes.size)
@@ -476,10 +472,23 @@ class RemoteSessionClient @Inject constructor(
         enqueueProtected(raw.array(), Channel.CONTROL, ControlMsg.VERSION_INFO, seq, nowUs, highPriority = false)
     }
 
-    /** Presents the lease from [entitlementProvider], if any. */
+    /** Presents the lease from [entitlementProvider], or clears host entitlement when none is active. */
     fun sendCurrentEntitlement() {
-        val (lease, sig) = entitlementProvider?.invoke() ?: return
-        sendEntitlement(lease, sig)
+        val pair = entitlementProvider?.invoke()
+        if (pair != null) {
+            sendEntitlement(pair.first, pair.second)
+        } else {
+            clearEntitlement()
+        }
+    }
+
+    /** Sends an empty ENTITLEMENT control frame to revoke peer Pro status on the connected host. */
+    fun clearEntitlement() {
+        val nowUs = System.nanoTime() / 1000L
+        val seq = txSeq.incrementAndGet()
+        val raw = ByteBuffer.allocate(ProtocolConstants.HEADER_SIZE)
+        PacketHeader(Channel.CONTROL, ControlMsg.ENTITLEMENT, 0, seq, nowUs, 0).writeTo(raw)
+        enqueueProtected(raw.array(), Channel.CONTROL, ControlMsg.ENTITLEMENT, seq, nowUs, highPriority = false)
     }
 
     /**

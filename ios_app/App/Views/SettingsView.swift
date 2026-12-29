@@ -72,6 +72,12 @@ struct SettingsView: View {
             } message: {
                 Text("Pro features will be hidden until you activate a license again.")
             }
+            .onAppear {
+                consumePendingDeepLinkKey()
+            }
+            .onChange(of: appState.pendingDeepLinkKey) { _ in
+                consumePendingDeepLinkKey()
+            }
         }
         .tint(AppPalette.indigoBright)
     }
@@ -215,7 +221,7 @@ struct SettingsView: View {
                     }
                 }
 
-                if appState.isProUnlocked {
+                if appState.hasAccentThemes {
                     Divider().background(AppPalette.cardBorder)
 
                     HStack(spacing: 8) {
@@ -248,7 +254,7 @@ struct SettingsView: View {
 
     private var licenseCard: some View {
         SectionCard(padding: 16) {
-            if let lic = appState.licensePayload {
+            if appState.isProUnlocked, let lic = appState.licensePayload {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
                         Image(systemName: "checkmark.seal.fill")
@@ -489,6 +495,13 @@ struct SettingsView: View {
                 .tint(AppPalette.indigoBright)
         }
         .padding(.vertical, 6)
+    }
+
+    private func consumePendingDeepLinkKey() {
+        guard let pending = appState.pendingDeepLinkKey else { return }
+        licenseInput = pending
+        licenseError = nil
+        appState.pendingDeepLinkKey = nil
     }
 
     private func activate() {

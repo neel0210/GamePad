@@ -13,7 +13,6 @@ import com.gamepad.remote.diagnostics.DiagnosticsLog
 import com.gamepad.remote.diagnostics.UsbDiagnosticsReport
 import com.gamepad.remote.discovery.DiscoveredHost
 import com.gamepad.remote.discovery.HostDiscoveryManager
-import com.gamepad.remote.BuildConfig
 import com.gamepad.remote.discovery.ProbeResult
 import com.gamepad.remote.discovery.QrHostMatcher
 import com.gamepad.remote.discovery.QrPairingPayload
@@ -80,7 +79,6 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
@@ -105,8 +103,6 @@ class MainViewModel @Inject constructor(
     val connectionState: StateFlow<ConnectionState> = RemoteSessionService.state
 
     fun licenseServerUrl(): String = licenseStore.serverUrl
-
-    fun setLicenseServerUrl(url: String) = licenseStore.setServerUrl(url)
 
     fun activateLicense(rawKey: String, onResult: (LicenseResult) -> Unit = {}) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -133,8 +129,12 @@ class MainViewModel @Inject constructor(
 
     private fun sendEntitlementIfConnected() {
         if (connectionState.value != ConnectionState.CONNECTED) return
-        val (lease, sig) = licenseStore.currentLease() ?: return
-        sessionClient.sendEntitlement(lease, sig)
+        val pair = licenseStore.currentLease()
+        if (pair != null) {
+            sessionClient.sendEntitlement(pair.first, pair.second)
+        } else {
+            sessionClient.clearEntitlement()
+        }
     }
 
     fun deactivateLicense() {
@@ -148,8 +148,6 @@ class MainViewModel @Inject constructor(
 
     fun currentBuildSha(): String = appUpdater.currentBuildSha()
     fun currentVersionName(): String = appUpdater.currentVersionName()
-    /** True in the paid Pro flavor (separate applicationId, Play updates). */
-    val isPro: Boolean = BuildConfig.IS_PRO
     fun checkForUpdates() {
         viewModelScope.launch { appUpdater.checkForUpdates() }
     }
@@ -251,7 +249,6 @@ class MainViewModel @Inject constructor(
 
     init {
         sessionClient.localAppVersion = appUpdater.currentVersionName()
-        sessionClient.isProActive = licenseStore.state.value.isActivated
         // Method reference captures only the singleton store, so the client
         // can present the lease at session start without holding the ViewModel.
         sessionClient.entitlementProvider = licenseStore::currentLease
@@ -298,9 +295,8 @@ class MainViewModel @Inject constructor(
         // Free users stay connected as non-pro; Pro unlock adapts both phone & host).
         viewModelScope.launch {
             licenseState.collect { st ->
-                val active = st.isActivated
-                sessionClient.isProActive = active
-                if (!active && settings.value.remoteTheme.isAccent) {
+                val accentOk = st.isActivated && st.payload?.hasAccentThemesFlag == true
+                if (!accentOk && settings.value.remoteTheme.isAccent) {
                     settingsRepository.update { it.copy(remoteTheme = RemoteTheme.DEFAULT) }
                 }
                 if (connectionState.value == ConnectionState.CONNECTED) {
@@ -320,11 +316,6 @@ class MainViewModel @Inject constructor(
                         heartbeatAndSendEntitlement()
                     }
                 }
-                delay(5_000L)
-            }
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            while (isActive) {
                 delay(30_000L)
                 if (licenseStore.state.value.isActivated) {
                     heartbeatAndSendEntitlement()

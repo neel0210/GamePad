@@ -267,16 +267,7 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (notice.localIsOlder && viewModel.isPro) {
-                                // Pro updates come from Google Play, not the
-                                // free flavor's GitHub self-updater.
-                                Text(
-                                    text = "Update GamePad Pro in Google Play to match.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            } else if (notice.localIsOlder) {
+                            if (notice.localIsOlder) {
                                 val avail = updateState as? UpdateState.Available
                                 Button(
                                     onClick = {

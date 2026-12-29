@@ -337,6 +337,8 @@ pub fn probe_adb_usb_bridge(port: u16) -> UsbBridgeReport {
             other => {
                 let (status, message) = adb_state_message(&other, port);
                 note_failure(status, message);
+                // A working adb binary responded with definitive device status; no need to spawn fallback paths.
+                break;
             }
         }
     }

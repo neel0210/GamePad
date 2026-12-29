@@ -71,23 +71,14 @@ fun AboutScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    if (!viewModel.isPro) {
-                        OutlinedButton(onClick = { uriHandler.openUri(GAMEPAD_REPO_URL) }) {
-                            Text("GitHub: github.com/neel0210/GamePad", maxLines = 1)
-                        }
+                    OutlinedButton(onClick = { uriHandler.openUri(GAMEPAD_REPO_URL) }) {
+                        Text("GitHub: github.com/neel0210/GamePad", maxLines = 1)
                     }
                 }
             }
             SectionCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Updates", style = MaterialTheme.typography.titleSmall)
-                    if (viewModel.isPro) {
-                        Text(
-                            "Updates are delivered by Google Play.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                     when (val st = updateState) {
                         is UpdateState.Idle -> {
                             Text(
@@ -144,7 +135,7 @@ fun AboutScreen(
                             )
                         }
                     }
-                    if (!viewModel.isPro) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val busy = updateState is UpdateState.Checking || updateState is UpdateState.Downloading
                         OutlinedButton(
                             onClick = { viewModel.checkForUpdates() },

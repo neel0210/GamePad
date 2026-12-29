@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -18,9 +19,14 @@ public struct TrustedHostRecord: Codable, Equatable, Identifiable, Sendable {
 
 public enum KeychainStore {
     private static let service = "com.gamepad.remote.ios"
-    private static let licenseDefaultsKey = "com.gamepad.license.key.v1"
-    private static let leaseDefaultsKey = "com.gamepad.license.lease.v1"
+    private static let legacyLicenseDefaultsKey = "com.gamepad.license.key.v1"
+    private static let legacyLeaseDefaultsKey = "com.gamepad.license.lease.v1"
+    private static let sealedLicenseDefaultsKey = "com.gamepad.license.key.enc.v2"
+    private static let sealedLeaseDefaultsKey = "com.gamepad.license.lease.enc.v2"
     private static let highWaterDayKey = "com.gamepad.license.high_water_day.v1"
+    private static let highWaterUnixKey = "com.gamepad.license.high_water_unix.v1"
+    private static let envelopeMagic = Data("GPENC2".utf8)
+    private static let envelopeAad = Data("gamepad-ios-lic-v2".utf8)
 
     public static func load(account: String) -> Data? {
         let query: [String: Any] = [
@@ -105,9 +111,9 @@ public enum KeychainStore {
         saveTrustedHosts(hosts)
     }
 
-    // MARK: - Durable License Persistence (survives app updates & re-signing)
+    // MARK: - Encrypted License & High-Water Persistence
 
-    private static func defaultLicenseFileURL() -> URL? {
+    private static func legacyLicenseFileURL() -> URL? {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             return nil
         }
@@ -115,99 +121,169 @@ public enum KeychainStore {
             .appendingPathComponent("license.key")
     }
 
-    private static func readLicenseFile(at url: URL?) -> String? {
-        guard let url,
-              let text = try? String(contentsOf: url, encoding: .utf8) else {
+    private static func fallbackKey() -> SymmetricKey {
+        let bundleId = Bundle.main.bundleIdentifier ?? "com.gamepad.remote.ios"
+        let ikm = SymmetricKey(data: Data((bundleId + "|gp-ios-vault-v2").utf8))
+        return HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: ikm,
+            salt: Data([0x71, 0x3a, 0x9c, 0xe4, 0x15, 0xb8, 0x4d, 0x22]),
+            info: envelopeAad,
+            outputByteCount: 32
+        )
+    }
+
+    private static func sealText(_ text: String) -> Data? {
+        guard let box = try? ChaChaPoly.seal(Data(text.utf8), using: fallbackKey(), authenticating: envelopeAad) else {
             return nil
         }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var out = Data(capacity: envelopeMagic.count + box.combined.count)
+        out.append(envelopeMagic)
+        out.append(box.combined)
+        return out
+    }
+
+    private static func openOrMigrateData(_ data: Data) -> String? {
+        if data.count > envelopeMagic.count, data.prefix(envelopeMagic.count) == envelopeMagic {
+            let combined = data.dropFirst(envelopeMagic.count)
+            guard let box = try? ChaChaPoly.SealedBox(combined: combined),
+                  let pt = try? ChaChaPoly.open(box, using: fallbackKey(), authenticating: envelopeAad),
+                  let str = String(data: pt, encoding: .utf8) else {
+                return nil
+            }
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        guard let legacy = String(data: data, encoding: .utf8) else { return nil }
+        let trimmed = legacy.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private static func writeLicenseFile(_ key: String?, at url: URL?) {
-        guard let url else { return }
-        let fm = FileManager.default
-        if let key {
-            let dir = url.deletingLastPathComponent()
-            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            try? key.write(to: url, atomically: true, encoding: .utf8)
-        } else {
-            try? fm.removeItem(at: url)
+    private static func purgePlaintextMirrors(defaults: UserDefaults, fileURL: URL?) {
+        defaults.removeObject(forKey: legacyLicenseDefaultsKey)
+        defaults.removeObject(forKey: legacyLeaseDefaultsKey)
+        if let url = fileURL ?? legacyLicenseFileURL() {
+            try? FileManager.default.removeItem(at: url)
         }
     }
 
-    public static func licenseHighWaterDay(defaults: UserDefaults = .standard) -> Int {
-        max(0, defaults.integer(forKey: highWaterDayKey))
+    public static func licenseHighWaterDay(
+        defaults: UserDefaults = .standard,
+        useKeychain: Bool = true
+    ) -> Int {
+        let defVal = max(0, defaults.integer(forKey: highWaterDayKey))
+        guard useKeychain,
+              let data = load(account: "license_hw_day"),
+              let str = String(data: data, encoding: .utf8),
+              let kcVal = Int(str) else {
+            return defVal
+        }
+        return max(defVal, kcVal)
     }
 
-    public static func recordLicenseHighWaterDay(_ day: Int, defaults: UserDefaults = .standard) {
-        let current = licenseHighWaterDay(defaults: defaults)
-        if day > current {
-            defaults.set(day, forKey: highWaterDayKey)
+    public static func recordLicenseHighWaterDay(
+        _ day: Int,
+        defaults: UserDefaults = .standard,
+        useKeychain: Bool = true
+    ) {
+        let next = max(day, licenseHighWaterDay(defaults: defaults, useKeychain: useKeychain))
+        defaults.set(next, forKey: highWaterDayKey)
+        if useKeychain, let data = String(next).data(using: .utf8) {
+            save(account: "license_hw_day", data: data)
         }
     }
 
-    /// Loads the stored license key across Keychain, Application Support, and UserDefaults.
-    /// Self-heals missing mirrors so an activated license is retained across app updates.
+    public static func licenseHighWaterUnix(
+        defaults: UserDefaults = .standard,
+        useKeychain: Bool = true
+    ) -> Int64 {
+        let defVal = Int64(max(0, defaults.integer(forKey: highWaterUnixKey)))
+        guard useKeychain,
+              let data = load(account: "license_hw_unix"),
+              let str = String(data: data, encoding: .utf8),
+              let kcVal = Int64(str) else {
+            return defVal
+        }
+        return max(defVal, kcVal)
+    }
+
+    public static func recordLicenseHighWaterUnix(
+        _ unixSecs: Int64,
+        defaults: UserDefaults = .standard,
+        useKeychain: Bool = true
+    ) {
+        let next = max(unixSecs, licenseHighWaterUnix(defaults: defaults, useKeychain: useKeychain))
+        defaults.set(Int(clamping: next), forKey: highWaterUnixKey)
+        if useKeychain, let data = String(next).data(using: .utf8) {
+            save(account: "license_hw_unix", data: data)
+        }
+    }
+
+    /// Loads the stored license key from iOS Keychain (`useKeychain == true`), migrating
+    /// and scrubbing any legacy plaintext file or UserDefaults copy on sight.
     public static func loadLicenseKey(
         defaults: UserDefaults = .standard,
         fileURL: URL? = nil,
         useKeychain: Bool = true
     ) -> String? {
-        let resolvedURL = fileURL ?? defaultLicenseFileURL()
-        let keychainKey = useKeychain
-            ? load(account: "license_key").flatMap { String(data: $0, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            : nil
-        let fileKey = readLicenseFile(at: resolvedURL)
-        let defaultsKey = defaults.string(forKey: licenseDefaultsKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedURL = fileURL ?? legacyLicenseFileURL()
 
-        let candidates = [keychainKey, fileKey, defaultsKey].compactMap { key -> String? in
-            guard let key, !key.isEmpty else { return nil }
-            return key
+        if useKeychain {
+            if let kcData = load(account: "license_key"),
+               let kcStr = String(data: kcData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !kcStr.isEmpty {
+                purgePlaintextMirrors(defaults: defaults, fileURL: resolvedURL)
+                defaults.removeObject(forKey: sealedLicenseDefaultsKey)
+                return kcStr
+            }
+            // One-time migration from legacy file / defaults into Keychain, then scrub.
+            let legacyFile = resolvedURL.flatMap { try? Data(contentsOf: $0) }.flatMap(openOrMigrateData)
+            let legacyDef = defaults.string(forKey: legacyLicenseDefaultsKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sealedDef = defaults.data(forKey: sealedLicenseDefaultsKey).flatMap(openOrMigrateData)
+            let migrated = [legacyFile, sealedDef, legacyDef].compactMap { s -> String? in
+                guard let s, !s.isEmpty else { return nil }
+                return s
+            }.first
+            if let migrated, let data = migrated.data(using: .utf8) {
+                save(account: "license_key", data: data)
+            }
+            purgePlaintextMirrors(defaults: defaults, fileURL: resolvedURL)
+            defaults.removeObject(forKey: sealedLicenseDefaultsKey)
+            return migrated
         }
-        return candidates.first
+
+        // Non-Keychain unit-test mode: encrypted file + encrypted UserDefaults only.
+        let fileCandidate = resolvedURL.flatMap { try? Data(contentsOf: $0) }.flatMap(openOrMigrateData)
+        let sealedDef = defaults.data(forKey: sealedLicenseDefaultsKey).flatMap(openOrMigrateData)
+        let legacyDef = defaults.string(forKey: legacyLicenseDefaultsKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        defaults.removeObject(forKey: legacyLicenseDefaultsKey)
+        return [fileCandidate, sealedDef, legacyDef].compactMap { s -> String? in
+            guard let s, !s.isEmpty else { return nil }
+            return s
+        }.first
     }
 
-    /// Loads and cryptographically verifies the stored license across all persistence layers,
-    /// automatically repairing any layer cleared or invalidated during an app update.
     public static func loadVerifiedLicense(
         nowDay: Int = LicenseVerifier.currentDay(),
-        pubKeyHex: String = LicenseVerifier.licensePubKeyHex,
+        pubKeyHex: String? = nil,
         defaults: UserDefaults = .standard,
         fileURL: URL? = nil,
         useKeychain: Bool = true
     ) -> (payload: LicensePayload, rawKey: String)? {
-        let resolvedURL = fileURL ?? defaultLicenseFileURL()
-        recordLicenseHighWaterDay(nowDay, defaults: defaults)
-        let highWater = licenseHighWaterDay(defaults: defaults)
+        let resolvedURL = fileURL ?? legacyLicenseFileURL()
+        recordLicenseHighWaterDay(nowDay, defaults: defaults, useKeychain: useKeychain)
+        let highWater = licenseHighWaterDay(defaults: defaults, useKeychain: useKeychain)
 
-        var candidates: [String] = []
-        if useKeychain,
-           let data = load(account: "license_key"),
-           let str = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !str.isEmpty {
-            candidates.append(str)
+        guard let candidate = loadLicenseKey(defaults: defaults, fileURL: resolvedURL, useKeychain: useKeychain) else {
+            return nil
         }
-        if let fileKey = readLicenseFile(at: resolvedURL), !candidates.contains(fileKey) {
-            candidates.append(fileKey)
-        }
-        if let defKey = defaults.string(forKey: licenseDefaultsKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !defKey.isEmpty,
-           !candidates.contains(defKey) {
-            candidates.append(defKey)
-        }
-
-        for candidate in candidates {
-            if case let .valid(payload, normalized) = LicenseVerifier.verify(
-                keyStr: candidate,
-                nowDay: nowDay,
-                highWaterDay: highWater,
-                pubKeyHex: pubKeyHex
-            ) {
-                // Self-heal all persistence mirrors so future updates retain activation.
-                saveLicenseKey(normalized, defaults: defaults, fileURL: resolvedURL, useKeychain: useKeychain)
-                return (payload, normalized)
-            }
+        if case let .valid(payload, normalized) = LicenseVerifier.verify(
+            keyStr: candidate,
+            nowDay: nowDay,
+            highWaterDay: highWater,
+            pubKeyHex: pubKeyHex
+        ) {
+            saveLicenseKey(normalized, defaults: defaults, fileURL: resolvedURL, useKeychain: useKeychain)
+            return (payload, normalized)
         }
         return nil
     }
@@ -218,29 +294,35 @@ public enum KeychainStore {
         fileURL: URL? = nil,
         useKeychain: Bool = true
     ) {
-        let resolvedURL = fileURL ?? defaultLicenseFileURL()
+        let resolvedURL = fileURL ?? legacyLicenseFileURL()
         if let key {
             let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-            if useKeychain, let data = trimmed.data(using: .utf8) {
-                save(account: "license_key", data: data)
+            if useKeychain {
+                if let data = trimmed.data(using: .utf8) {
+                    save(account: "license_key", data: data)
+                }
+                purgePlaintextMirrors(defaults: defaults, fileURL: resolvedURL)
+                defaults.removeObject(forKey: sealedLicenseDefaultsKey)
+            } else if let sealed = sealText(trimmed) {
+                if let url = resolvedURL {
+                    let dir = url.deletingLastPathComponent()
+                    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    try? sealed.write(to: url, options: .atomic)
+                }
+                defaults.set(sealed, forKey: sealedLicenseDefaultsKey)
+                defaults.removeObject(forKey: legacyLicenseDefaultsKey)
             }
-            writeLicenseFile(trimmed, at: resolvedURL)
-            defaults.set(trimmed, forKey: licenseDefaultsKey)
         } else {
             if useKeychain {
                 delete(account: "license_key")
             }
-            writeLicenseFile(nil, at: resolvedURL)
-            defaults.removeObject(forKey: licenseDefaultsKey)
+            purgePlaintextMirrors(defaults: defaults, fileURL: resolvedURL)
+            defaults.removeObject(forKey: sealedLicenseDefaultsKey)
         }
     }
 
-    // MARK: - Server lease storage
+    // MARK: - Server Lease Storage (Keychain-only in production)
 
-    /// Stores the signed lease (`body + "\n" + sigHex`) in Keychain with
-    /// a UserDefaults mirror, matching the license key layers. Passing
-    /// nil clears both. Callers verify the lease before storing and
-    /// again before presenting it; storage itself does no checking.
     public static func saveLicenseLease(
         _ lease: SignedLease?,
         defaults: UserDefaults = .standard,
@@ -248,15 +330,22 @@ public enum KeychainStore {
     ) {
         if let lease {
             let stored = lease.body + "\n" + lease.sigHex
-            if useKeychain, let data = stored.data(using: .utf8) {
-                save(account: "license_lease", data: data)
+            if useKeychain {
+                if let data = stored.data(using: .utf8) {
+                    save(account: "license_lease", data: data)
+                }
+                defaults.removeObject(forKey: legacyLeaseDefaultsKey)
+                defaults.removeObject(forKey: sealedLeaseDefaultsKey)
+            } else if let sealed = sealText(stored) {
+                defaults.set(sealed, forKey: sealedLeaseDefaultsKey)
+                defaults.removeObject(forKey: legacyLeaseDefaultsKey)
             }
-            defaults.set(stored, forKey: leaseDefaultsKey)
         } else {
             if useKeychain {
                 delete(account: "license_lease")
             }
-            defaults.removeObject(forKey: leaseDefaultsKey)
+            defaults.removeObject(forKey: legacyLeaseDefaultsKey)
+            defaults.removeObject(forKey: sealedLeaseDefaultsKey)
         }
     }
 
@@ -264,19 +353,28 @@ public enum KeychainStore {
         defaults: UserDefaults = .standard,
         useKeychain: Bool = true
     ) -> SignedLease? {
-        let candidates: [String?] = [
-            useKeychain
-                ? load(account: "license_lease").flatMap { String(data: $0, encoding: .utf8) }
-                : nil,
-            defaults.string(forKey: leaseDefaultsKey)
-        ]
-        for candidate in candidates {
-            guard let candidate else { continue }
-            let parts = candidate.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-            if parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty {
-                return SignedLease(body: parts[0], sigHex: parts[1])
+        var rawCandidate: String?
+        if useKeychain {
+            if let kcData = load(account: "license_lease"),
+               let kcStr = String(data: kcData, encoding: .utf8) {
+                rawCandidate = kcStr
+            } else if let legacy = defaults.string(forKey: legacyLeaseDefaultsKey) {
+                rawCandidate = legacy
+                if let data = legacy.data(using: .utf8) {
+                    save(account: "license_lease", data: data)
+                }
             }
+            defaults.removeObject(forKey: legacyLeaseDefaultsKey)
+            defaults.removeObject(forKey: sealedLeaseDefaultsKey)
+        } else {
+            rawCandidate = defaults.data(forKey: sealedLeaseDefaultsKey).flatMap(openOrMigrateData)
+                ?? defaults.string(forKey: legacyLeaseDefaultsKey)
+            defaults.removeObject(forKey: legacyLeaseDefaultsKey)
         }
-        return nil
+
+        guard let rawCandidate else { return nil }
+        let parts = rawCandidate.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+        return SignedLease(body: parts[0], sigHex: parts[1])
     }
 }

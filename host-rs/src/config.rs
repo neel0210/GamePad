@@ -266,6 +266,16 @@ impl HostConfig {
 }
 
 #[cfg(target_os = "macos")]
+pub(crate) fn mac_keychain_load(service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
+    mac_keychain::load_named(service, account)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn mac_keychain_save(service: &str, account: &str, data: &[u8]) -> Result<(), String> {
+    mac_keychain::save_named(service, account, data)
+}
+
+#[cfg(target_os = "macos")]
 mod mac_keychain {
     use std::ffi::c_void;
     use std::ptr;
@@ -334,9 +344,13 @@ mod mac_keychain {
     }
 
     pub fn load_blob() -> Result<Option<Vec<u8>>, String> {
+        load_named(SERVICE, ACCOUNT)
+    }
+
+    pub fn load_named(service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
         unsafe {
-            let svc = cf_str(SERVICE);
-            let acc = cf_str(ACCOUNT);
+            let svc = cf_str(service);
+            let acc = cf_str(account);
             let keys = [
                 kSecClass,
                 kSecAttrService,
@@ -383,9 +397,13 @@ mod mac_keychain {
     }
 
     pub fn save_blob(data: &[u8]) -> Result<(), String> {
+        save_named(SERVICE, ACCOUNT, data)
+    }
+
+    pub fn save_named(service: &str, account: &str, data: &[u8]) -> Result<(), String> {
         unsafe {
-            let svc = cf_str(SERVICE);
-            let acc = cf_str(ACCOUNT);
+            let svc = cf_str(service);
+            let acc = cf_str(account);
             let cf_data = CFDataCreate(kCFAllocatorDefault, data.as_ptr(), data.len() as isize);
             let q_keys = [kSecClass, kSecAttrService, kSecAttrAccount];
             let q_vals = [kSecClassGenericPassword, svc, acc];
@@ -447,6 +465,16 @@ mod mac_keychain {
             Ok(())
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn mac_keychain_load(service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
+    mac_keychain::load_named(service, account)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn mac_keychain_save(service: &str, account: &str, data: &[u8]) -> Result<(), String> {
+    mac_keychain::save_named(service, account, data)
 }
 
 #[cfg(target_os = "windows")]

@@ -1,26 +1,49 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # ==============================================================================
-# GamePad iOS / iPadOS Builder & Helper Script
+# GamePad iOS / iPadOS / macOS Builder & Helper Script
 #
 # Usage:
 #   ./ios.sh            # Run core tests, generate Xcode project, build Simulator
-#   ./ios.sh --test     # Run GamePadCore Swift unit tests only
+#   ./ios.sh --test     # Run GamePadCore + GamePadHost Swift unit tests only
 #   ./ios.sh --sim      # Generate Xcode project & build for iOS Simulator
 #   ./ios.sh --device   # Generate Xcode project & build for physical iPhone/iPad
 #   ./ios.sh --ipa      # Build unsigned .ipa into ios_app/dist/GamePad.ipa
 #   ./ios.sh --mac      # Generate Xcode project & build macOS GamePadHost.app
 #   ./ios.sh --mac-dmg  # Build universal macOS GamePadHost.app + .dmg
+#   ./ios.sh --install  # Seamlessly install on Mac + all connected iPhones/iPads
 #   ./ios.sh --open     # Generate Xcode project & open in Xcode
 #   ./ios.sh --clean    # Remove generated Xcode project & build artifacts
 # ==============================================================================
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "${ROOT_DIR}/.env.local" ]]; then
+    set -a
+    # shellcheck disable=SC1091
+    source "${ROOT_DIR}/.env.local"
+    set +a
+fi
+
 IOS_DIR="${ROOT_DIR}/ios_app"
 PROJECT="${IOS_DIR}/GamePadIOS.xcodeproj"
-SCHEME="GamePadIOS"
+SCHEME="GamePad"
 DERIVED="${IOS_DIR}/DerivedData"
 DIST_DIR="${IOS_DIR}/dist"
+
+BUILD_SHA="${GAMEPAD_BUILD_SHA:-${GITHUB_SHA:-$(git -C "${ROOT_DIR}" rev-parse --short=7 HEAD 2>/dev/null || echo dev)}}"
+BUILD_SHA="${BUILD_SHA:0:7}"
+APP_VERSION="${GAMEPAD_VERSION_NAME:-0.91}"
+APP_VERSION="${APP_VERSION#v}"
+BUILD_NUMBER="${GAMEPAD_BUILD_NUMBER:-$(echo "$APP_VERSION" | awk -F. '{printf "%d", ($1*100)+$2}')}"
+[[ "$BUILD_NUMBER" -gt 0 ]] 2>/dev/null || BUILD_NUMBER="91"
+LICENSE_URL="${GAMEPAD_LICENSE_URL:-}"
+
+COMMON_XCODE_VARS=(
+    "MARKETING_VERSION=${APP_VERSION}"
+    "CURRENT_PROJECT_VERSION=${BUILD_NUMBER}"
+    "GAMEPAD_BUILD_SHA=${BUILD_SHA}"
+    "GAMEPAD_LICENSE_URL=${LICENSE_URL}"
+)
 
 BOLD='\033[1m'
 CYAN='\033[0;36m'
@@ -41,9 +64,9 @@ require_cmd() {
 }
 
 run_tests() {
-    log "Running GamePadCore unit tests..."
+    log "Running Swift unit tests (GamePadCore + GamePadHost)..."
     (cd "${IOS_DIR}" && swift test)
-    ok "GamePadCore tests passed."
+    ok "Swift unit tests passed."
 }
 
 generate_project() {
@@ -55,7 +78,7 @@ generate_project() {
 
 build_sim() {
     require_cmd xcodebuild
-    log "Building ${SCHEME} for iOS/iPadOS Simulator..."
+    log "Building ${SCHEME} for iOS/iPadOS Simulator (v${APP_VERSION} · ${BUILD_SHA})..."
     xcodebuild \
         -project "${PROJECT}" \
         -scheme "${SCHEME}" \
@@ -63,13 +86,14 @@ build_sim() {
         -destination 'generic/platform=iOS Simulator' \
         -derivedDataPath "${DERIVED}" \
         CODE_SIGNING_ALLOWED=NO \
+        "${COMMON_XCODE_VARS[@]}" \
         build
     ok "Simulator build succeeded."
 }
 
 build_device() {
     require_cmd xcodebuild
-    log "Building ${SCHEME} for physical iPhone/iPad (Release)..."
+    log "Building ${SCHEME} for physical iPhone/iPad (Release · v${APP_VERSION})..."
     xcodebuild \
         -project "${PROJECT}" \
         -scheme "${SCHEME}" \
@@ -77,13 +101,14 @@ build_device() {
         -sdk iphoneos \
         -destination 'generic/platform=iOS' \
         -derivedDataPath "${DERIVED}" \
+        "${COMMON_XCODE_VARS[@]}" \
         build
     ok "Device build succeeded."
 }
 
 build_ipa() {
     require_cmd xcodebuild
-    log "Building unsigned .ipa for sideloading (AltStore / Sideloadly)..."
+    log "Building unsigned .ipa for sideloading (AltStore / Sideloadly · v${APP_VERSION})..."
     xcodebuild \
         -project "${PROJECT}" \
         -scheme "${SCHEME}" \
@@ -94,16 +119,18 @@ build_ipa() {
         CODE_SIGNING_ALLOWED=NO \
         CODE_SIGNING_REQUIRED=NO \
         CODE_SIGN_IDENTITY="" \
+        "${COMMON_XCODE_VARS[@]}" \
         build
 
     local app_path="${DERIVED}/Build/Products/Release-iphoneos/GamePad.app"
     [ -d "${app_path}" ] || fail "Built app not found at ${app_path}"
 
-    rm -rf "${DIST_DIR}"
+    mkdir -p "${DIST_DIR}"
+    rm -rf "${DIST_DIR}/Payload" "${DIST_DIR}/GamePad.ipa" "${DIST_DIR}/GamePad-iOS.ipa"
     mkdir -p "${DIST_DIR}/Payload"
-    cp -R "${app_path}" "${DIST_DIR}/Payload/"
-    (cd "${DIST_DIR}" && zip -qr "GamePad.ipa" "Payload" && rm -rf "Payload")
-    ok "Created ${DIST_DIR}/GamePad.ipa"
+    ditto "${app_path}" "${DIST_DIR}/Payload/GamePad.app"
+    (cd "${DIST_DIR}" && zip -qr "GamePad.ipa" "Payload" && cp -f "GamePad.ipa" "GamePad-iOS.ipa" && rm -rf "Payload")
+    ok "Created ${DIST_DIR}/GamePad.ipa (${DIST_DIR}/GamePad-iOS.ipa)"
 }
 
 clean() {
@@ -113,11 +140,11 @@ clean() {
 }
 
 usage() {
-    sed -n '4,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '4,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 echo ""
-echo -e "${CYAN}${BOLD}━━━ GamePad iOS / iPadOS Builder ━━━${RESET}"
+echo -e "${CYAN}${BOLD}━━━ GamePad Apple Builder ━━━${RESET}"
 echo ""
 
 MODE="${1:-all}"
@@ -150,22 +177,30 @@ case "${MODE}" in
     --mac)
         require_macos
         generate_project
-        log "Building GamePadHost for macOS..."
+        log "Building GamePadHost for macOS (v${APP_VERSION} · ${BUILD_SHA})..."
         xcodebuild \
             -project "${PROJECT}" \
-            -scheme "GamePadHost" \
+            -scheme "${SCHEME}" \
             -sdk macosx \
             -destination 'platform=macOS' \
             -derivedDataPath "${DERIVED}" \
             CODE_SIGNING_ALLOWED=NO \
+            "${COMMON_XCODE_VARS[@]}" \
             build
         ok "macOS GamePadHost build succeeded."
         ;;
     --mac-dmg)
         require_macos
         log "Building universal macOS GamePadHost.app & .dmg..."
-        "${IOS_DIR}/scripts/build_dmg.sh" --dmg
-        ok "macOS DMG build succeeded."
+        GAMEPAD_VERSION_NAME="${APP_VERSION}" GAMEPAD_BUILD_SHA="${BUILD_SHA}" GAMEPAD_LICENSE_URL="${LICENSE_URL}" \
+            "${IOS_DIR}/scripts/build_dmg.sh" --all
+        ok "macOS DMG & ZIP build succeeded."
+        ;;
+    --install)
+        require_macos
+        shift || true
+        GAMEPAD_VERSION_NAME="${APP_VERSION}" GAMEPAD_BUILD_SHA="${BUILD_SHA}" GAMEPAD_LICENSE_URL="${LICENSE_URL}" \
+            "${IOS_DIR}/scripts/install.sh" all "$@"
         ;;
     --open)
         require_macos

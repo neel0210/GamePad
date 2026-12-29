@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -20,6 +21,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.security.KeyStore
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -37,8 +39,20 @@ data class LicenseState(
 )
 
 data class ParsedActivationInput(
-    val key: String,
-    val serverUrl: String? = null
+    val key: String
+)
+
+private data class VaultRecord(
+    val key: String? = null,
+    val leaseBody: String? = null,
+    val leaseSig: String? = null,
+    val plan: String = "pro",
+    val leaseTtlSecs: Long = 1800L,
+    val copiesUsed: Int = 1,
+    val maxCopies: Int = 3,
+    val userLabel: String? = null,
+    val highWaterDay: Int = 0,
+    val highWaterUnix: Long = 0L
 )
 
 private sealed class ServerCallResult {
@@ -47,27 +61,34 @@ private sealed class ServerCallResult {
 }
 
 /**
- * Hardware-backed encrypted storage + Admin-Server-controlled Ed25519 lease
- * manager for GamePad Pro.
+ * Hardware-backed Android Keystore AES-256-GCM vault + pinned HTTPS Ed25519
+ * lease manager for GamePad Pro.
  *
- * - Supports `gpp://activate?server=<url>&key=<GPP1-...>` URI parsing.
- * - Real-time SSE revoke stream (`/api/v1/stream`) + periodic heartbeat.
- * - Instant wipe & lockout when owner revokes/suspends/kicks/bans on PC Admin Panel.
+ * - Entire license + signed lease + high-water rollback counters are sealed
+ *   inside a single AES-256-GCM ciphertext blob bound to [deviceAad].
+ * - Server endpoint is strictly pinned to build-time [DEFAULT_SERVER_URL]
+ *   (HTTPS required; `server=` query parameters in `gpp://activate` are ignored).
+ * - Monotonic uptime + persisted `highWaterUnix` prevents clock rollback.
  */
 class LicenseStore(private val context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    private val bootWallUnix: Long = System.currentTimeMillis() / 1000L
+    private val bootElapsedMs: Long = SystemClock.elapsedRealtime()
+    private val highWaterUnix = AtomicLong(0L)
+
+    val serverUrl: String
+        get() = pinnedServerUrl()
+
     private val _state = MutableStateFlow(loadAndVerifyLocal())
     val state: StateFlow<LicenseState> = _state.asStateFlow()
 
-    val serverUrl: String
-        get() = prefs.getString(KEY_SERVER_URL, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER_URL
-
-    fun setServerUrl(url: String) {
-        val clean = url.trim().trimEnd('/')
-        if (clean.isNotEmpty()) {
-            prefs.edit().putString(KEY_SERVER_URL, clean).apply()
-        }
+    private fun effectiveNowEpochSecs(): Long {
+        val wall = System.currentTimeMillis() / 1000L
+        val monoDelta = ((SystemClock.elapsedRealtime() - bootElapsedMs).coerceAtLeast(0L)) / 1000L
+        val mono = bootWallUnix + monoDelta
+        val candidate = maxOf(wall, mono)
+        return highWaterUnix.updateAndGet { prev -> maxOf(prev, candidate) }
     }
 
     @SuppressLint("HardwareIds")
@@ -82,30 +103,107 @@ class LicenseStore(private val context: Context) {
         return id
     }
 
-    private fun deviceAad(): ByteArray = "gamepad-pro-lic:${deviceId()}".toByteArray(Charsets.UTF_8)
+    private fun deviceAad(): ByteArray = "gp-vault-v2:${deviceId()}".toByteArray(Charsets.UTF_8)
+
+    private fun readVault(): VaultRecord {
+        val encV2 = prefs.getString(KEY_VAULT_ENC, null)
+        if (!encV2.isNullOrBlank()) {
+            val jsonStr = decryptWithKeystore(encV2)
+            val obj = JSONObject(jsonStr)
+            val rec = VaultRecord(
+                key = obj.optString("k", "").takeIf { it.isNotBlank() },
+                leaseBody = obj.optString("lb", "").takeIf { it.isNotBlank() },
+                leaseSig = obj.optString("ls", "").takeIf { it.isNotBlank() },
+                plan = obj.optString("p", "pro").ifBlank { "pro" },
+                leaseTtlSecs = obj.optLong("ttl", 1800L),
+                copiesUsed = obj.optInt("cu", 1),
+                maxCopies = obj.optInt("mc", 3),
+                userLabel = obj.optString("ul", "").takeIf { it.isNotBlank() },
+                highWaterDay = obj.optInt("hwd", 0),
+                highWaterUnix = obj.optLong("hwu", 0L)
+            )
+            if (rec.highWaterUnix > 0L) {
+                highWaterUnix.updateAndGet { prev -> maxOf(prev, rec.highWaterUnix) }
+            }
+            return rec
+        }
+
+        // One-time migration from pre-v2 prefs -> encrypted v2 vault + scrub plaintext keys
+        val legacyEncKey = prefs.getString(LEGACY_KEY_LICENSE_ENC, null)
+        if (!legacyEncKey.isNullOrBlank()) {
+            val rawKey = runCatching { decryptWithKeystore(legacyEncKey) }.getOrNull()
+            val migrated = VaultRecord(
+                key = rawKey,
+                leaseBody = prefs.getString(LEGACY_KEY_LEASE_BODY, null),
+                leaseSig = prefs.getString(LEGACY_KEY_LEASE_SIG, null),
+                plan = prefs.getString(LEGACY_KEY_PLAN, "pro") ?: "pro",
+                leaseTtlSecs = prefs.getLong(LEGACY_KEY_LEASE_TTL, 1800L),
+                copiesUsed = prefs.getInt(LEGACY_KEY_COPIES_USED, 1),
+                maxCopies = prefs.getInt(LEGACY_KEY_MAX_COPIES, 3),
+                highWaterDay = prefs.getInt(LEGACY_KEY_HIGH_WATER_DAY, 0),
+                highWaterUnix = 0L
+            )
+            runCatching { writeVault(migrated) }
+            scrubLegacyPlaintextPrefs()
+            return migrated
+        }
+        scrubLegacyPlaintextPrefs()
+        return VaultRecord()
+    }
+
+    private fun scrubLegacyPlaintextPrefs() {
+        prefs.edit()
+            .remove(LEGACY_KEY_LICENSE_ENC)
+            .remove(LEGACY_KEY_LEASE_BODY)
+            .remove(LEGACY_KEY_LEASE_SIG)
+            .remove(LEGACY_KEY_PLAN)
+            .remove(LEGACY_KEY_LEASE_TTL)
+            .remove(LEGACY_KEY_COPIES_USED)
+            .remove(LEGACY_KEY_MAX_COPIES)
+            .remove(LEGACY_KEY_HIGH_WATER_DAY)
+            .remove(LEGACY_KEY_SERVER_URL)
+            .apply()
+    }
+
+    private fun writeVault(rec: VaultRecord) {
+        val obj = JSONObject().apply {
+            rec.key?.let { put("k", it) }
+            rec.leaseBody?.let { put("lb", it) }
+            rec.leaseSig?.let { put("ls", it) }
+            put("p", rec.plan)
+            put("ttl", rec.leaseTtlSecs)
+            put("cu", rec.copiesUsed)
+            put("mc", rec.maxCopies)
+            rec.userLabel?.let { put("ul", it) }
+            put("hwd", rec.highWaterDay)
+            put("hwu", rec.highWaterUnix)
+        }
+        val sealed = encryptWithKeystore(obj.toString())
+        prefs.edit().putString(KEY_VAULT_ENC, sealed).apply()
+    }
 
     @Synchronized
     fun activate(rawInput: String): LicenseResult {
         val parsed = parseActivationInput(rawInput)
-        if (!parsed.serverUrl.isNullOrBlank()) {
-            setServerUrl(parsed.serverUrl)
-        }
         val rawKey = parsed.key
-        val nowDay = LicenseVerifier.currentDay()
-        val highWater = prefs.getInt(KEY_HIGH_WATER_DAY, 0)
+        val vault = runCatching { readVault() }.getOrDefault(VaultRecord())
+        val nowUnix = effectiveNowEpochSecs()
+        val nowDay = LicenseVerifier.currentDay(nowUnix)
+        val highWater = maxOf(vault.highWaterDay, nowDay)
         val localRes = LicenseVerifier.verify(rawKey, nowDay = nowDay, highWaterDay = highWater)
         if (localRes is LicenseResult.Invalid) {
             _state.value = _state.value.copy(error = localRes.reason)
             return localRes
         }
         val valid = localRes as LicenseResult.Valid
-        if (serverUrl.isBlank()) {
+        val base = serverUrl
+        if (base.isBlank()) {
             val err = "License server is not configured in this build"
             _state.value = _state.value.copy(error = err)
             return LicenseResult.Invalid(err)
         }
 
-        val remote = when (val call = postServer("/api/v1/activate", valid.rawKey)) {
+        val remote = when (val call = postServer(base, "/api/v1/activate", valid.rawKey)) {
             is ServerCallResult.Ok -> call.json
             is ServerCallResult.NetworkError -> {
                 val err = "Cannot reach license server: ${call.message}"
@@ -121,37 +219,47 @@ class LicenseStore(private val context: Context) {
 
         val lease = remote.optString("lease", "")
         val leaseSig = remote.optString("lease_sig", "")
-        if (!LicenseVerifier.verifyLease(lease, leaseSig, valid.payload.licenseIdHex, deviceId())) {
+        val leaseFlags = LicenseVerifier.verifyLeaseWithFlags(
+            leaseBody = lease,
+            leaseSigHex = leaseSig,
+            expectedLicenseId = valid.payload.licenseIdHex,
+            expectedDeviceId = deviceId(),
+            nowEpochSecs = effectiveNowEpochSecs()
+        )
+        if (leaseFlags == null) {
             val err = "Invalid server lease signature"
             _state.value = _state.value.copy(error = err)
             return LicenseResult.Invalid(err)
         }
 
-        val encKey = runCatching { encryptWithKeystore(valid.rawKey) }.getOrElse { err ->
-            val msg = "Secure storage error: ${err.message}"
-            _state.value = _state.value.copy(error = msg)
-            return LicenseResult.Invalid(msg)
-        }
+        val effectivePayload = valid.payload.copy(flags = valid.payload.flags and leaseFlags)
         val plan = remote.optString("plan", "pro").ifBlank { "pro" }
         val leaseTtl = remote.optLong("lease_ttl_secs", 1800L)
         val copiesUsed = remote.optInt("copies_used", 1)
         val maxCopies = remote.optInt("max_copies", 3)
         val userLabel = remote.optString("user_label", "").ifBlank { null }
 
-        prefs.edit()
-            .putString(KEY_LICENSE_ENC, encKey)
-            .putString(KEY_LEASE_BODY, lease)
-            .putString(KEY_LEASE_SIG, leaseSig)
-            .putString(KEY_PLAN, plan)
-            .putLong(KEY_LEASE_TTL, leaseTtl)
-            .putInt(KEY_COPIES_USED, copiesUsed)
-            .putInt(KEY_MAX_COPIES, maxCopies)
-            .putInt(KEY_HIGH_WATER_DAY, maxOf(highWater, nowDay))
-            .apply()
+        val updatedVault = VaultRecord(
+            key = valid.rawKey,
+            leaseBody = lease,
+            leaseSig = leaseSig,
+            plan = plan,
+            leaseTtlSecs = leaseTtl,
+            copiesUsed = copiesUsed,
+            maxCopies = maxCopies,
+            userLabel = userLabel,
+            highWaterDay = highWater,
+            highWaterUnix = maxOf(vault.highWaterUnix, nowUnix)
+        )
+        runCatching { writeVault(updatedVault) }.onFailure { err ->
+            val msg = "Secure storage error: ${err.message}"
+            _state.value = _state.value.copy(error = msg)
+            return LicenseResult.Invalid(msg)
+        }
 
         _state.value = LicenseState(
             isActivated = true,
-            payload = valid.payload,
+            payload = effectivePayload,
             error = null,
             plan = plan,
             copiesUsed = copiesUsed,
@@ -159,63 +267,99 @@ class LicenseStore(private val context: Context) {
             userLabel = userLabel,
             leaseTtlSecs = leaseTtl
         )
-        return valid
+        return LicenseResult.Valid(effectivePayload, valid.rawKey)
     }
 
     @Synchronized
     fun forceLock(reason: String) {
-        prefs.edit()
-            .remove(KEY_LEASE_BODY)
-            .remove(KEY_LEASE_SIG)
-            .apply()
+        val cur = runCatching { readVault() }.getOrDefault(VaultRecord())
+        runCatching {
+            writeVault(cur.copy(leaseBody = null, leaseSig = null, highWaterUnix = effectiveNowEpochSecs()))
+        }
         _state.value = LicenseState(isActivated = false, payload = null, error = reason)
     }
 
     @Synchronized
     fun heartbeatAndReverify(): LicenseState {
         val local = loadAndVerifyLocal()
-        val enc = prefs.getString(KEY_LICENSE_ENC, null) ?: return local
-        val rawKey = runCatching { decryptWithKeystore(enc) }.getOrNull() ?: return local
-        val remote = when (val call = postServer("/api/v1/heartbeat", rawKey)) {
+        val vault = runCatching { readVault() }.getOrNull() ?: return local
+        val rawKey = vault.key ?: return local
+        val base = serverUrl
+        if (base.isBlank()) return local
+
+        val remote = when (val call = postServer(base, "/api/v1/heartbeat", rawKey)) {
             is ServerCallResult.Ok -> call.json
             is ServerCallResult.NetworkError -> return local
         }
 
+        val nowUnix = effectiveNowEpochSecs()
+        val nowDay = LicenseVerifier.currentDay(nowUnix)
         if (!remote.optBoolean("ok", false)) {
             val err = remote.optString("error", "License revoked or suspended")
-            prefs.edit().remove(KEY_LEASE_BODY).remove(KEY_LEASE_SIG).apply()
+            runCatching {
+                writeVault(
+                    vault.copy(
+                        leaseBody = null,
+                        leaseSig = null,
+                        highWaterDay = maxOf(vault.highWaterDay, nowDay),
+                        highWaterUnix = maxOf(vault.highWaterUnix, nowUnix)
+                    )
+                )
+            }
             val locked = LicenseState(isActivated = false, payload = null, error = err)
             _state.value = locked
             return locked
         }
 
-        val payload = local.payload ?: when (val v = LicenseVerifier.verify(rawKey)) {
+        val basePayload = when (
+            val v = LicenseVerifier.verify(
+                rawKey,
+                nowDay = nowDay,
+                highWaterDay = maxOf(vault.highWaterDay, nowDay)
+            )
+        ) {
             is LicenseResult.Valid -> v.payload
             is LicenseResult.Invalid -> return local
         }
         val lease = remote.optString("lease", "")
         val leaseSig = remote.optString("lease_sig", "")
-        if (LicenseVerifier.verifyLease(lease, leaseSig, payload.licenseIdHex, deviceId())) {
+        val leaseFlags = LicenseVerifier.verifyLeaseWithFlags(
+            leaseBody = lease,
+            leaseSigHex = leaseSig,
+            expectedLicenseId = basePayload.licenseIdHex,
+            expectedDeviceId = deviceId(),
+            nowEpochSecs = nowUnix
+        )
+        if (leaseFlags != null) {
+            val effectivePayload = basePayload.copy(flags = basePayload.flags and leaseFlags)
             val plan = remote.optString("plan", "pro").ifBlank { "pro" }
             val leaseTtl = remote.optLong("lease_ttl_secs", 1800L)
             val copiesUsed = remote.optInt("copies_used", 1)
             val maxCopies = remote.optInt("max_copies", 3)
-            prefs.edit()
-                .putString(KEY_LEASE_BODY, lease)
-                .putString(KEY_LEASE_SIG, leaseSig)
-                .putString(KEY_PLAN, plan)
-                .putLong(KEY_LEASE_TTL, leaseTtl)
-                .putInt(KEY_COPIES_USED, copiesUsed)
-                .putInt(KEY_MAX_COPIES, maxCopies)
-                .apply()
+            val userLabel = remote.optString("user_label", "").ifBlank { null }
+            runCatching {
+                writeVault(
+                    vault.copy(
+                        leaseBody = lease,
+                        leaseSig = leaseSig,
+                        plan = plan,
+                        leaseTtlSecs = leaseTtl,
+                        copiesUsed = copiesUsed,
+                        maxCopies = maxCopies,
+                        userLabel = userLabel,
+                        highWaterDay = maxOf(vault.highWaterDay, nowDay),
+                        highWaterUnix = maxOf(vault.highWaterUnix, nowUnix)
+                    )
+                )
+            }
             val refreshed = LicenseState(
                 isActivated = true,
-                payload = payload,
+                payload = effectivePayload,
                 error = null,
                 plan = plan,
                 copiesUsed = copiesUsed,
                 maxCopies = maxCopies,
-                userLabel = remote.optString("user_label", "").ifBlank { null },
+                userLabel = userLabel,
                 leaseTtlSecs = leaseTtl
             )
             _state.value = refreshed
@@ -225,12 +369,13 @@ class LicenseStore(private val context: Context) {
     }
 
     /**
-     * Blocking SSE loop for instant revoke/suspend/ban push from PC Admin Panel.
-     * Call from a cancellable IO coroutine. Returns on revoke or disconnect.
+     * Blocking SSE loop for instant revoke/suspend/ban push from Admin Server.
      */
     fun listenRevokeStreamOnce(licenseIdHex: String, isStillActive: () -> Boolean) {
+        val base = serverUrl
+        if (base.isBlank()) return
         val encId = URLEncoder.encode(deviceId(), "UTF-8")
-        val urlStr = "$serverUrl/api/v1/stream?license_id=$licenseIdHex&device_id=$encId"
+        val urlStr = "$base/api/v1/stream?license_id=$licenseIdHex&device_id=$encId"
         var conn: HttpURLConnection? = null
         try {
             conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
@@ -267,16 +412,19 @@ class LicenseStore(private val context: Context) {
 
     @Synchronized
     fun deactivate() {
-        val enc = prefs.getString(KEY_LICENSE_ENC, null)
-        val rawKey = enc?.let { runCatching { decryptWithKeystore(it) }.getOrNull() }
-        if (rawKey != null) {
-            runCatching { postServer("/api/v1/deactivate", rawKey) }
+        val vault = runCatching { readVault() }.getOrNull()
+        val rawKey = vault?.key
+        val base = serverUrl
+        if (rawKey != null && base.isNotBlank()) {
+            runCatching { postServer(base, "/api/v1/deactivate", rawKey) }
         }
-        prefs.edit()
-            .remove(KEY_LICENSE_ENC)
-            .remove(KEY_LEASE_BODY)
-            .remove(KEY_LEASE_SIG)
-            .apply()
+        val hwDay = vault?.highWaterDay ?: 0
+        val hwUnix = maxOf(vault?.highWaterUnix ?: 0L, effectiveNowEpochSecs())
+        runCatching {
+            writeVault(VaultRecord(highWaterDay = hwDay, highWaterUnix = hwUnix))
+        }.onFailure {
+            prefs.edit().remove(KEY_VAULT_ENC).apply()
+        }
         _state.value = LicenseState(isActivated = false, payload = null, error = null)
     }
 
@@ -287,74 +435,95 @@ class LicenseStore(private val context: Context) {
         return next
     }
 
-    /**
-     * Current server-issued lease body and signature, or null when not
-     * activated or the stored lease no longer verifies (including expiry).
-     * Re-verified on each call so a lease that expired since the last state
-     * update is not handed out.
-     */
     @Synchronized
     fun currentLease(): Pair<String, String>? {
         val current = _state.value
         if (!current.isActivated) return null
         val payload = current.payload ?: return null
-        val leaseBody = prefs.getString(KEY_LEASE_BODY, null)
-        val leaseSig = prefs.getString(KEY_LEASE_SIG, null)
+        val vault = runCatching { readVault() }.getOrNull() ?: return null
+        val leaseBody = vault.leaseBody
+        val leaseSig = vault.leaseSig
         if (leaseBody.isNullOrBlank() || leaseSig.isNullOrBlank()) return null
-        if (!LicenseVerifier.verifyLease(leaseBody, leaseSig, payload.licenseIdHex, deviceId())) {
+        if (LicenseVerifier.verifyLeaseWithFlags(
+                leaseBody = leaseBody,
+                leaseSigHex = leaseSig,
+                expectedLicenseId = payload.licenseIdHex,
+                expectedDeviceId = deviceId(),
+                nowEpochSecs = effectiveNowEpochSecs()
+            ) == null
+        ) {
             return null
         }
         return leaseBody to leaseSig
     }
 
     private fun loadAndVerifyLocal(): LicenseState {
-        val enc = prefs.getString(KEY_LICENSE_ENC, null) ?: return LicenseState()
-        val rawKey = runCatching { decryptWithKeystore(enc) }.getOrElse {
+        val vault = runCatching { readVault() }.getOrElse {
             return LicenseState(
                 isActivated = false,
                 payload = null,
                 error = "Stored license could not be decrypted. Please re-enter your key."
             )
         }
-        val nowDay = LicenseVerifier.currentDay()
-        val highWater = prefs.getInt(KEY_HIGH_WATER_DAY, 0)
-        if (nowDay > highWater) {
-            prefs.edit().putInt(KEY_HIGH_WATER_DAY, nowDay).apply()
+        val rawKey = vault.key ?: return LicenseState()
+        val nowUnix = effectiveNowEpochSecs()
+        val nowDay = LicenseVerifier.currentDay(nowUnix)
+        val highWaterDay = maxOf(vault.highWaterDay, nowDay)
+        val highWaterSec = maxOf(vault.highWaterUnix, nowUnix)
+        if (highWaterDay > vault.highWaterDay || highWaterSec > vault.highWaterUnix) {
+            runCatching {
+                writeVault(vault.copy(highWaterDay = highWaterDay, highWaterUnix = highWaterSec))
+            }
         }
-        val res = LicenseVerifier.verify(rawKey, nowDay = nowDay, highWaterDay = highWater)
+        val res = LicenseVerifier.verify(rawKey, nowDay = nowDay, highWaterDay = highWaterDay)
         if (res is LicenseResult.Invalid) {
             return LicenseState(isActivated = false, payload = null, error = res.reason)
         }
         val valid = res as LicenseResult.Valid
-        val leaseBody = prefs.getString(KEY_LEASE_BODY, null)
-        val leaseSig = prefs.getString(KEY_LEASE_SIG, null)
-        if (leaseBody.isNullOrBlank() || leaseSig.isNullOrBlank() ||
-            !LicenseVerifier.verifyLease(leaseBody, leaseSig, valid.payload.licenseIdHex, deviceId())
-        ) {
+        val leaseBody = vault.leaseBody
+        val leaseSig = vault.leaseSig
+        val leaseFlags = if (!leaseBody.isNullOrBlank() && !leaseSig.isNullOrBlank()) {
+            LicenseVerifier.verifyLeaseWithFlags(
+                leaseBody = leaseBody,
+                leaseSigHex = leaseSig,
+                expectedLicenseId = valid.payload.licenseIdHex,
+                expectedDeviceId = deviceId(),
+                nowEpochSecs = nowUnix
+            )
+        } else {
+            null
+        }
+        if (leaseFlags == null) {
             return LicenseState(
                 isActivated = false,
                 payload = null,
                 error = "License lease expired — connect online to verify activation."
             )
         }
+        val effectivePayload = valid.payload.copy(flags = valid.payload.flags and leaseFlags)
         return LicenseState(
             isActivated = true,
-            payload = valid.payload,
+            payload = effectivePayload,
             error = null,
-            plan = prefs.getString(KEY_PLAN, "pro"),
-            copiesUsed = prefs.getInt(KEY_COPIES_USED, 1),
-            maxCopies = prefs.getInt(KEY_MAX_COPIES, 3),
-            leaseTtlSecs = prefs.getLong(KEY_LEASE_TTL, 1800L)
+            plan = vault.plan,
+            copiesUsed = vault.copiesUsed,
+            maxCopies = vault.maxCopies,
+            userLabel = vault.userLabel,
+            leaseTtlSecs = vault.leaseTtlSecs
         )
     }
 
-    private fun postServer(path: String, keyStr: String): ServerCallResult {
+    private fun postServer(baseUrl: String, path: String, keyStr: String): ServerCallResult {
+        if (!isAllowedServerUrl(baseUrl)) {
+            return ServerCallResult.NetworkError("Insecure license server URL rejected")
+        }
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL("$serverUrl$path").openConnection() as HttpURLConnection).apply {
+            conn = (URL("$baseUrl$path").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 6_000
                 readTimeout = 8_000
+                instanceFollowRedirects = false
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
             }
@@ -419,29 +588,51 @@ class LicenseStore(private val context: Context) {
     companion object {
         val DEFAULT_SERVER_URL: String
             get() = BuildConfig.LICENSE_SERVER_URL.trim().trimEnd('/')
+
+        internal fun isAllowedServerUrl(url: String): Boolean {
+            val clean = url.trim()
+            if (clean.startsWith("https://") && clean.length > "https://".length) return true
+            if (BuildConfig.DEBUG) {
+                return clean.startsWith("http://127.0.0.1") ||
+                    clean.startsWith("http://10.0.2.2") ||
+                    clean.startsWith("http://localhost")
+            }
+            return false
+        }
+
+        private fun pinnedServerUrl(): String {
+            val candidate = DEFAULT_SERVER_URL
+            return if (isAllowedServerUrl(candidate)) candidate else ""
+        }
+
         private const val PREFS_NAME = "gamepad_pro_license"
-        private const val KEY_LICENSE_ENC = "license_key_enc"
-        private const val KEY_LEASE_BODY = "license_lease_body"
-        private const val KEY_LEASE_SIG = "license_lease_sig"
-        private const val KEY_PLAN = "license_plan"
-        private const val KEY_LEASE_TTL = "license_lease_ttl"
-        private const val KEY_COPIES_USED = "license_copies_used"
-        private const val KEY_MAX_COPIES = "license_max_copies"
-        private const val KEY_HIGH_WATER_DAY = "high_water_day"
+        private const val KEY_VAULT_ENC = "lic_vault_v2"
         private const val KEY_DEVICE_ID = "device_id"
-        private const val KEY_SERVER_URL = "license_server_url"
+        private const val LEGACY_KEY_LICENSE_ENC = "license_key_enc"
+        private const val LEGACY_KEY_LEASE_BODY = "license_lease_body"
+        private const val LEGACY_KEY_LEASE_SIG = "license_lease_sig"
+        private const val LEGACY_KEY_PLAN = "license_plan"
+        private const val LEGACY_KEY_LEASE_TTL = "license_lease_ttl"
+        private const val LEGACY_KEY_COPIES_USED = "license_copies_used"
+        private const val LEGACY_KEY_MAX_COPIES = "license_max_copies"
+        private const val LEGACY_KEY_HIGH_WATER_DAY = "high_water_day"
+        private const val LEGACY_KEY_SERVER_URL = "license_server_url"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "gamepad_pro_license_aes_v1"
 
+        /**
+         * Extracts only the `key` parameter from `gpp://activate?key=...`.
+         * Any `server=` parameter in the URI is deliberately ignored to prevent
+         * license server hijacking or key exfiltration.
+         */
         fun parseActivationInput(raw: String): ParsedActivationInput {
             val trimmed = raw.trim()
             if (trimmed.startsWith("gpp://activate", ignoreCase = true)) {
                 val uri = runCatching { Uri.parse(trimmed) }.getOrNull()
                 val key = uri?.getQueryParameter("key")?.trim().orEmpty()
-                val server = uri?.getQueryParameter("server")?.trim()?.trimEnd('/')
-                if (key.isNotEmpty()) return ParsedActivationInput(key, server)
+                if (key.isNotEmpty()) return ParsedActivationInput(key)
             }
-            return ParsedActivationInput(trimmed, null)
+            return ParsedActivationInput(trimmed)
         }
     }
 }

@@ -58,4 +58,54 @@ class LicenseVerifierTest {
         )
         assertTrue(revoked is LicenseResult.Invalid)
     }
+
+    @Test
+    fun shardedPubKeyAndDomainsReconstructBitExact() {
+        val pk = LicenseVerifier.reconstructPubKey()
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(pk)
+        val hex = digest.joinToString("") { "%02x".format(it) }
+        assertEquals("a98317e3e38ba43b350b5a3271a2bece7800826b4289eb1d2b10504364509ecb", hex)
+        assertEquals(19, LicenseVerifier.reconstructLicDomain().size)
+        assertEquals(21, LicenseVerifier.reconstructLeaseDomain().size)
+    }
+
+    @Test
+    fun verifyLeaseWithFlagsChecksExpiryRevocationAndFlags() {
+        val privBytes = ByteArray(32) { 7 }
+        val priv = org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters(privBytes, 0)
+        val pub = priv.generatePublicKey().encoded
+        val now = 1_700_000_000L
+        val body = "LEASE1|112233445566|and-dev1|active|${now + 3600}|0f"
+        val signer = org.bouncycastle.crypto.signers.Ed25519Signer().apply {
+            init(true, priv)
+            val dom = LicenseVerifier.reconstructLeaseDomain()
+            update(dom, 0, dom.size)
+            val bb = body.toByteArray(Charsets.UTF_8)
+            update(bb, 0, bb.size)
+        }
+        val sigHex = signer.generateSignature().joinToString("") { "%02x".format(it) }
+
+        assertEquals(
+            0x0F,
+            LicenseVerifier.verifyLeaseWithFlags(body, sigHex, "112233445566", "and-dev1", now, pub)
+        )
+        // Strict expiry boundary: now == leasedUntil is expired
+        assertEquals(
+            null,
+            LicenseVerifier.verifyLeaseWithFlags(body, sigHex, "112233445566", "and-dev1", now + 3600, pub)
+        )
+        // Revoked ID rejected
+        assertEquals(
+            null,
+            LicenseVerifier.verifyLeaseWithFlags(
+                body,
+                sigHex,
+                "112233445566",
+                "and-dev1",
+                now,
+                pub,
+                revokedIds = setOf("112233445566")
+            )
+        )
+    }
 }

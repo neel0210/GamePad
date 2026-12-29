@@ -65,6 +65,8 @@ struct FrameSnapshot {
     usb_ready: bool,
     tether_adapter: Option<String>,
     peer_pro: bool,
+    accent_pro: bool,
+    local_pro: bool,
 }
 
 fn save_host_config(st: &mut SharedHostState) {
@@ -131,12 +133,36 @@ struct GamePadHostApp {
     checking_perms: bool,
     perms_result: Arc<Mutex<Option<crate::input::MacPermissionReport>>>,
     qr_copied_until: Option<Instant>,
+    license_state: Arc<Mutex<license::LicenseState>>,
+    license_input: String,
+    activating_license: bool,
+    license_result: Arc<Mutex<Option<license::LicenseState>>>,
 }
 
 impl GamePadHostApp {
     fn new(shared: Arc<Mutex<SharedHostState>>) -> Self {
         let update_state = Arc::new(Mutex::new(updater::UpdateState::Idle));
         updater::check_for_updates(Arc::clone(&update_state), Arc::clone(&shared));
+        let initial_lic = license::load_and_verify();
+        let license_state = Arc::new(Mutex::new(initial_lic));
+        {
+            let lic_bg = Arc::clone(&license_state);
+            let shared_bg = Arc::clone(&shared);
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(60));
+                let has_key = lic_bg
+                    .lock()
+                    .ok()
+                    .is_some_and(|g| g.is_activated || g.payload.is_some());
+                if has_key {
+                    let next = license::load_and_verify();
+                    if let Ok(mut g) = lic_bg.lock() {
+                        *g = next;
+                    }
+                    lock_shared(&shared_bg).notify_ui();
+                }
+            });
+        }
         let tray = TrayController::new();
         if let Some(t) = tray.as_ref() {
             let inj = lock_shared(&shared).injection_enabled;
@@ -197,6 +223,10 @@ impl GamePadHostApp {
             checking_perms: false,
             perms_result: Arc::new(Mutex::new(None)),
             qr_copied_until: None,
+            license_state,
+            license_input: String::new(),
+            activating_license: false,
+            license_result: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -304,6 +334,17 @@ impl eframe::App for GamePadHostApp {
                 self.last_mac_perm_check = Instant::now();
             }
         }
+        if let Ok(mut res) = self.license_result.try_lock() {
+            if let Some(next) = res.take() {
+                self.activating_license = false;
+                if next.is_activated {
+                    self.license_input.clear();
+                }
+                if let Ok(mut g) = self.license_state.lock() {
+                    *g = next;
+                }
+            }
+        }
         self.handle_tray_actions(ctx);
         self.handle_key_remap(ctx);
 
@@ -364,9 +405,12 @@ impl eframe::App for GamePadHostApp {
                 usb_ready: st.usb_status.is_ready(),
                 tether_adapter: st.tether_adapter.clone(),
                 peer_pro: st.any_peer_pro() || crate::license::is_runtime_licensed(),
+                accent_pro: st.any_peer_accent_themes()
+                    || crate::license::runtime_has_accent_themes(),
+                local_pro: crate::license::is_runtime_licensed(),
             }
         };
-        if set_peer_pro_active(snap.peer_pro) {
+        if set_peer_pro_active(snap.accent_pro) {
             apply_theme_visuals(ctx);
             let _ = apply_win_dark_titlebar();
         }
@@ -515,10 +559,8 @@ impl eframe::App for GamePadHostApp {
 
                                 self.show_hero_card(ui, &snap);
 
-                                if snap.peer_pro {
-                                    ui.add_space(12.0);
-                                    self.show_multiplayer_card(ui, &snap);
-                                }
+                                ui.add_space(12.0);
+                                self.show_multiplayer_card(ui, &snap);
                                 ui.add_space(12.0);
 
                                 if avail_w >= 760.0 {
@@ -658,7 +700,7 @@ impl GamePadHostApp {
         let msg = if host_is_older {
             format!("Host v{host_ver} is older than Remote v{peer_ver} — update GamePad Host")
         } else {
-            format!("Android Remote v{peer_ver} is older than Host v{host_ver} — update phone app")
+            format!("Remote v{peer_ver} is older than Host v{host_ver} — update phone/tablet app")
         };
         card_frame().show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -814,7 +856,7 @@ impl GamePadHostApp {
                     );
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new("Scan in GamePad on Android or enter PIN:")
+                            egui::RichText::new("Scan in GamePad on iPhone, iPad, or Android, or enter PIN:")
                                 .size(12.0)
                                 .color(TEXT_SECONDARY),
                         )
@@ -866,7 +908,7 @@ impl GamePadHostApp {
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(
-                                    "Open GamePad on Android and scan this code, or enter the PIN:",
+                                    "Open GamePad on iPhone, iPad, or Android and scan this code, or enter the PIN:",
                                 )
                                 .size(12.0)
                                 .color(TEXT_SECONDARY),
@@ -1208,20 +1250,23 @@ impl GamePadHostApp {
                     .on_hover_text(fw_tip);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if self.firewall_status == FirewallStatus::Blocked {
-                        let fix_btn = egui::Button::new(egui::RichText::new("Fix").size(12.0).color(egui::Color32::WHITE))
+                        let fix_lbl = if self.fixing_firewall { "Fixing..." } else { "Fix" };
+                        let fix_btn = egui::Button::new(egui::RichText::new(fix_lbl).size(12.0).color(egui::Color32::WHITE))
                             .fill(ACCENT_RED)
                             .corner_radius(8.0)
                             .min_size(egui::vec2(52.0, 26.0));
-                        if ui.add(fix_btn).clicked() {
-                            match win_sys::fix_firewall(snap.port) {
-                                Ok(()) => {
-                                    self.firewall_status = win_sys::check_firewall();
-                                    lock_shared(&self.shared).push_log("Added Windows Firewall rule".to_string());
+                        if ui.add_enabled(!self.fixing_firewall, fix_btn).clicked() {
+                            self.fixing_firewall = true;
+                            let slot = Arc::clone(&self.firewall_result);
+                            let port = snap.port;
+                            let ctx_clone = ui.ctx().clone();
+                            std::thread::spawn(move || {
+                                let out = win_sys::fix_firewall(port).map(|()| win_sys::check_firewall());
+                                if let Ok(mut guard) = slot.lock() {
+                                    *guard = Some(out);
                                 }
-                                Err(err) => {
-                                    lock_shared(&self.shared).push_log(format!("Firewall fix failed: {err}"));
-                                }
-                            }
+                                ctx_clone.request_repaint();
+                            });
                         }
                     } else if ui.add(outlined_button("Check")).clicked() {
                         self.firewall_status = win_sys::check_firewall();
@@ -1263,11 +1308,20 @@ impl GamePadHostApp {
                         lock_shared(&self.shared)
                             .push_log("Test key in 2s (focus game window)".to_string());
                     }
-                    if cfg!(target_os = "macos") && ui.add(outlined_button("Hard Check")).clicked() {
-                        let next = crate::input::check_mac_permissions(true);
-                        lock_shared(&self.shared).push_log(format!("Hard check: {} ({})", next.summary(), next.detail));
-                        self.mac_perms = next;
-                        self.last_mac_perm_check = Instant::now();
+                    if cfg!(target_os = "macos") {
+                        let hc_lbl = if self.checking_perms { "Checking..." } else { "Hard Check" };
+                        if ui.add_enabled(!self.checking_perms, outlined_button(hc_lbl)).clicked() {
+                            self.checking_perms = true;
+                            let slot = Arc::clone(&self.perms_result);
+                            let ctx_clone = ui.ctx().clone();
+                            std::thread::spawn(move || {
+                                let next = crate::input::check_mac_permissions(true);
+                                if let Ok(mut guard) = slot.lock() {
+                                    *guard = Some(next);
+                                }
+                                ctx_clone.request_repaint();
+                            });
+                        }
                     }
                 });
             });
@@ -1631,7 +1685,7 @@ impl GamePadHostApp {
         ui.add_space(14.0);
         section_heading(
             ui,
-            if snap.peer_pro {
+            if snap.accent_pro {
                 "Theme & Accent Editions"
             } else {
                 "Theme"
@@ -1642,7 +1696,7 @@ impl GamePadHostApp {
             let current = active_theme();
             ui.horizontal_wrapped(|ui| {
                 for &t in HostThemeId::ALL {
-                    if t.is_accent() && !snap.peer_pro {
+                    if t.is_accent() && !snap.accent_pro {
                         continue;
                     }
                     let p = palette_for(t);
@@ -1679,37 +1733,119 @@ impl GamePadHostApp {
         section_heading(ui, "GamePad Pro");
         ui.add_space(6.0);
         card_frame().show(ui, |ui| {
-            if snap.peer_pro {
-                render_kv_row(ui, "Status", "Pro Active (P1–P4 + Accent Themes)");
-            } else {
-                let features = [
-                    ("P1–P4 Local Multiplayer", "Connect up to 4 phones or tablets to one host"),
-                    ("10 Custom Accent Themes", "Animated skins & artwork across phone and host"),
-                    ("One Key, Every Device", "Unlocks iOS, iPadOS, Android, Windows & macOS"),
-                    ("Seamless Updates", "Update without losing license or saved pairings"),
-                ];
-                for (i, (title, sub)) in features.iter().enumerate() {
-                    if i > 0 {
-                        ui.add_space(6.0);
-                    }
-                    ui.label(
-                        egui::RichText::new(format!("• {title}"))
-                            .size(12.5)
-                            .strong()
-                            .color(active_palette().text_primary),
-                    );
-                    ui.label(
-                        egui::RichText::new(format!("  {sub}"))
-                            .size(11.5)
-                            .color(TEXT_SECONDARY),
-                    );
+            let lic_snap = self
+                .license_state
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            if snap.local_pro {
+                let title = match lic_snap.payload.as_ref() {
+                    Some(p) if p.is_lifetime() => "Lifetime Pro Active",
+                    _ => "Pro Active",
+                };
+                render_kv_row(ui, "Status", title);
+                if let Some(ref p) = lic_snap.payload {
+                    ui.add_space(4.0);
+                    render_kv_row(ui, "License ID", &p.license_id_hex());
+                }
+                if let Some(ref plan) = lic_snap.plan {
+                    ui.add_space(4.0);
+                    render_kv_row(ui, "Plan", plan);
+                }
+                if let (Some(used), Some(max)) = (lic_snap.copies_used, lic_snap.max_copies) {
+                    ui.add_space(4.0);
+                    render_kv_row(ui, "Devices", &format!("{used}/{max}"));
                 }
                 ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new("Free mode supports P1 (single player). Activate a GPP1 key on your phone or tablet to unlock Pro on this host.")
-                        .size(11.5)
-                        .color(TEXT_SECONDARY),
-                );
+                if ui.add(outlined_button("Deactivate")).clicked() {
+                    self.activating_license = true;
+                    let slot = Arc::clone(&self.license_result);
+                    let ctx_clone = ctx.clone();
+                    std::thread::spawn(move || {
+                        let next = license::deactivate_key();
+                        if let Ok(mut g) = slot.lock() {
+                            *g = Some(next);
+                        }
+                        ctx_clone.request_repaint();
+                    });
+                }
+            } else {
+                if snap.peer_pro {
+                    render_kv_row(ui, "Status", "Pro active via connected device");
+                    ui.add_space(8.0);
+                } else {
+                    let features = [
+                        ("P1–P4 Local Multiplayer", "Connect up to 4 phones or tablets to one host"),
+                        ("10 Custom Accent Themes", "Animated skins & artwork across phone and host"),
+                        ("One Key, Every Device", "Unlocks iOS, iPadOS, Android, Windows & macOS"),
+                        ("Seamless Updates", "Update without losing license or saved pairings"),
+                    ];
+                    for (i, (title, sub)) in features.iter().enumerate() {
+                        if i > 0 {
+                            ui.add_space(6.0);
+                        }
+                        ui.label(
+                            egui::RichText::new(format!("• {title}"))
+                                .size(12.5)
+                                .strong()
+                                .color(active_palette().text_primary),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!("  {sub}"))
+                                .size(11.5)
+                                .color(TEXT_SECONDARY),
+                        );
+                    }
+                    ui.add_space(8.0);
+                }
+                let te = egui::TextEdit::singleline(&mut self.license_input)
+                    .hint_text("GPP1-XXXX-XXXX-…")
+                    .font(egui::TextStyle::Monospace)
+                    .desired_width(f32::INFINITY);
+                ui.add(te);
+                if let Some(ref err) = lic_snap.error {
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(err).size(11.5).color(ACCENT_RED));
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(!self.activating_license, outlined_button("Paste"))
+                        .clicked()
+                    {
+                        if let Ok(mut cb) = arboard::Clipboard::new() {
+                            if let Ok(txt) = cb.get_text() {
+                                self.license_input = txt.trim().to_string();
+                            }
+                        }
+                    }
+                    let trimmed = self.license_input.trim().to_string();
+                    let btn_lbl = if self.activating_license {
+                        "Verifying..."
+                    } else {
+                        "Activate License"
+                    };
+                    let act_btn = egui::Button::new(
+                        egui::RichText::new(btn_lbl).size(12.0).color(egui::Color32::WHITE),
+                    )
+                    .fill(ACCENT_RED)
+                    .corner_radius(8.0);
+                    if ui
+                        .add_enabled(!self.activating_license && !trimmed.is_empty(), act_btn)
+                        .clicked()
+                    {
+                        self.activating_license = true;
+                        let slot = Arc::clone(&self.license_result);
+                        let ctx_clone = ctx.clone();
+                        std::thread::spawn(move || {
+                            let next = license::activate_key(&trimmed);
+                            if let Ok(mut g) = slot.lock() {
+                                *g = Some(next);
+                            }
+                            ctx_clone.request_repaint();
+                        });
+                    }
+                });
             }
         });
 
@@ -1732,14 +1868,18 @@ impl GamePadHostApp {
                 let col = if p.all_passed() { STATUS_GREEN } else { ACCENT_RED };
                 status_dot_label(ui, &p.summary(), col);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(outlined_button("Run Check")).clicked() {
-                        let next = crate::input::check_mac_permissions(true);
-                        let mut st = lock_shared(&self.shared);
-                        st.reinit_injector = true;
-                        st.wake_udp();
-                        st.push_log(format!("Hard check: {} ({})", next.summary(), next.detail));
-                        self.mac_perms = next;
-                        self.last_mac_perm_check = Instant::now();
+                    let rc_lbl = if self.checking_perms { "Checking..." } else { "Run Check" };
+                    if ui.add_enabled(!self.checking_perms, outlined_button(rc_lbl)).clicked() {
+                        self.checking_perms = true;
+                        let slot = Arc::clone(&self.perms_result);
+                        let ctx_clone = ui.ctx().clone();
+                        std::thread::spawn(move || {
+                            let next = crate::input::check_mac_permissions(true);
+                            if let Ok(mut guard) = slot.lock() {
+                                *guard = Some(next);
+                            }
+                            ctx_clone.request_repaint();
+                        });
                     }
                 });
             });

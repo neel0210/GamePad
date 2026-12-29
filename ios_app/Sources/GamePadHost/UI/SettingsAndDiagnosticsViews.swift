@@ -143,6 +143,16 @@ struct SettingsSheetView: View {
         } message: {
             Text("Pro features will be hidden until you activate a license again.")
         }
+        .onAppear { consumePendingDeepLink() }
+        .onChange(of: licenseStore.pendingDeepLinkKey) { _ in consumePendingDeepLink() }
+    }
+
+    private func consumePendingDeepLink() {
+        guard let pending = licenseStore.pendingDeepLinkKey else { return }
+        selectedTab = .general
+        licenseInput = pending
+        licenseStore.error = nil
+        licenseStore.pendingDeepLinkKey = nil
     }
 
     // MARK: - Sidebar Rail
@@ -277,7 +287,7 @@ struct SettingsSheetView: View {
                 }
             }
 
-            if controller.isProUnlocked {
+            if controller.hasAccentThemes {
                 sectionTitle("Theme & Accent Editions")
                 SurfacePanel(padding: 14) {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 115), spacing: 8)], spacing: 8) {
@@ -604,7 +614,7 @@ struct SettingsSheetView: View {
                         Text("No trusted phones paired yet")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(HostTheme.textPrimary)
-                        Text("Scan the QR code or enter the 6-digit PIN from your Android device.")
+                        Text("Scan the QR code or enter the 6-digit PIN from your iPhone, iPad, or Android device.")
                             .font(.system(size: 11.5))
                             .foregroundColor(HostTheme.textSecondary)
                     }

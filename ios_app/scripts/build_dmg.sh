@@ -3,6 +3,15 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IOS_APP_DIR="$(dirname "$SCRIPT_DIR")"
+ROOT_DIR="$(dirname "$IOS_APP_DIR")"
+
+if [[ -f "$ROOT_DIR/.env.local" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$ROOT_DIR/.env.local"
+  set +a
+fi
+
 DIST_DIR="$IOS_APP_DIR/dist"
 APP_BUNDLE="$DIST_DIR/GamePadHost.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
@@ -38,7 +47,7 @@ strip -x "$MACOS_DIR/GamePadHost" 2>/dev/null || true
 
 ICON_PNG="$IOS_APP_DIR/App/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
 if [[ ! -f "$ICON_PNG" ]]; then
-  ICON_PNG="$(dirname "$IOS_APP_DIR")/host-rs/assets/icon.png"
+  ICON_PNG="$ROOT_DIR/host-rs/assets/icon.png"
 fi
 if [[ -f "$ICON_PNG" ]] && command -v iconutil >/dev/null 2>&1; then
   ICONSET_DIR="$DIST_DIR/AppIcon.iconset"
@@ -59,6 +68,9 @@ fi
 BUILD_SHA="${GAMEPAD_BUILD_SHA:-${GITHUB_SHA:-$(git -C "$IOS_APP_DIR" rev-parse --short HEAD 2>/dev/null || echo dev)}}"
 BUILD_SHA="${BUILD_SHA:0:7}"
 APP_VERSION="${GAMEPAD_VERSION_NAME:-0.91}"
+APP_VERSION="${APP_VERSION#v}"
+BUILD_NUMBER="${GAMEPAD_BUILD_NUMBER:-$(echo "$APP_VERSION" | awk -F. '{printf "%d", ($1*100)+$2}')}"
+[[ "$BUILD_NUMBER" -gt 0 ]] 2>/dev/null || BUILD_NUMBER="91"
 LICENSE_URL="${GAMEPAD_LICENSE_URL:-}"
 
 cat > "$CONTENTS_DIR/Info.plist" <<PLIST
@@ -78,6 +90,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
     <string>${APP_VERSION}</string>
+    <key>CFBundleVersion</key>
+    <string>${BUILD_NUMBER}</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -95,6 +109,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <string>${BUILD_SHA}</string>
     <key>GamePadLicenseURL</key>
     <string>${LICENSE_URL}</string>
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>LSUIElement</key>
@@ -102,7 +118,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>GamePad Host advertises via Bonjour and receives low-latency encrypted input on your local WiFi network.</string>
+    <string>GamePad Host advertises via Bonjour and receives low-latency encrypted input on your local Wi-Fi network.</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_gamepad._tcp</string>
@@ -163,8 +179,18 @@ if [[ "$DO_INSTALL" -eq 1 ]]; then
   pkill -x GamePadHost 2>/dev/null || true
   sleep 0.3
   [[ -e "$TARGET" ]] && mv "$TARGET" "$BACKUP"
-  mv "$STAGED" "$TARGET"
-  rm -rf "$BACKUP"
+  if mv "$STAGED" "$TARGET"; then
+    rm -rf "$BACKUP"
+  else
+    [[ -e "$BACKUP" ]] && mv "$BACKUP" "$TARGET"
+    rm -rf "$STAGED"
+    exit 1
+  fi
+  for sibling in "/Applications/GamePadHost.app" "$HOME/Applications/GamePadHost.app"; do
+    if [[ "$sibling" != "$TARGET" && -e "$sibling" && -w "$sibling" ]]; then
+      rm -rf "$sibling"
+    fi
+  done
   LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
   [[ -x "$LSREG" ]] && "$LSREG" -f "$TARGET" >/dev/null 2>&1 || true
   open -n "$TARGET"

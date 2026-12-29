@@ -42,7 +42,6 @@ import com.gamepad.remote.ui.AboutScreen
 import com.gamepad.remote.ui.AppToast
 import com.gamepad.remote.ui.GlassTabBar
 import com.gamepad.remote.ui.TabItem
-import com.gamepad.remote.ui.ActivationScreen
 import com.gamepad.remote.ui.HomeScreen
 import com.gamepad.remote.ui.MainViewModel
 import com.gamepad.remote.ui.NavRoute

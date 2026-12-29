@@ -212,11 +212,10 @@ public final class RemoteSessionClient: @unchecked Sendable {
         enqueueProtected(channel: .input, msgType: InputMsg.gamepadState, payload: state.encode())
     }
 
-    public func sendVersionInfo(version: String, isPro: Bool, lease: SignedLease? = nil) {
-        let tag = isPro ? "\(version)|pro" : version
-        enqueueProtected(channel: .control, msgType: ControlMsg.versionInfo, payload: Data(tag.utf8.prefix(32)))
-        // The tag alone does not establish status on current hosts;
-        // the signed lease follows on the same encrypted channel.
+    public func sendVersionInfo(version: String, isPro: Bool = false, lease: SignedLease? = nil) {
+        _ = isPro
+        enqueueProtected(channel: .control, msgType: ControlMsg.versionInfo, payload: Data(version.utf8.prefix(32)))
+        // Peer entitlement is established solely via the Ed25519-signed lease.
         if let lease {
             sendEntitlement(lease)
         }

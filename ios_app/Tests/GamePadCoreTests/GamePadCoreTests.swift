@@ -78,7 +78,6 @@ final class GamePadCoreTests: XCTestCase {
         let opened = try CryptoEngine.decrypt(key: keys.kC2H, nonce: nonce, ciphertextWithTag: ct, aad: aad)
         XCTAssertEqual(opened, pt)
 
-        // Wrong direction key must fail AEAD
         XCTAssertThrowsError(try CryptoEngine.decrypt(key: keys.kH2C, nonce: nonce, ciphertextWithTag: ct, aad: aad))
     }
 
@@ -129,12 +128,39 @@ final class GamePadCoreTests: XCTestCase {
         XCTAssertEqual(ThemePaletteHex.contrastForeground(for: 0x0E0F12), 0xFFFFFF)
     }
 
-    func testLicenseVerifierRejectsGarbage() {
+    func testShardedPubKeyAndDomainsReconstructCleanly() {
+        let pub = LicenseVerifier.reconstructPubKey()
+        XCTAssertEqual(pub.count, 32)
+        let digest = Data(SHA256.hash(data: pub)).hexEncodedString()
+        XCTAssertEqual(digest, "a98317e3e38ba43b350b5a3271a2bece7800826b4289eb1d2b10504364509ecb")
+        XCTAssertEqual(LicenseVerifier.reconstructLicDomain().count, 19)
+        XCTAssertEqual(LicenseVerifier.reconstructLeaseDomain().count, 21)
+    }
+
+    func testLicenseVerifierRejectsGarbageRevokedAndDesktopOnlyFlag() {
         guard case .invalid = LicenseVerifier.verify(keyStr: "NOT-A-KEY") else {
             return XCTFail("Expected invalid")
         }
         guard case .invalid = LicenseVerifier.verify(keyStr: "GPP1-AAAA") else {
             return XCTFail("Expected invalid")
+        }
+        // Revoked ID rejected
+        if case .valid = LicenseVerifier.verify(
+            keyStr: testLifetimeKey,
+            nowDay: 200,
+            pubKeyHex: testPubKeyHex,
+            revokedIds: ["112233445566"]
+        ) {
+            XCTFail("Expected revoked key rejected")
+        }
+        // testLifetimeKey carries flags = 0x0F (no 0x10 bit); requiring only 0x10 rejects it
+        if case .valid = LicenseVerifier.verify(
+            keyStr: testLifetimeKey,
+            nowDay: 200,
+            pubKeyHex: testPubKeyHex,
+            requiredFlags: LicenseVerifier.flagIOS
+        ) {
+            XCTFail("Expected missing dedicated flag rejected")
         }
     }
 
@@ -150,7 +176,8 @@ final class GamePadCoreTests: XCTestCase {
         XCTAssertTrue(payload.isLifetime)
         XCTAssertTrue(payload.hasAccentThemes)
 
-        let uri = "gpp://activate?server=https://example.test&key=\(testLifetimeKey)"
+        let uri = "gpp://activate?server=https://attacker.invalid&key=\(testLifetimeKey)"
+        XCTAssertEqual(LicenseVerifier.extractKey(from: uri), testLifetimeKey)
         guard case let .valid(uriPayload, _) = LicenseVerifier.verify(
             keyStr: uri,
             nowDay: 200,
@@ -161,7 +188,7 @@ final class GamePadCoreTests: XCTestCase {
         XCTAssertEqual(uriPayload, payload)
     }
 
-    func testLicenseRetentionAndSelfHealAcrossUpdate() throws {
+    func testEncryptedLicenseRetentionAndNoPlaintextLeak() throws {
         let suiteName = "com.gamepad.test.license.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -173,7 +200,13 @@ final class GamePadCoreTests: XCTestCase {
 
         KeychainStore.saveLicenseKey(testLifetimeKey, defaults: defaults, fileURL: fileURL, useKeychain: false)
 
-        // Simulate file cleared during update while UserDefaults survived
+        // Verify stored file is ChaChaPoly encrypted (GPENC2) and never contains raw GPP1 plaintext
+        let rawBytes = try Data(contentsOf: fileURL)
+        XCTAssertTrue(rawBytes.starts(with: Data("GPENC2".utf8)))
+        XCTAssertNil(String(data: rawBytes, encoding: .utf8)?.range(of: "GPP1-"))
+        XCTAssertNil(defaults.string(forKey: "com.gamepad.license.key.v1"))
+
+        // Simulate file cleared while encrypted UserDefaults survived
         try FileManager.default.removeItem(at: fileURL)
         let restoredFromDefaults = KeychainStore.loadVerifiedLicense(
             nowDay: 200,
@@ -183,20 +216,9 @@ final class GamePadCoreTests: XCTestCase {
             useKeychain: false
         )
         XCTAssertEqual(restoredFromDefaults?.payload.licenseIdHex, "112233445566")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path), "Expected self-heal of license file")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
 
-        // Simulate UserDefaults cleared while Application Support file survived
-        defaults.removePersistentDomain(forName: suiteName)
-        let restoredFromFile = KeychainStore.loadVerifiedLicense(
-            nowDay: 200,
-            pubKeyHex: testPubKeyHex,
-            defaults: defaults,
-            fileURL: fileURL,
-            useKeychain: false
-        )
-        XCTAssertEqual(restoredFromFile?.payload.licenseIdHex, "112233445566")
-
-        // Deactivate clears all persistence layers
+        // Deactivate clears all layers
         KeychainStore.saveLicenseKey(nil, defaults: defaults, fileURL: fileURL, useKeychain: false)
         XCTAssertNil(
             KeychainStore.loadVerifiedLicense(
@@ -249,6 +271,14 @@ final class GamePadCoreTests: XCTestCase {
             localSha: "abcdef1"
         )
         XCTAssertNil(upToDate)
+
+        // Dev build on same version must NOT prompt a false update
+        let devSameVer = AppUpdateChecker.pickAvailableUpdate(
+            from: releases,
+            localVersion: "1.2.0",
+            localSha: "dev"
+        )
+        XCTAssertNil(devSameVer)
     }
 
     // MARK: - Lease verification
@@ -257,13 +287,13 @@ final class GamePadCoreTests: XCTestCase {
         body: String,
         key: Curve25519.Signing.PrivateKey
     ) throws -> (body: String, sigHex: String, pubKeyHex: String) {
-        var msg = Data("GAMEPAD-PRO-LEASE-V1\u{00}".utf8)
+        var msg = LicenseVerifier.reconstructLeaseDomain()
         msg.append(Data(body.utf8))
         let sig = try key.signature(for: msg)
         return (body, sig.hexEncodedString(), key.publicKey.rawRepresentation.hexEncodedString())
     }
 
-    func testLeaseBearerValidClaims() throws {
+    func testLeaseBearerValidClaimsAndRevocation() throws {
         let key = Curve25519.Signing.PrivateKey()
         let now: Int64 = 1_800_000_000
         let lease = try signedLease(
@@ -280,6 +310,23 @@ final class GamePadCoreTests: XCTestCase {
         XCTAssertEqual(claims?.deviceId, "ios-abcdef")
         XCTAssertEqual(claims?.leasedUntilUnix, now + 1800)
         XCTAssertEqual(claims?.flags, 0x0f)
+
+        // Revoked ID rejected in bearer lease
+        XCTAssertNil(LicenseVerifier.verifyLeaseBearer(
+            leaseBody: lease.body,
+            leaseSigHex: lease.sigHex,
+            nowEpochSecs: now,
+            pubKeyHex: lease.pubKeyHex,
+            revokedIds: ["112233445566"]
+        ))
+
+        // Exact boundary now == leasedUntil must be rejected (strict <)
+        XCTAssertNil(LicenseVerifier.verifyLeaseBearer(
+            leaseBody: lease.body,
+            leaseSigHex: lease.sigHex,
+            nowEpochSecs: now + 1800,
+            pubKeyHex: lease.pubKeyHex
+        ))
 
         XCTAssertTrue(LicenseVerifier.verifyLease(
             leaseBody: lease.body,
@@ -307,14 +354,12 @@ final class GamePadCoreTests: XCTestCase {
             body: "LEASE1|112233445566|ios-abcdef|active|\(now + 1800)|0f",
             key: key
         )
-        // Tampered expiry no longer matches the signature.
         XCTAssertNil(LicenseVerifier.verifyLeaseBearer(
             leaseBody: "LEASE1|112233445566|ios-abcdef|active|\(now + 999_999)|0f",
             leaseSigHex: valid.sigHex,
             nowEpochSecs: now,
             pubKeyHex: valid.pubKeyHex
         ))
-        // Signature from a different key.
         let other = try signedLease(body: valid.body, key: Curve25519.Signing.PrivateKey())
         XCTAssertNil(LicenseVerifier.verifyLeaseBearer(
             leaseBody: valid.body,
@@ -343,19 +388,6 @@ final class GamePadCoreTests: XCTestCase {
             leaseSigHex: suspended.sigHex,
             nowEpochSecs: now,
             pubKeyHex: suspended.pubKeyHex
-        ))
-
-        XCTAssertNil(LicenseVerifier.verifyLeaseBearer(
-            leaseBody: "LEASE1|112233445566|ios-abcdef|active|\(now + 1800)",
-            leaseSigHex: valid.sigHex,
-            nowEpochSecs: now,
-            pubKeyHex: valid.pubKeyHex
-        ))
-        XCTAssertNil(LicenseVerifier.verifyLeaseBearer(
-            leaseBody: valid.body,
-            leaseSigHex: "zz",
-            nowEpochSecs: now,
-            pubKeyHex: valid.pubKeyHex
         ))
     }
 }

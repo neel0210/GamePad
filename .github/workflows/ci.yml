@@ -36,7 +36,7 @@ jobs:
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import os, re, subprocess
-          minors = [90]
+          minors = [91]
           for endpoint, jq_expr in (("releases", ".[].tag_name"), ("tags", ".[].name")):
               try:
                   out = subprocess.check_output(
@@ -98,7 +98,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
 
-      - name: Test & build unsigned debug APK
+      - name: Test & build debug + R8 release APK
         working-directory: android-app
         env:
           GAMEPAD_BUILD_SHA: ${{ github.sha }}
@@ -106,7 +106,7 @@ jobs:
           GAMEPAD_LICENSE_URL: ${{ secrets.LICENSE_SERVER_URL }}
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleDebug
+          ./gradlew testDebugUnitTest assembleDebug assembleRelease
 
       - name: Upload Android Debug APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -116,7 +116,7 @@ jobs:
           if-no-files-found: error
 
   macos-app:
-    name: macOS Apps (Swift & Rust)
+    name: Apple Apps (iOS, macOS Swift & Rust)
     if: github.event_name == 'workflow_dispatch'
     needs: [resolve-version]
     runs-on: macos-15
@@ -130,6 +130,18 @@ jobs:
         working-directory: ios_app
         run: swift test
 
+      - name: Build iOS/iPadOS Simulator target
+        env:
+          GAMEPAD_BUILD_SHA: ${{ github.sha }}
+          GAMEPAD_VERSION_NAME: ${{ needs.resolve-version.outputs.version }}
+          GAMEPAD_LICENSE_URL: ${{ secrets.LICENSE_SERVER_URL }}
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          chmod +x ios.sh
+          ./ios.sh --sim
+
       - name: Build GamePadHost.app & DMG (ad-hoc signed)
         working-directory: ios_app
         env:
@@ -138,8 +150,7 @@ jobs:
           GAMEPAD_LICENSE_URL: ${{ secrets.LICENSE_SERVER_URL }}
         run: |
           chmod +x scripts/build_dmg.sh
-          ./scripts/build_dmg.sh --dmg
-          ditto -c -k --keepParent dist/GamePadHost.app dist/GamePadHost-macOS.zip
+          ./scripts/build_dmg.sh --all
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
@@ -159,6 +170,8 @@ jobs:
         run: |
           SHA_SHORT="${GITHUB_SHA:0:7}"
           APP_VERSION="${GAMEPAD_APP_VERSION:-0.91}"
+          BUILD_NUM="$(echo "$APP_VERSION" | awk -F. '{printf "%d", ($1*100)+$2}')"
+          cargo clippy --all-targets -- -D warnings
           cargo test --locked
           cargo build --locked --release --target aarch64-apple-darwin
           cargo build --locked --release --target x86_64-apple-darwin
@@ -189,15 +202,30 @@ jobs:
             <key>CFBundleIconFile</key><string>AppIcon</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>${APP_VERSION}</string>
+            <key>CFBundleVersion</key><string>${BUILD_NUM}</string>
+            <key>CFBundleURLTypes</key>
+            <array><dict>
+              <key>CFBundleTypeRole</key><string>Viewer</string>
+              <key>CFBundleURLName</key><string>com.gamepad.activate</string>
+              <key>CFBundleURLSchemes</key><array><string>gpp</string></array>
+            </dict></array>
             <key>GamePadBuildSHA</key><string>${SHA_SHORT}</string>
+            <key>GamePadLicenseURL</key><string>${GAMEPAD_LICENSE_URL:-}</string>
+            <key>ITSAppUsesNonExemptEncryption</key><false/>
             <key>LSMinimumSystemVersion</key><string>13.0</string>
             <key>NSHighResolutionCapable</key><true/>
+            <key>NSLocalNetworkUsageDescription</key><string>GamePad Host advertises via Bonjour and receives low-latency encrypted input on your local Wi-Fi network.</string>
+            <key>NSBonjourServices</key><array><string>_gamepad._tcp</string></array>
           </dict></plist>
           PLIST
           strip -x dist/GamePadHost-RS.app/Contents/MacOS/gamepad-host 2>/dev/null || true
           SIGN_ID="${DEVELOPER_ID_APP:--}"
-          codesign --force --deep --sign "$SIGN_ID" dist/GamePadHost-RS.app
-          ditto -c -k --keepParent dist/GamePadHost-RS.app dist/GamePadHost-RS-macOS.zip
+          if [[ "$SIGN_ID" == Developer\ ID\ Application* ]]; then
+            codesign --force --options runtime --deep --sign "$SIGN_ID" dist/GamePadHost-RS.app
+          else
+            codesign --force --deep --sign "$SIGN_ID" dist/GamePadHost-RS.app
+          fi
+          ditto -c -k --sequesterRsrc --keepParent dist/GamePadHost-RS.app dist/GamePadHost-RS-macOS.zip
 
       - name: Upload macOS Swift App
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -240,6 +268,7 @@ jobs:
           GAMEPAD_LICENSE_URL: ${{ secrets.LICENSE_SERVER_URL }}
           RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=.
         run: |
+          cargo clippy --all-targets -- -D warnings
           cargo test --locked
           cargo build --locked --release
 

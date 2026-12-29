@@ -3,6 +3,15 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IOS_APP_DIR="$(dirname "$SCRIPT_DIR")"
+ROOT_DIR="$(dirname "$IOS_APP_DIR")"
+
+if [[ -f "$ROOT_DIR/.env.local" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$ROOT_DIR/.env.local"
+  set +a
+fi
+
 PROJECT="$IOS_APP_DIR/GamePadIOS.xcodeproj"
 DERIVED="$IOS_APP_DIR/DerivedData"
 SCHEME="GamePad"
@@ -39,8 +48,20 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-BUILD_SHA="${GAMEPAD_BUILD_SHA:-$(git -C "$IOS_APP_DIR" rev-parse --short HEAD 2>/dev/null || echo dev)}"
+BUILD_SHA="${GAMEPAD_BUILD_SHA:-${GITHUB_SHA:-$(git -C "$IOS_APP_DIR" rev-parse --short HEAD 2>/dev/null || echo dev)}}"
 BUILD_SHA="${BUILD_SHA:0:7}"
+APP_VERSION="${GAMEPAD_VERSION_NAME:-0.91}"
+APP_VERSION="${APP_VERSION#v}"
+BUILD_NUMBER="${GAMEPAD_BUILD_NUMBER:-$(echo "$APP_VERSION" | awk -F. '{printf "%d", ($1*100)+$2}')}"
+[[ "$BUILD_NUMBER" -gt 0 ]] 2>/dev/null || BUILD_NUMBER="91"
+LICENSE_URL="${GAMEPAD_LICENSE_URL:-}"
+
+COMMON_XCODE_VARS=(
+  "MARKETING_VERSION=$APP_VERSION"
+  "CURRENT_PROJECT_VERSION=$BUILD_NUMBER"
+  "GAMEPAD_BUILD_SHA=$BUILD_SHA"
+  "GAMEPAD_LICENSE_URL=$LICENSE_URL"
+)
 
 ensure_xcodeproj() {
   if [[ ! -d "$PROJECT" ]] || [[ "$IOS_APP_DIR/project.yml" -nt "$PROJECT/project.pbxproj" ]]; then
@@ -74,7 +95,7 @@ install_mac() {
     sign_args+=(CODE_SIGNING_ALLOWED=NO)
   fi
 
-  echo "==> Building unified GamePad (macOS · $CONFIG · $BUILD_SHA)"
+  echo "==> Building unified GamePad (macOS · $CONFIG · v$APP_VERSION · $BUILD_SHA)"
   xcodebuild \
     -project "$PROJECT" \
     -scheme "$SCHEME" \
@@ -83,7 +104,7 @@ install_mac() {
     -destination 'platform=macOS' \
     -derivedDataPath "$DERIVED" \
     "${sign_args[@]}" \
-    GAMEPAD_BUILD_SHA="$BUILD_SHA" \
+    "${COMMON_XCODE_VARS[@]}" \
     build
 
   local built_app="$DERIVED/Build/Products/$CONFIG/GamePadHost.app"
@@ -129,7 +150,6 @@ install_mac() {
     rm -rf "$staged"
     exit 1
   fi
-  # Remove any stale sibling copy in the other Applications folder
   for sibling in "/Applications/GamePadHost.app" "$HOME/Applications/GamePadHost.app"; do
     if [[ "$sibling" != "$target" && -e "$sibling" ]]; then
       rm -rf "$sibling"
@@ -139,7 +159,7 @@ install_mac() {
   local lsreg="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
   [[ -x "$lsreg" ]] && "$lsreg" -f "$target" >/dev/null 2>&1 || true
 
-  echo "==> Installed seamlessly (license & paired devices preserved): $target"
+  echo "==> Installed seamlessly (encrypted license & paired devices preserved): $target"
   open -n "$target"
 }
 
@@ -189,23 +209,22 @@ install_ios() {
     exit 1
   fi
 
-  local first_udid="${devices[0]%%$'\t'*}"
   local team_id
   team_id="$(detect_team_id)"
   local team_args=()
   [[ -n "$team_id" ]] && team_args+=(DEVELOPMENT_TEAM="$team_id")
 
-  echo "==> Building unified GamePad (iPhone/iPad · $CONFIG · $BUILD_SHA)"
+  echo "==> Building unified GamePad (iPhone/iPad · $CONFIG · v$APP_VERSION · $BUILD_SHA)"
   xcodebuild \
     -project "$PROJECT" \
     -scheme "$SCHEME" \
     -configuration "$CONFIG" \
     -sdk iphoneos \
-    -destination "id=$first_udid" \
+    -destination 'generic/platform=iOS' \
     -derivedDataPath "$DERIVED" \
     -allowProvisioningUpdates \
     "${team_args[@]}" \
-    GAMEPAD_BUILD_SHA="$BUILD_SHA" \
+    "${COMMON_XCODE_VARS[@]}" \
     build
 
   local built_app="$DERIVED/Build/Products/$CONFIG-iphoneos/GamePad.app"
@@ -217,7 +236,7 @@ install_ios() {
   for entry in "${devices[@]}"; do
     local udid="${entry%%$'\t'*}"
     local name="${entry#*$'\t'}"
-    echo "==> Updating $name ($udid) in-place (preserving license & trusted hosts)"
+    echo "==> Updating $name ($udid) in-place (preserving Keychain license & trusted hosts)"
     xcrun devicectl device install app --device "$udid" "$built_app"
     xcrun devicectl device process launch --device "$udid" com.gamepad.remote.ios >/dev/null 2>&1 || true
   done
@@ -226,7 +245,7 @@ install_ios() {
 
 install_sim() {
   ensure_xcodeproj
-  echo "==> Building unified GamePad (iOS/iPadOS Simulator · $CONFIG · $BUILD_SHA)"
+  echo "==> Building unified GamePad (iOS/iPadOS Simulator · $CONFIG · v$APP_VERSION · $BUILD_SHA)"
   xcodebuild \
     -project "$PROJECT" \
     -scheme "$SCHEME" \
@@ -235,7 +254,7 @@ install_sim() {
     -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$DERIVED" \
     CODE_SIGNING_ALLOWED=NO \
-    GAMEPAD_BUILD_SHA="$BUILD_SHA" \
+    "${COMMON_XCODE_VARS[@]}" \
     build
 
   local built_app="$DERIVED/Build/Products/$CONFIG-iphonesimulator/GamePad.app"

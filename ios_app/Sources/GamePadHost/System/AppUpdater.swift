@@ -110,9 +110,11 @@ public final class AppUpdater: ObservableObject {
                     status = .upToDate(currentVersion)
                     return
                 }
+                let cmp = Self.compareVersions(picked.rawTag, currentVersion)
                 let localShort = String(currentBuildSha.prefix(7))
-                if !picked.sha.isEmpty && picked.sha.hasPrefix(localShort) && localShort != "dev" {
-                    status = .upToDate(picked.label)
+                let sameBuildOrDev = localShort == "dev" || picked.sha.isEmpty || picked.sha.hasPrefix(localShort)
+                if (cmp == 0 && sameBuildOrDev) || (picked.rawTag == "latest" && sameBuildOrDev) {
+                    status = .upToDate(currentVersion)
                 } else {
                     status = .available(
                         version: picked.label,

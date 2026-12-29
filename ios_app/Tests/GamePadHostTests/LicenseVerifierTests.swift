@@ -15,6 +15,14 @@ final class LicenseVerifierTests: XCTestCase {
     private let timedKey =
         "GPP1-047TN-EYCVQ-QFY03-407TE-FTXPK-S13H9-TNY4A-E47HP-G2HMF-8K4JY-0R8QE-24MPB-ES07W-AMN1C-56ZS8-R49BJ-8KXYT-RGJW1-C1WV3-S5S4S-ECTEM-Y87MN-2BT0W-Z4SM4-1NMNA"
 
+    func testShardedPubKeyReconstructionMatchesExpectedDigest() {
+        let pub = Data(LicenseVerifier.reconstructPubKey())
+        let digest = SHA256.hash(data: pub).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(digest, "a98317e3e38ba43b350b5a3271a2bece7800826b4289eb1d2b10504364509ecb")
+        XCTAssertEqual(LicenseVerifier.reconstructLicDomain().count, 19)
+        XCTAssertEqual(LicenseVerifier.reconstructLeaseDomain().count, 21)
+    }
+
     func testVerifiesLifetimeVector() {
         let res = LicenseVerifier.verify(
             keyStr: lifetimeKey,
@@ -27,6 +35,7 @@ final class LicenseVerifierTests: XCTestCase {
         }
         XCTAssertEqual(payload.licenseIdHex, "112233445566")
         XCTAssertTrue(payload.isLifetime)
+        XCTAssertTrue(payload.hasAccentThemes)
         XCTAssertEqual(payload.flags, 0x0F)
     }
 
@@ -51,16 +60,30 @@ final class LicenseVerifierTests: XCTestCase {
     }
 
     @MainActor
-    func testLicenseStoreRetainsActivationAcrossAppUpdateAndDeactivatesCleanly() async throws {
+    func testLicenseStoreEncryptsDiskFileAndFailsClosedWithoutServerLease() async throws {
         let suiteName = "com.gamepad.host.test.license.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("gamepad-host-test-\(UUID().uuidString)", isDirectory: true)
-        let fileURL = tempDir.appendingPathComponent("license.json")
+        let fileURL = tempDir.appendingPathComponent("license.enc")
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
+        // Production mode (enableServerRequests: true) must NOT unlock offline without a valid server lease.
+        let strictStore = LicenseStore(
+            storageFileURL: fileURL,
+            defaults: defaults,
+            useKeychain: false,
+            pubKeyBytes: testPubKey,
+            startHeartbeat: false,
+            enableServerRequests: true
+        )
+        let strictOk = await strictStore.activate(lifetimeKey, nowDay: 200)
+        XCTAssertFalse(strictOk)
+        XCTAssertFalse(strictStore.isActivated)
+
+        // Offline test harness mode (enableServerRequests: false) verifies encrypted persistence & self-healing.
         let store1 = LicenseStore(
             storageFileURL: fileURL,
             defaults: defaults,
@@ -73,9 +96,14 @@ final class LicenseVerifierTests: XCTestCase {
         let activated = await store1.activate(lifetimeKey, nowDay: 200)
         XCTAssertTrue(activated)
         XCTAssertTrue(store1.isActivated)
+        XCTAssertTrue(store1.hasAccentThemes)
         XCTAssertEqual(store1.payload?.licenseIdHex, "112233445566")
 
-        // Simulate app update: new process launch with Keychain unavailable (CDHash changed)
+        // Verify disk file is encrypted (GPENC2) and contains zero plaintext key substrings
+        let rawDisk = try Data(contentsOf: fileURL)
+        XCTAssertTrue(rawDisk.starts(with: Data("GPENC2".utf8)))
+        XCTAssertNil(String(data: rawDisk, encoding: .utf8)?.range(of: "GPP1-"))
+
         let store2 = LicenseStore(
             storageFileURL: fileURL,
             defaults: defaults,
@@ -88,7 +116,6 @@ final class LicenseVerifierTests: XCTestCase {
         XCTAssertTrue(store2.isActivated)
         XCTAssertEqual(store2.payload?.licenseIdHex, "112233445566")
 
-        // Simulate file deleted while UserDefaults survived -> self-heals file
         try FileManager.default.removeItem(at: fileURL)
         let store3 = LicenseStore(
             storageFileURL: fileURL,
@@ -102,7 +129,6 @@ final class LicenseVerifierTests: XCTestCase {
         XCTAssertTrue(store3.isActivated)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
 
-        // Deactivate clears activation across restarts
         store3.deactivate()
         XCTAssertFalse(store3.isActivated)
         let store4 = LicenseStore(
@@ -117,12 +143,12 @@ final class LicenseVerifierTests: XCTestCase {
         XCTAssertFalse(store4.isActivated)
     }
 
-    func testLeaseBearerValidAndRejectsTamperedOrExpired() throws {
+    func testLeaseBearerValidAndRejectsTamperedRevokedOrExpired() throws {
         let key = Curve25519.Signing.PrivateKey()
         let pub = [UInt8](key.publicKey.rawRepresentation)
         let now: Int64 = 1_800_000_000
         func sign(_ body: String) throws -> String {
-            var msg = Data("GAMEPAD-PRO-LEASE-V1\u{00}".utf8)
+            var msg = LicenseVerifier.reconstructLeaseDomain()
             msg.append(Data(body.utf8))
             return try key.signature(for: msg).map { String(format: "%02x", $0) }.joined()
         }
@@ -136,6 +162,15 @@ final class LicenseVerifierTests: XCTestCase {
         XCTAssertEqual(claims?.leasedUntilUnix, now + 1800)
         XCTAssertEqual(claims?.flags, 0x0f)
 
+        // Revoked ID rejected
+        XCTAssertNil(LicenseVerifier.verifyLeaseBearer(
+            leaseBody: body, leaseSigHex: sig, nowEpochSecs: now, pubKeyBytes: pub,
+            revokedIds: ["112233445566"]
+        ))
+        // Exact boundary now == leasedUntil rejected
+        XCTAssertNil(LicenseVerifier.verifyLeaseBearer(
+            leaseBody: body, leaseSigHex: sig, nowEpochSecs: now + 1800, pubKeyBytes: pub
+        ))
         XCTAssertNil(LicenseVerifier.verifyLeaseBearer(
             leaseBody: "LEASE1|112233445566|ios-abcdef|active|\(now + 999_999)|0f",
             leaseSigHex: sig, nowEpochSecs: now, pubKeyBytes: pub

@@ -7,7 +7,7 @@ PackageName: GamePad Host
 PackageUrl: https://gamepad-remote.pages.dev/
 License: MIT
 LicenseUrl: https://github.com/neel0210/GamePad/blob/main/LICENSE
-ShortDescription: Encrypted Wi-Fi gamepad, keyboard, and mouse host for Android
+ShortDescription: Encrypted Wi-Fi & USB gamepad, ViGEm Xbox 360, keyboard, and mouse host for iOS and Android
 Installers:
   - Architecture: x64
     InstallerType: portable

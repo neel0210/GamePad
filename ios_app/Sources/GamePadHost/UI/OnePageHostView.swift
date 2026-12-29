@@ -96,6 +96,12 @@ struct OnePageHostView: View {
         }
         .onAppear { installKeyCapture() }
         .onDisappear { removeKeyCapture() }
+        .onReceive(controller.licenseStore.$pendingDeepLinkKey) { pending in
+            if pending != nil {
+                settingsInitialTab = .general
+                showSettingsSheet = true
+            }
+        }
     }
 
     // MARK: - Top Bar
@@ -147,7 +153,7 @@ struct OnePageHostView: View {
     private func peerVersionBanner(_ notice: PeerVersionNotice) -> some View {
         let msg = notice.hostIsOlder
             ? "Host v\(notice.hostVersion) is older than Remote v\(notice.remoteVersion) — update GamePad Host"
-            : "Android Remote v\(notice.remoteVersion) is older than Host v\(notice.hostVersion) — update phone app"
+            : "Remote app v\(notice.remoteVersion) is older than Host v\(notice.hostVersion) — update phone/tablet app"
         SurfacePanel(padding: 12) {
             HStack(spacing: 10) {
                 StatusDotLabel(text: msg, dotColor: HostTheme.accentAmber)
@@ -231,7 +237,7 @@ struct OnePageHostView: View {
                 .font(.system(size: 22, weight: .bold))
                 .foregroundColor(HostTheme.textPrimary)
 
-            Text("Open GamePad on Android and scan this code, or enter the PIN:")
+            Text("Open GamePad on iPhone, iPad, or Android and scan this code, or enter the PIN:")
                 .font(.system(size: 13))
                 .foregroundColor(HostTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)

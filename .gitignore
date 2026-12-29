@@ -21,17 +21,13 @@ android-app/local.properties
 *.keystore
 keystore.properties
 
-# macOS / Swift / Xcode
-mac-host/.build/
-mac-host/.swiftpm/
-mac-host/DerivedData/
-mac-host/dist/
+# Apple / Swift / Xcode (unified ios_app: iOS, iPadOS & macOS)
 ios_app/.build/
 ios_app/.swiftpm/
 ios_app/DerivedData/
 ios_app/build/
 ios_app/dist/
-ios_app/GamePadIOS.xcodeproj/
+ios_app/*.xcodeproj/
 xcuserdata/
 *.ipa
 *.xcworkspace
@@ -57,6 +53,7 @@ tmp/
 *.mobileprovision
 .env
 .env.*
+.env.local
 
 # Rust Host build
 host-rs/target/

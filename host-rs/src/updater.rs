@@ -132,6 +132,17 @@ fn target_asset_name() -> &'static str {
     }
 }
 
+fn cmd_no_window(prog: &str) -> Command {
+    let mut cmd = Command::new(prog);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 pub fn check_for_updates(state: Arc<Mutex<UpdateState>>, shared: Arc<Mutex<SharedHostState>>) {
     {
         let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -148,9 +159,14 @@ pub fn check_for_updates(state: Arc<Mutex<UpdateState>>, shared: Arc<Mutex<Share
             Ok(Some((raw_tag, label, sha, url, sig_url))) => {
                 let local_sha = current_short_sha();
                 let local_ver = current_app_version();
+                let same_ver = compare_versions(&raw_tag, local_ver)
+                    == Some(std::cmp::Ordering::Equal);
                 if !allow_release_version(&raw_tag, local_ver) {
                     UpdateState::UpToDate(local_ver.to_string())
-                } else if !sha.is_empty() && sha.starts_with(local_sha) && local_sha != "dev" {
+                } else if (same_ver
+                    && (local_sha == "dev" || sha.is_empty() || sha.starts_with(local_sha)))
+                    || (!sha.is_empty() && sha.starts_with(local_sha) && local_sha != "dev")
+                {
                     UpdateState::UpToDate(label)
                 } else {
                     UpdateState::Available { label, url, sig_url }
@@ -164,10 +180,15 @@ pub fn check_for_updates(state: Arc<Mutex<UpdateState>>, shared: Arc<Mutex<Share
     });
 }
 
-fn fetch_latest_release() -> Result<Option<(String, String, String, String, String)>, String> {
-    let out = Command::new("curl")
+type LatestReleaseTuple = (String, String, String, String, String);
+
+fn fetch_latest_release() -> Result<Option<LatestReleaseTuple>, String> {
+    let out = cmd_no_window("curl")
         .args([
             "-sL",
+            "--proto",
+            "=https",
+            "--tlsv1.2",
             "--max-time",
             "15",
             "-w",
@@ -269,8 +290,8 @@ fn download_bytes(url: &str, max_secs: &str) -> Result<Vec<u8>, String> {
     if !is_allowed_download_url(url) {
         return Err("Untrusted update download URL".to_string());
     }
-    let out = Command::new("curl")
-        .args(["-sfL", "--proto", "=https", "--max-time", max_secs, "--", url])
+    let out = cmd_no_window("curl")
+        .args(["-sfL", "--proto", "=https", "--tlsv1.2", "--max-time", max_secs, "--", url])
         .output()
         .map_err(|e| e.to_string())?;
     if !out.status.success() {

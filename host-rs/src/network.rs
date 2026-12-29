@@ -18,8 +18,7 @@ use crate::crypto::{
 };
 use crate::input::{compose_effective_buttons_for_profile, InputInjector, KeymapProfile, MouseInput};
 use crate::sessions::{
-    map_gamepad_to_xusb, slot_for_connect, ClockTracker, Transport, MAX_PLAYERS,
-    PAIR_STATUS_HOST_FULL,
+    map_gamepad_to_xusb, ClockTracker, Transport, PAIR_STATUS_HOST_FULL,
 };
 use crate::vigem::VirtualPads;
 use crate::protocol::{
@@ -67,6 +66,8 @@ pub struct ActiveSession {
     /// is in the future.
     pub peer_is_pro: bool,
     pub peer_pro_expires: Option<i64>,
+    pub peer_pro_flags: u32,
+    pub tunnel_gen: u64,
     pub k_c2h: Zeroizing<[u8; 32]>,
     pub k_h2c: Zeroizing<[u8; 32]>,
     pub h2c_tx_seq: u64,
@@ -85,6 +86,11 @@ impl ActiveSession {
     /// Entitlement counts only until the verified lease expires.
     pub fn peer_pro_active_at(&self, now_unix: i64) -> bool {
         self.peer_is_pro && self.peer_pro_expires.is_some_and(|exp| exp > now_unix)
+    }
+
+    pub fn peer_accent_active_at(&self, now_unix: i64) -> bool {
+        self.peer_pro_active_at(now_unix)
+            && (self.peer_pro_flags & u32::from(crate::license::FLAG_ACCENT_THEMES)) != 0
     }
 }
 
@@ -440,10 +446,17 @@ impl SharedHostState {
     }
 
     pub fn any_peer_pro(&self) -> bool {
-        let now_unix = crate::license::current_epoch_secs() as i64;
+        let now_unix = crate::license::effective_now_unix();
         self.sessions
             .values()
             .any(|s| s.peer_pro_active_at(now_unix))
+    }
+
+    pub fn any_peer_accent_themes(&self) -> bool {
+        let now_unix = crate::license::effective_now_unix();
+        self.sessions
+            .values()
+            .any(|s| s.peer_accent_active_at(now_unix))
     }
 
     /// Effective player limit (Free: P1 only, Pro: P1-P4).
@@ -455,7 +468,9 @@ impl SharedHostState {
     /// Refresh the single-device mirror fields from the lowest-slot
     /// session (or clear them when nobody is connected).
     pub fn sync_primary_mirror(&mut self) {
-        crate::theme::set_peer_pro_active(self.any_peer_pro());
+        let accent_ok =
+            self.any_peer_accent_themes() || crate::license::runtime_has_accent_themes();
+        crate::theme::set_peer_pro_active(accent_ok);
         match self.primary_session().map(|s| {
             (
                 s.peer_ip.clone(),
@@ -1045,9 +1060,9 @@ fn handle_tcp_usb_tunnel(
 
     let mut cur_frame = first_frame;
     // Pinned after the first authenticated frame: one tunnel = one phone.
-    let mut pinned_device: Option<String> = None;
+    let mut pinned_device: Option<(String, u64)> = None;
     loop {
-        if let Some(device_id) = &pinned_device {
+        if let Some((ref device_id, _)) = pinned_device {
             // Kicked/revoked from the UI: drop the tunnel.
             if !lock_shared(shared).sessions.contains_key(device_id) {
                 break;
@@ -1063,8 +1078,17 @@ fn handle_tcp_usb_tunnel(
             },
         );
         match (&pinned_device, &device_id) {
-            (None, Some(id)) => pinned_device = Some(id.clone()),
-            (Some(pinned), Some(id)) if pinned != id => break,
+            (None, Some(id)) => {
+                let mut st = lock_shared(shared);
+                let gen = if let Some(sess) = st.sessions.get_mut(id) {
+                    sess.tunnel_gen = sess.tunnel_gen.wrapping_add(1);
+                    sess.tunnel_gen
+                } else {
+                    0
+                };
+                pinned_device = Some((id.clone(), gen));
+            }
+            (Some((pinned, _)), Some(id)) if pinned != id => break,
             _ => {}
         }
         if !keep_going {
@@ -1075,15 +1099,16 @@ fn handle_tcp_usb_tunnel(
             Err(_) => break,
         }
     }
-    // Tunnel closed: release this player's keys so nothing sticks, but
-    // keep the session — the phone may continue over UDP/tethering.
-    if let Some(device_id) = &pinned_device {
+    // Tunnel closed: release this player's keys only if no newer tunnel took over.
+    if let Some((ref device_id, my_gen)) = pinned_device {
         let (slot, injector) = {
             let st = lock_shared(shared);
-            (
-                st.sessions.get(device_id).map(|s| s.slot),
-                st.injector.clone(),
-            )
+            let same_gen = st
+                .sessions
+                .get(device_id)
+                .filter(|s| s.tunnel_gen == my_gen)
+                .map(|s| s.slot);
+            (same_gen, st.injector.clone())
         };
         if let (Some(slot), Some(injector)) = (slot, injector) {
             if let Ok(mut inj) = injector.lock() {
@@ -1096,7 +1121,7 @@ fn handle_tcp_usb_tunnel(
 /// Parse an MSG_ENTITLEMENT payload (`lease body + "\n" + sig hex`,
 /// at most [`MAX_ENTITLEMENT_BYTES`] bytes) and verify the lease.
 /// Returns the lease expiry when the proof is valid and unexpired.
-fn parse_entitlement_payload(payload: &[u8], now_unix: i64) -> Option<i64> {
+fn parse_entitlement_payload(payload: &[u8], now_unix: i64) -> Option<(i64, u32)> {
     if payload.is_empty() || payload.len() > MAX_ENTITLEMENT_BYTES {
         return None;
     }
@@ -1321,22 +1346,20 @@ fn process_encrypted_packet<F: FnMut(&[u8])>(
             }
         }
     } else if hdr.channel == CH_CONTROL && hdr.msg_type == MSG_ENTITLEMENT {
-        // Signed lease proof over the encrypted channel. A valid,
-        // unexpired lease grants entitlement until its expiry; an
-        // empty, oversized or unverifiable payload clears any
-        // previously granted entitlement for this session.
-        let now_unix = crate::license::current_epoch_secs() as i64;
-        let verified_until = parse_entitlement_payload(&payload, now_unix);
+        let now_unix = crate::license::effective_now_unix();
+        let verified = parse_entitlement_payload(&payload, now_unix);
         let mut st = lock_shared(shared);
         if let Some(sess) = st.sessions.get_mut(&device_id) {
-            match verified_until {
-                Some(expires) => {
+            match verified {
+                Some((expires, flags)) => {
                     sess.peer_is_pro = true;
                     sess.peer_pro_expires = Some(expires);
+                    sess.peer_pro_flags = flags;
                 }
                 None => {
                     sess.peer_is_pro = false;
                     sess.peer_pro_expires = None;
+                    sess.peer_pro_flags = 0;
                 }
             }
         }
@@ -1562,14 +1585,8 @@ fn handle_reauth(
     shared: &Arc<Mutex<SharedHostState>>,
 ) {
     // Payload: device_id(16) || client_nonce(16) || name_len(2) || name
-    {
-        let mut st = lock_shared(shared);
-        if st.global_limiter.check_and_count(Instant::now()).is_err() {
-            st.push_log(format!("Re-auth rate-limited for {peer}"));
-            send_pair_result(stream, 4, &[]);
-            return;
-        }
-    }
+    // Only count failed/untrusted re-auth attempts against global_limiter so
+    // legitimate PSK reconnects (Wi-Fi <-> USB) never lock out the user.
     if req.len() < HEADER_SIZE + 34 {
         return;
     }
@@ -1581,16 +1598,20 @@ fn handle_reauth(
     let dev_id_hex = encode_hex(&device_id_bytes);
 
     let (root_psk, saved_name, host_id) = {
-        let st = lock_shared(shared);
-        let Some(rec) = st.trusted_devices.iter().find(|d| d.device_id == dev_id_hex) else {
-            send_pair_result(stream, 2, &[]);
+        let mut st = lock_shared(shared);
+        let Some(rec) = st.trusted_devices.iter().find(|d| d.device_id == dev_id_hex).cloned() else {
+            if st.global_limiter.check_and_count(Instant::now()).is_err() {
+                send_pair_result(stream, 4, &[]);
+            } else {
+                send_pair_result(stream, 2, &[]);
+            }
             return;
         };
         let Some(psk) = decode_hex::<32>(&rec.root_psk_hex) else {
             send_pair_result(stream, 2, &[]);
             return;
         };
-        (Zeroizing::new(psk), rec.name.clone(), st.host_id)
+        (Zeroizing::new(psk), rec.name, st.host_id)
     };
 
     let host_nonce: [u8; 16] = rand::random();
@@ -1630,7 +1651,12 @@ fn handle_reauth(
         &host_nonce,
     );
     if !ct_eq(client_auth, &expected_client) {
-        send_pair_result(stream, 2, &[]);
+        let mut st = lock_shared(shared);
+        if st.global_limiter.check_and_count(Instant::now()).is_err() {
+            send_pair_result(stream, 4, &[]);
+        } else {
+            send_pair_result(stream, 2, &[]);
+        }
         return;
     }
 
@@ -1712,10 +1738,16 @@ fn activate_session_Locked(
     // Re-auth carries entitlement over only while the verified lease
     // behind it is still unexpired; past expiry the peer must present
     // a fresh lease proof.
-    let now_unix = crate::license::current_epoch_secs() as i64;
-    let (existing_pro, existing_pro_expires) = match existing {
-        Some(sess) if sess.peer_pro_active_at(now_unix) => (true, sess.peer_pro_expires),
-        _ => (false, None),
+    let now_unix = crate::license::effective_now_unix();
+    let (existing_pro, existing_pro_expires, existing_pro_flags, next_tunnel_gen) = match existing {
+        Some(sess) if sess.peer_pro_active_at(now_unix) => (
+            true,
+            sess.peer_pro_expires,
+            sess.peer_pro_flags,
+            sess.tunnel_gen.wrapping_add(1),
+        ),
+        Some(sess) => (false, None, 0, sess.tunnel_gen.wrapping_add(1)),
+        None => (false, None, 0, 0),
     };
     if existing.is_some() {
         st.release_player_output(slot);
@@ -1732,6 +1764,8 @@ fn activate_session_Locked(
             peer_version: None,
             peer_is_pro: existing_pro,
             peer_pro_expires: existing_pro_expires,
+            peer_pro_flags: existing_pro_flags,
+            tunnel_gen: next_tunnel_gen,
             k_c2h,
             k_h2c,
             h2c_tx_seq: 0,
@@ -1984,6 +2018,7 @@ mod tests {
         let sess = st.sessions.get_mut(device_id).unwrap();
         sess.peer_is_pro = true;
         sess.peer_pro_expires = Some(expires_unix);
+        sess.peer_pro_flags = 0x0F;
     }
 
     fn future_unix() -> i64 {

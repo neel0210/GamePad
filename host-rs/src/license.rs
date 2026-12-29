@@ -1,13 +1,14 @@
+#[cfg(not(target_os = "windows"))]
 use std::fs;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
-pub const LICENSE_DOMAIN: &[u8] = b"GAMEPAD-PRO-LIC-V1\x00";
-pub const LEASE_DOMAIN: &[u8] = b"GAMEPAD-PRO-LEASE-V1\x00";
 pub const LICENSE_VERSION: u8 = 0x01;
 const PAYLOAD_LEN: usize = 12;
 const SIG_LEN: usize = 64;
@@ -20,30 +21,178 @@ pub const FLAG_WINDOWS: u8 = 0x01;
 pub const FLAG_MACOS: u8 = 0x02;
 #[allow(dead_code)]
 pub const FLAG_ANDROID: u8 = 0x04;
-#[allow(dead_code)]
 pub const FLAG_ACCENT_THEMES: u8 = 0x08;
+#[allow(dead_code)]
+pub const FLAG_IOS: u8 = 0x10;
 
 pub const DEFAULT_SERVER_URL: &str = match option_env!("GAMEPAD_LICENSE_URL") {
     Some(url) => url,
     _ => "",
 };
 
-/// Dedicated GamePad Pro Ed25519 license verifying key (raw 32 bytes).
-pub const LICENSE_PUBKEY: [u8; 32] = [
-    0x17, 0x92, 0x36, 0x73, 0x29, 0x84, 0xb3, 0x9e,
-    0xa4, 0x78, 0x8f, 0xaf, 0x08, 0x22, 0xb2, 0xf2,
-    0x4f, 0x38, 0x9b, 0x2f, 0xd4, 0x2b, 0x19, 0x74,
-    0xdd, 0x39, 0x92, 0x06, 0x2c, 0x63, 0xad, 0xde,
+const K2_MASK: [u8; 8] = [0x6d, 0x5a, 0x9e, 0x3b, 0xc1, 0xf4, 0x28, 0x71];
+
+const PUB_SHARD: [u8; 32] = [
+    0xdf, 0x48, 0x47, 0x82, 0xd9, 0x6c, 0xe0, 0x49,
+    0x44, 0xca, 0xc6, 0xa6, 0xd0, 0x92, 0x39, 0x0d,
+    0xd7, 0xb2, 0x3a, 0x0e, 0x54, 0x73, 0xba, 0xf3,
+    0x6d, 0x5b, 0x6b, 0x7f, 0x44, 0x03, 0x76, 0x71,
 ];
+
+const LIC_SHARD: [u8; 19] = [
+    0xed, 0xe9, 0x7e, 0x26, 0x82, 0x7b, 0x95, 0xe8,
+    0x52, 0x12, 0x04, 0x96, 0x36, 0xcb, 0x4a, 0x80,
+    0xac, 0x29, 0xe3,
+];
+
+const LSE_SHARD: [u8; 21] = [
+    0x41, 0x4b, 0xce, 0xa4, 0x16, 0xf9, 0x65, 0xaa,
+    0x8e, 0x70, 0xf4, 0xf4, 0x22, 0x25, 0x38, 0x3c,
+    0xf3, 0xf7, 0x85, 0x00, 0x36,
+];
+
+#[inline(never)]
+fn reconstruct_pubkey() -> Zeroizing<[u8; 32]> {
+    let mut out = Zeroizing::new([0u8; 32]);
+    for i in 0..32 {
+        let m = (((i * 37) ^ 0xA5) & 0xFF) as u8;
+        out[i] = std::hint::black_box(PUB_SHARD[i]) ^ m ^ K2_MASK[i & 7];
+    }
+    out
+}
+
+#[inline(never)]
+fn reconstruct_lic_domain() -> Zeroizing<[u8; 19]> {
+    let mut out = Zeroizing::new([0u8; 19]);
+    for i in 0..19 {
+        let m = (((i * 53) ^ 0xC7) & 0xFF) as u8;
+        out[i] = std::hint::black_box(LIC_SHARD[i]) ^ m ^ K2_MASK[i & 7];
+    }
+    out
+}
+
+#[inline(never)]
+fn reconstruct_lease_domain() -> Zeroizing<[u8; 21]> {
+    let mut out = Zeroizing::new([0u8; 21]);
+    for i in 0..21 {
+        let m = (((i * 59) ^ 0x6B) & 0xFF) as u8;
+        out[i] = std::hint::black_box(LSE_SHARD[i]) ^ m ^ K2_MASK[i & 7];
+    }
+    out
+}
 
 /// Compiled-in revocation list (6-byte license IDs).
 const REVOKED_LICENSE_IDS: &[[u8; 6]] = &[];
 
-/// Global runtime gate checked by network/input loop.
-static LICENSE_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Monotonic + persisted high-water unix timestamp to block host clock rollback.
+static HIGH_WATER_UNIX: AtomicU64 = AtomicU64::new(0);
 
+fn monotonic_floor_unix() -> u64 {
+    static BOOT: OnceLock<(Instant, u64)> = OnceLock::new();
+    let wall = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let (t0, u0) = BOOT.get_or_init(|| (Instant::now(), wall));
+    let mono = u0.saturating_add(t0.elapsed().as_secs());
+    wall.max(mono)
+}
+
+pub fn current_epoch_secs() -> u64 {
+    let now = monotonic_floor_unix();
+    let prev = HIGH_WATER_UNIX.fetch_max(now, Ordering::Relaxed);
+    now.max(prev)
+}
+
+pub fn effective_now_unix() -> i64 {
+    current_epoch_secs().min(i64::MAX as u64) as i64
+}
+
+fn note_persisted_high_water_unix(ts: u64) {
+    if ts > 0 {
+        HIGH_WATER_UNIX.fetch_max(ts, Ordering::Relaxed);
+    }
+}
+
+/// Authenticated per-process runtime entitlement state (prevents single-byte boolean patching).
+struct SignedRuntimeClaim {
+    leased_until_unix: i64,
+    flags: u32,
+    tag: [u8; 32],
+}
+
+fn runtime_hmac_secret() -> &'static [u8; 32] {
+    static SECRET: OnceLock<[u8; 32]> = OnceLock::new();
+    SECRET.get_or_init(|| {
+        let mut s = [0u8; 32];
+        if getrandom::fill(&mut s).is_err() {
+            let t = monotonic_floor_unix().to_le_bytes();
+            for (i, b) in s.iter_mut().enumerate() {
+                *b = t[i & 7] ^ ((i as u8).wrapping_mul(0x5B));
+            }
+        }
+        s
+    })
+}
+
+fn compute_runtime_tag(leased_until_unix: i64, flags: u32) -> [u8; 32] {
+    crate::crypto::hmac_sha256_3(
+        runtime_hmac_secret(),
+        b"gp-rt-claim-v2",
+        &leased_until_unix.to_be_bytes(),
+        &flags.to_be_bytes(),
+        &[],
+    )
+}
+
+fn runtime_claim_slot() -> &'static Mutex<Option<SignedRuntimeClaim>> {
+    static SLOT: OnceLock<Mutex<Option<SignedRuntimeClaim>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+fn set_runtime_claim(active: Option<(i64, u32)>) {
+    let next = active.map(|(leased_until_unix, flags)| SignedRuntimeClaim {
+        leased_until_unix,
+        flags,
+        tag: compute_runtime_tag(leased_until_unix, flags),
+    });
+    if let Ok(mut guard) = runtime_claim_slot().lock() {
+        *guard = next;
+    }
+}
+
+#[inline(always)]
+fn verified_runtime_flags() -> Option<u32> {
+    let (leased_until, flags, tag) = {
+        let Ok(guard) = runtime_claim_slot().lock() else {
+            return None;
+        };
+        let claim = guard.as_ref()?;
+        (claim.leased_until_unix, claim.flags, claim.tag)
+    };
+    let now = effective_now_unix();
+    if now >= leased_until {
+        return None;
+    }
+    if (flags & u32::from(required_platform_flag())) == 0 {
+        return None;
+    }
+    let expected = compute_runtime_tag(leased_until, flags);
+    if !crate::crypto::ct_eq(&tag, &expected) {
+        return None;
+    }
+    Some(flags)
+}
+
+#[inline(always)]
 pub fn is_runtime_licensed() -> bool {
-    LICENSE_ACTIVE.load(Ordering::Relaxed)
+    verified_runtime_flags().is_some()
+}
+
+#[inline(always)]
+pub fn runtime_has_accent_themes() -> bool {
+    verified_runtime_flags()
+        .is_some_and(|flags| (flags & u32::from(FLAG_ACCENT_THEMES)) != 0)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,8 +219,6 @@ pub struct LicenseState {
     pub is_activated: bool,
     pub payload: Option<LicensePayload>,
     pub error: Option<String>,
-    #[allow(dead_code)]
-    pub server_url: String,
     pub plan: Option<String>,
     pub copies_used: Option<u32>,
     pub max_copies: Option<u32>,
@@ -83,9 +230,10 @@ struct StoredLicenseRecord {
     lease: Option<String>,
     lease_sig: Option<String>,
     device_id: Option<String>,
-    server_url: Option<String>,
     plan: Option<String>,
     high_water_day: u16,
+    #[serde(default)]
+    high_water_unix: u64,
 }
 
 #[derive(Deserialize)]
@@ -103,13 +251,6 @@ struct ServerActivateResp {
     copies_used: Option<u32>,
     #[serde(default)]
     max_copies: Option<u32>,
-}
-
-pub fn current_epoch_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
 }
 
 pub fn current_day() -> u16 {
@@ -149,18 +290,36 @@ fn ensure_device_id(rec: &mut StoredLicenseRecord) -> String {
     id
 }
 
-fn resolve_server_url(rec: &StoredLicenseRecord) -> String {
+fn is_allowed_server_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.starts_with("https://") {
+        return trimmed.len() > "https://".len();
+    }
+    #[cfg(debug_assertions)]
+    {
+        trimmed.starts_with("http://127.0.0.1") || trimmed.starts_with("http://localhost")
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        false
+    }
+}
+
+/// Strictly pinned to build-time `DEFAULT_SERVER_URL` in release builds (debug allows env override).
+fn resolve_server_url() -> Option<String> {
+    #[cfg(debug_assertions)]
     if let Ok(env_url) = std::env::var("GAMEPAD_LICENSE_URL") {
-        if !env_url.trim().is_empty() {
-            return env_url.trim().trim_end_matches('/').to_string();
+        let clean = env_url.trim().trim_end_matches('/').to_string();
+        if is_allowed_server_url(&clean) {
+            return Some(clean);
         }
     }
-    rec.server_url
-        .as_deref()
-        .map(|s| s.trim().trim_end_matches('/'))
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_SERVER_URL)
-        .to_string()
+    let compiled = DEFAULT_SERVER_URL.trim().trim_end_matches('/').to_string();
+    if is_allowed_server_url(&compiled) {
+        Some(compiled)
+    } else {
+        None
+    }
 }
 
 fn crc16_ccitt(data: &[u8]) -> u16 {
@@ -184,7 +343,7 @@ fn base32_decode(input: &str) -> Result<Vec<u8>, String> {
     let mut bits: u32 = 0;
     for ch in input.chars() {
         let c = ch.to_ascii_uppercase();
-        if c == '-' || c.is_ascii_whitespace() {
+        if c == '-' || c.is_ascii_whitespace() || c == '=' {
             continue;
         }
         let val: u32 = match c {
@@ -284,8 +443,9 @@ pub fn verify_license_with(
         .try_into()
         .map_err(|_| "Invalid signature size")?;
     let sig = Signature::from_bytes(&sig_bytes);
-    let mut msg = Vec::with_capacity(LICENSE_DOMAIN.len() + PAYLOAD_LEN);
-    msg.extend_from_slice(LICENSE_DOMAIN);
+    let lic_dom = reconstruct_lic_domain();
+    let mut msg = Vec::with_capacity(lic_dom.len() + PAYLOAD_LEN);
+    msg.extend_from_slice(&*lic_dom);
     msg.extend_from_slice(&raw[0..PAYLOAD_LEN]);
     vk.verify(&msg, &sig)
         .map_err(|_| "Invalid license signature".to_string())?;
@@ -306,46 +466,21 @@ pub fn verify_lease(
     expected_device_id: &str,
     now_secs: u64,
     pubkey: &[u8; 32],
-) -> bool {
+) -> Option<(i64, u32)> {
+    let now_unix = now_secs.min(i64::MAX as u64) as i64;
+    let (leased_until, flags) = verify_lease_bearer_with(lease_body, lease_sig_hex, now_unix, pubkey)?;
     let parts: Vec<&str> = lease_body.split('|').collect();
-    if parts.len() != 6 || parts[0] != "LEASE1" {
-        return false;
+    if !parts[1].eq_ignore_ascii_case(expected_license_id) || parts[2] != expected_device_id {
+        return None;
     }
-    if parts[1] != expected_license_id || parts[2] != expected_device_id || parts[3] != "active" {
-        return false;
-    }
-    let Ok(leased_until) = parts[4].parse::<u64>() else {
-        return false;
-    };
-    if now_secs > leased_until {
-        return false;
-    }
-    let Some(sig_arr) = crate::config::decode_hex::<64>(lease_sig_hex) else {
-        return false;
-    };
-    let Ok(vk) = VerifyingKey::from_bytes(pubkey) else {
-        return false;
-    };
-    let sig = Signature::from_bytes(&sig_arr);
-    let mut msg = Vec::with_capacity(LEASE_DOMAIN.len() + lease_body.len());
-    msg.extend_from_slice(LEASE_DOMAIN);
-    msg.extend_from_slice(lease_body.as_bytes());
-    vk.verify(&msg, &sig).is_ok()
+    Some((leased_until, flags))
 }
 
-/// Verify a server-issued lease presented by a peer as entitlement
-/// proof, returning its `leased_until` unix time when valid.
-///
-/// This is a bearer check: the license/device ids are read from the
-/// signed body itself rather than matched against local state. The
-/// lease's device id is the license device id, not the pairing
-/// session id, so the host has nothing local to match it against;
-/// possession of an unexpired, server-signed, active lease is the
-/// proof, and the lease's short TTL bounds how long a copied lease
-/// stays usable. Signature is Ed25519 over
-/// `LEASE_DOMAIN || lease_body` under [`LICENSE_PUBKEY`].
-pub fn verify_lease_bearer(lease_body: &str, lease_sig_hex: &str, now_unix: i64) -> Option<i64> {
-    verify_lease_bearer_with(lease_body, lease_sig_hex, now_unix, &LICENSE_PUBKEY)
+/// Verify a server-issued lease presented by a peer as entitlement proof,
+/// returning `(leased_until_unix, flags)` when valid and unexpired.
+pub fn verify_lease_bearer(lease_body: &str, lease_sig_hex: &str, now_unix: i64) -> Option<(i64, u32)> {
+    let pubkey = reconstruct_pubkey();
+    verify_lease_bearer_with(lease_body, lease_sig_hex, now_unix, &pubkey)
 }
 
 fn verify_lease_bearer_with(
@@ -353,7 +488,7 @@ fn verify_lease_bearer_with(
     lease_sig_hex: &str,
     now_unix: i64,
     pubkey: &[u8; 32],
-) -> Option<i64> {
+) -> Option<(i64, u32)> {
     if lease_body.is_empty() || lease_body.len() > 512 {
         return None;
     }
@@ -361,7 +496,6 @@ fn verify_lease_bearer_with(
     if parts.len() != 6 || parts[0] != "LEASE1" {
         return None;
     }
-    // License id: 6 bytes as hex.
     if parts[1].len() != 12 {
         return None;
     }
@@ -369,7 +503,6 @@ fn verify_lease_bearer_with(
     if REVOKED_LICENSE_IDS.iter().any(|id| id == &license_id) {
         return None;
     }
-    // Device id: bounded printable ASCII, no separators/whitespace.
     let device_id = parts[2];
     if device_id.is_empty()
         || device_id.len() > 128
@@ -381,40 +514,53 @@ fn verify_lease_bearer_with(
         return None;
     }
     let leased_until: i64 = parts[4].parse().ok()?;
-    if leased_until <= now_unix {
+    if now_unix >= leased_until {
         return None;
     }
-    // Flags: bounded hex value.
-    if parts[5].is_empty() || parts[5].len() > 8 {
+    let flags_raw = parts[5].trim();
+    let flags_hex = flags_raw
+        .strip_prefix("0x")
+        .or_else(|| flags_raw.strip_prefix("0X"))
+        .unwrap_or(flags_raw);
+    if flags_hex.is_empty() || flags_hex.len() > 8 {
         return None;
     }
-    u32::from_str_radix(parts[5], 16).ok()?;
+    let flags = u32::from_str_radix(flags_hex, 16).ok()?;
 
     let sig_arr = crate::config::decode_hex::<64>(lease_sig_hex)?;
     let vk = VerifyingKey::from_bytes(pubkey).ok()?;
     let sig = Signature::from_bytes(&sig_arr);
-    let mut msg = Vec::with_capacity(LEASE_DOMAIN.len() + lease_body.len());
-    msg.extend_from_slice(LEASE_DOMAIN);
+    let lease_dom = reconstruct_lease_domain();
+    let mut msg = Vec::with_capacity(lease_dom.len() + lease_body.len());
+    msg.extend_from_slice(&*lease_dom);
     msg.extend_from_slice(lease_body.as_bytes());
     vk.verify(&msg, &sig).ok()?;
-    Some(leased_until)
+    Some((leased_until, flags))
 }
 
 fn post_server(server_url: &str, path: &str, key: &str, device_id: &str) -> Option<ServerActivateResp> {
+    if !is_allowed_server_url(server_url) {
+        return None;
+    }
     let host_name = hostname::get()
         .ok()
         .and_then(|h| h.into_string().ok())
         .unwrap_or_else(|| "Desktop".to_string());
+    let app_ver = crate::updater::current_app_version();
     let body = serde_json::json!({
         "key": key,
         "device_id": device_id,
         "platform": platform_name(),
         "device_name": host_name,
-        "app_version": env!("CARGO_PKG_VERSION"),
+        "app_version": app_ver,
     })
     .to_string();
 
     let mut cmd = Command::new("curl");
+    let full_url = format!("{server_url}{path}");
+    if server_url.starts_with("https://") {
+        cmd.args(["--proto", "=https", "--tlsv1.2"]);
+    }
     cmd.args([
         "-sS",
         "--max-time",
@@ -425,7 +571,8 @@ fn post_server(server_url: &str, path: &str, key: &str, device_id: &str) -> Opti
         "Content-Type: application/json",
         "-d",
         &body,
-        &format!("{server_url}{path}"),
+        "--",
+        &full_url,
     ]);
     #[cfg(target_os = "windows")]
     {
@@ -441,96 +588,125 @@ fn post_server(server_url: &str, path: &str, key: &str, device_id: &str) -> Opti
 
 pub fn load_and_verify() -> LicenseState {
     let mut rec = load_stored_record().unwrap_or_default();
-    let server_url = resolve_server_url(&rec);
-    let device_id = ensure_device_id(&mut rec);
+    note_persisted_high_water_unix(rec.high_water_unix);
+    let now_secs = current_epoch_secs();
     let now_day = current_day();
+    let mut dirty = false;
     if now_day > rec.high_water_day {
         rec.high_water_day = now_day;
-        let _ = save_stored_record(&rec);
+        dirty = true;
     }
-    let Some(ref raw_key) = rec.key else {
-        LICENSE_ACTIVE.store(false, Ordering::Relaxed);
-        return LicenseState {
-            server_url,
-            ..Default::default()
-        };
+    if now_secs > rec.high_water_unix {
+        rec.high_water_unix = now_secs;
+        dirty = true;
+    }
+    let device_id = ensure_device_id(&mut rec);
+    let Some(raw_key) = rec.key.clone() else {
+        if dirty {
+            let _ = save_stored_record(&rec);
+        }
+        set_runtime_claim(None);
+        return LicenseState::default();
     };
+
+    let pubkey = reconstruct_pubkey();
     let payload = match verify_license_with(
-        raw_key,
+        &raw_key,
         now_day,
         rec.high_water_day,
-        &LICENSE_PUBKEY,
+        &pubkey,
         REVOKED_LICENSE_IDS,
         required_platform_flag(),
     ) {
         Ok(p) => p,
         Err(reason) => {
-            LICENSE_ACTIVE.store(false, Ordering::Relaxed);
+            if dirty {
+                let _ = save_stored_record(&rec);
+            }
+            set_runtime_claim(None);
             return LicenseState {
                 is_activated: false,
                 payload: None,
                 error: Some(reason),
-                server_url,
                 ..Default::default()
             };
         }
     };
 
-    // Attempt live server heartbeat first to enforce instant remote revoke/suspend/kick
-    if let Some(resp) = post_server(&server_url, "/api/v1/heartbeat", raw_key, &device_id) {
-        if !resp.ok {
-            rec.lease = None;
-            rec.lease_sig = None;
-            let _ = save_stored_record(&rec);
-            LICENSE_ACTIVE.store(false, Ordering::Relaxed);
-            return LicenseState {
-                is_activated: false,
-                payload: None,
-                error: Some(resp.error.unwrap_or_else(|| "License revoked or suspended".into())),
-                server_url,
-                ..Default::default()
-            };
-        }
-        if let (Some(l), Some(s)) = (resp.lease, resp.lease_sig) {
-            if verify_lease(&l, &s, &payload.license_id_hex(), &device_id, current_epoch_secs(), &LICENSE_PUBKEY) {
-                rec.lease = Some(l);
-                rec.lease_sig = Some(s);
-                rec.plan = resp.plan.clone().or(rec.plan);
+    if let Some(server_url) = resolve_server_url() {
+        if let Some(resp) = post_server(&server_url, "/api/v1/heartbeat", &raw_key, &device_id) {
+            if !resp.ok {
+                rec.lease = None;
+                rec.lease_sig = None;
                 let _ = save_stored_record(&rec);
-                LICENSE_ACTIVE.store(true, Ordering::Relaxed);
+                set_runtime_claim(None);
                 return LicenseState {
-                    is_activated: true,
-                    payload: Some(payload),
-                    error: None,
-                    server_url,
-                    plan: rec.plan,
-                    copies_used: resp.copies_used,
-                    max_copies: resp.max_copies,
+                    is_activated: false,
+                    payload: None,
+                    error: Some(resp.error.unwrap_or_else(|| "License revoked or suspended".into())),
+                    ..Default::default()
                 };
+            }
+            if let (Some(l), Some(s)) = (resp.lease, resp.lease_sig) {
+                if let Some((until, lease_flags)) = verify_lease(
+                    &l,
+                    &s,
+                    &payload.license_id_hex(),
+                    &device_id,
+                    current_epoch_secs(),
+                    &pubkey,
+                ) {
+                    rec.lease = Some(l);
+                    rec.lease_sig = Some(s);
+                    rec.plan = resp.plan.clone().or(rec.plan);
+                    let _ = save_stored_record(&rec);
+                    let eff_flags = u32::from(payload.flags) & lease_flags;
+                    set_runtime_claim(Some((until, eff_flags)));
+                    return LicenseState {
+                        is_activated: true,
+                        payload: Some(payload),
+                        error: None,
+                        plan: rec.plan,
+                        copies_used: resp.copies_used,
+                        max_copies: resp.max_copies,
+                    };
+                }
             }
         }
     }
 
-    // Offline fallback: accept if valid Ed25519-signed lease is within 72h grace window
-    let lease_ok = match (&rec.lease, &rec.lease_sig) {
-        (Some(l), Some(s)) => verify_lease(l, s, &payload.license_id_hex(), &device_id, current_epoch_secs(), &LICENSE_PUBKEY),
-        _ => false,
+    if dirty {
+        let _ = save_stored_record(&rec);
+    }
+
+    // Offline fallback: valid only while stored server-signed lease is unexpired
+    let lease_claim = match (&rec.lease, &rec.lease_sig) {
+        (Some(l), Some(s)) => verify_lease(
+            l,
+            s,
+            &payload.license_id_hex(),
+            &device_id,
+            current_epoch_secs(),
+            &pubkey,
+        ),
+        _ => None,
     };
-    LICENSE_ACTIVE.store(lease_ok, Ordering::Relaxed);
-    if lease_ok {
+    if let Some((until, lease_flags)) = lease_claim {
+        let eff_flags = u32::from(payload.flags) & lease_flags;
+        set_runtime_claim(Some((until, eff_flags)));
         LicenseState {
             is_activated: true,
             payload: Some(payload),
             error: None,
-            server_url,
+            plan: rec.plan,
             ..Default::default()
         }
     } else {
+        set_runtime_claim(None);
         LicenseState {
             is_activated: false,
             payload: None,
             error: Some("License lease expired — connect online to verify activation.".into()),
-            server_url,
             ..Default::default()
         }
     }
@@ -560,134 +736,133 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn parse_activation_input(raw: &str) -> (String, Option<String>) {
+/// Extracts only the `key` parameter from `gpp://activate?key=...`, ignoring any `server=` parameter.
+pub fn extract_activation_key(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.to_ascii_lowercase().starts_with("gpp://activate") {
         if let Some((_, query)) = trimmed.split_once('?') {
-            let mut key = None;
-            let mut server = None;
             for pair in query.split('&') {
                 if let Some((k, v)) = pair.split_once('=') {
-                    let decoded = percent_decode(v).trim().to_string();
-                    match k {
-                        "key" if !decoded.is_empty() => key = Some(decoded),
-                        "server" if !decoded.is_empty() => {
-                            server = Some(decoded.trim_end_matches('/').to_string());
+                    if k == "key" {
+                        let decoded = percent_decode(v).trim().to_string();
+                        if !decoded.is_empty() {
+                            return decoded;
                         }
-                        _ => {}
                     }
                 }
             }
-            if let Some(k) = key {
-                return (k, server);
-            }
         }
     }
-    (trimmed.to_string(), None)
+    trimmed.to_string()
 }
 
-pub fn activate_key(raw_key: &str, server_url_input: &str) -> LicenseState {
+pub fn activate_key(raw_key: &str) -> LicenseState {
     let mut rec = load_stored_record().unwrap_or_default();
-    let (parsed_key, parsed_server) = parse_activation_input(raw_key);
-    let server_url = server_url_input.trim().trim_end_matches('/').to_string();
-    let effective_url = if !server_url.is_empty() {
-        rec.server_url = Some(server_url.clone());
-        server_url
-    } else if let Some(uri_server) = parsed_server {
-        rec.server_url = Some(uri_server.clone());
-        uri_server
-    } else {
-        resolve_server_url(&rec)
-    };
+    note_persisted_high_water_unix(rec.high_water_unix);
+    let parsed_key = extract_activation_key(raw_key);
     let device_id = ensure_device_id(&mut rec);
+    let now_secs = current_epoch_secs();
     let now_day = current_day();
     let high_water = rec.high_water_day.max(now_day);
+    let pubkey = reconstruct_pubkey();
 
     let payload = match verify_license_with(
         &parsed_key,
         now_day,
         high_water,
-        &LICENSE_PUBKEY,
+        &pubkey,
         REVOKED_LICENSE_IDS,
         required_platform_flag(),
     ) {
         Ok(p) => p,
         Err(reason) => {
-            LICENSE_ACTIVE.store(false, Ordering::Relaxed);
+            set_runtime_claim(None);
             return LicenseState {
                 is_activated: false,
                 payload: None,
                 error: Some(reason),
-                server_url: effective_url,
                 ..Default::default()
             };
         }
     };
 
+    let Some(effective_url) = resolve_server_url() else {
+        set_runtime_claim(None);
+        return LicenseState {
+            is_activated: false,
+            payload: None,
+            error: Some("License server is not configured in this build".into()),
+            ..Default::default()
+        };
+    };
+
     let normalized = parsed_key.trim().to_ascii_uppercase();
     let Some(resp) = post_server(&effective_url, "/api/v1/activate", &normalized, &device_id) else {
-        LICENSE_ACTIVE.store(false, Ordering::Relaxed);
+        set_runtime_claim(None);
         return LicenseState {
             is_activated: false,
             payload: None,
             error: Some("Cannot reach license server".into()),
-            server_url: effective_url,
             ..Default::default()
         };
     };
     if !resp.ok {
-        LICENSE_ACTIVE.store(false, Ordering::Relaxed);
+        set_runtime_claim(None);
         return LicenseState {
             is_activated: false,
             payload: None,
             error: Some(resp.error.unwrap_or_else(|| "License rejected by server".into())),
-            server_url: effective_url,
             ..Default::default()
         };
     }
 
     let (Some(lease), Some(lease_sig)) = (resp.lease, resp.lease_sig) else {
-        LICENSE_ACTIVE.store(false, Ordering::Relaxed);
+        set_runtime_claim(None);
         return LicenseState {
             is_activated: false,
             payload: None,
             error: Some("Server response missing signed lease".into()),
-            server_url: effective_url,
             ..Default::default()
         };
     };
-    if !verify_lease(&lease, &lease_sig, &payload.license_id_hex(), &device_id, current_epoch_secs(), &LICENSE_PUBKEY) {
-        LICENSE_ACTIVE.store(false, Ordering::Relaxed);
+    let Some((until, lease_flags)) = verify_lease(
+        &lease,
+        &lease_sig,
+        &payload.license_id_hex(),
+        &device_id,
+        current_epoch_secs(),
+        &pubkey,
+    ) else {
+        set_runtime_claim(None);
         return LicenseState {
             is_activated: false,
             payload: None,
             error: Some("Invalid server lease signature".into()),
-            server_url: effective_url,
             ..Default::default()
         };
-    }
+    };
 
     rec.key = Some(normalized);
     rec.lease = Some(lease);
     rec.lease_sig = Some(lease_sig);
     rec.plan = resp.plan.clone();
     rec.high_water_day = high_water;
+    rec.high_water_unix = rec.high_water_unix.max(now_secs);
     if let Err(e) = save_stored_record(&rec) {
-        LICENSE_ACTIVE.store(false, Ordering::Relaxed);
+        set_runtime_claim(None);
         return LicenseState {
             is_activated: false,
             payload: None,
             error: Some(format!("Failed to save license securely: {e}")),
-            server_url: effective_url,
             ..Default::default()
         };
     }
-    LICENSE_ACTIVE.store(true, Ordering::Relaxed);
+    let eff_flags = u32::from(payload.flags) & lease_flags;
+    set_runtime_claim(Some((until, eff_flags)));
     LicenseState {
         is_activated: true,
         payload: Some(payload),
         error: None,
-        server_url: effective_url,
         plan: rec.plan,
         copies_used: resp.copies_used,
         max_copies: resp.max_copies,
@@ -696,19 +871,18 @@ pub fn activate_key(raw_key: &str, server_url_input: &str) -> LicenseState {
 
 pub fn deactivate_key() -> LicenseState {
     let mut rec = load_stored_record().unwrap_or_default();
-    let server_url = resolve_server_url(&rec);
-    if let (Some(ref k), Some(ref dev)) = (&rec.key, &rec.device_id) {
+    if let (Some(server_url), Some(ref k), Some(ref dev)) =
+        (resolve_server_url(), &rec.key, &rec.device_id)
+    {
         let _ = post_server(&server_url, "/api/v1/deactivate", k, dev);
     }
     rec.key = None;
     rec.lease = None;
     rec.lease_sig = None;
+    rec.plan = None;
     let _ = save_stored_record(&rec);
-    LICENSE_ACTIVE.store(false, Ordering::Relaxed);
-    LicenseState {
-        server_url,
-        ..Default::default()
-    }
+    set_runtime_claim(None);
+    LicenseState::default()
 }
 
 fn load_stored_record() -> Result<StoredLicenseRecord, String> {
@@ -734,7 +908,40 @@ fn save_protected_blob(data: &[u8]) -> Result<(), String> {
     win_license_dpapi::save_blob(data)
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+const MAC_LIC_SERVICE: &str = "com.gamepad.host.rs.license";
+#[cfg(target_os = "macos")]
+const MAC_LIC_ACCOUNT: &str = "pro-license-v1";
+
+#[cfg(target_os = "macos")]
+fn load_protected_blob() -> Result<Option<Vec<u8>>, String> {
+    if let Ok(Some(blob)) = crate::config::mac_keychain_load(MAC_LIC_SERVICE, MAC_LIC_ACCOUNT) {
+        if !blob.is_empty() {
+            return Ok(Some(blob));
+        }
+    }
+    // Migrate & purge legacy plaintext license.dat if present
+    if let Some(legacy_path) = crate::config::app_data_dir().map(|d| d.join("license.dat")) {
+        if legacy_path.exists() {
+            if let Ok(bytes) = fs::read(&legacy_path) {
+                let _ = crate::config::mac_keychain_save(MAC_LIC_SERVICE, MAC_LIC_ACCOUNT, &bytes);
+                let _ = fs::remove_file(&legacy_path);
+                return Ok(Some(bytes));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(target_os = "macos")]
+fn save_protected_blob(data: &[u8]) -> Result<(), String> {
+    if let Some(legacy_path) = crate::config::app_data_dir().map(|d| d.join("license.dat")) {
+        let _ = fs::remove_file(legacy_path);
+    }
+    crate::config::mac_keychain_save(MAC_LIC_SERVICE, MAC_LIC_ACCOUNT, data)
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn load_protected_blob() -> Result<Option<Vec<u8>>, String> {
     let Some(path) = crate::config::app_data_dir().map(|d| d.join("license.dat")) else {
         return Ok(None);
@@ -745,7 +952,7 @@ fn load_protected_blob() -> Result<Option<Vec<u8>>, String> {
     Ok(Some(fs::read(path).map_err(|e| e.to_string())?))
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn save_protected_blob(data: &[u8]) -> Result<(), String> {
     let path = crate::config::app_data_dir()
         .map(|d| d.join("license.dat"))
@@ -906,6 +1113,7 @@ mod win_license_dpapi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
 
     const TEST_PUBKEY: [u8; 32] = [
         0x21, 0x52, 0xf8, 0xd1, 0x9b, 0x79, 0x1d, 0x24,
@@ -915,6 +1123,43 @@ mod tests {
     ];
     const LIFETIME_KEY: &str = "GPP1-047H2-8HK8H-APC03-40004-QDRKV-ZR5WS-CFKC2-Y9VGC-83E62-F38EN-N3AS0-MCTR0-HTRA6-GEW0V-KER0A-4BZGM-Y760B-C3JM6-HVTH2-J0RVC-WFETY-N6WJZ-FB3XW-P7YAA-0WWWG";
     const TIMED_KEY: &str = "GPP1-047TN-EYCVQ-QFY03-407TE-FTXPK-S13H9-TNY4A-E47HP-G2HMF-8K4JY-0R8QE-24MPB-ES07W-AMN1C-56ZS8-R49BJ-8KXYT-RGJW1-C1WV3-S5S4S-ECTEM-Y87MN-2BT0W-Z4SM4-1NMNA";
+
+    #[test]
+    fn sharded_pubkey_and_domains_reconstruct_bit_exact() {
+        let pk = reconstruct_pubkey();
+        let digest = crate::config::encode_hex(&Sha256::digest(*pk));
+        assert_eq!(
+            digest,
+            "a98317e3e38ba43b350b5a3271a2bece7800826b4289eb1d2b10504364509ecb"
+        );
+        assert_eq!(reconstruct_lic_domain().len(), 19);
+        assert_eq!(reconstruct_lease_domain().len(), 21);
+    }
+
+    #[test]
+    fn extract_activation_key_strips_evil_server_override() {
+        let k = extract_activation_key("gpp://activate?server=http://evil.example.com&key=GPP1-ABCD");
+        assert_eq!(k, "GPP1-ABCD");
+    }
+
+    #[test]
+    fn authenticated_runtime_claim_rejects_expired_and_forged_tags() {
+        let future = effective_now_unix() + 600;
+        let valid_flags = u32::from(required_platform_flag() | FLAG_ACCENT_THEMES);
+        set_runtime_claim(Some((future, valid_flags)));
+        assert!(is_runtime_licensed());
+        assert!(runtime_has_accent_themes());
+
+        // Tamper tag in memory -> rejected
+        if let Ok(mut guard) = runtime_claim_slot().lock() {
+            if let Some(ref mut c) = *guard {
+                c.tag[0] ^= 0xFF;
+            }
+        }
+        assert!(!is_runtime_licensed());
+        assert!(!runtime_has_accent_themes());
+        set_runtime_claim(None);
+    }
 
     #[test]
     fn verifies_cross_platform_lifetime_vector() {
@@ -929,23 +1174,22 @@ mod tests {
         use ed25519_dalek::{Signer, SigningKey};
         let signing = SigningKey::from_bytes(&[7u8; 32]);
         let body = format!("LEASE1|112233445566|android-testdevice|{status}|{leased_until}|0f");
+        let lease_dom = reconstruct_lease_domain();
         let mut msg = Vec::new();
-        msg.extend_from_slice(LEASE_DOMAIN);
+        msg.extend_from_slice(&*lease_dom);
         msg.extend_from_slice(body.as_bytes());
         let sig_hex = crate::config::encode_hex(&signing.sign(&msg).to_bytes());
         (body, sig_hex, signing.verifying_key().to_bytes())
     }
 
     #[test]
-    fn lease_bearer_accepts_valid_signed_lease() {
+    fn lease_bearer_accepts_valid_signed_lease_and_flags() {
         let now = 1_700_000_000i64;
         let (body, sig, pubkey) = signed_lease("active", now + 3600);
         assert_eq!(
             verify_lease_bearer_with(&body, &sig, now, &pubkey),
-            Some(now + 3600)
+            Some((now + 3600, 0x0F))
         );
-        // The production entry point pins LICENSE_PUBKEY, so a lease
-        // signed by any other key is rejected there.
         assert_eq!(verify_lease_bearer(&body, &sig, now), None);
     }
 
@@ -964,13 +1208,10 @@ mod tests {
     fn lease_bearer_rejects_tampered_body_and_signature() {
         let now = 1_700_000_000i64;
         let (body, sig, pubkey) = signed_lease("active", now + 3600);
-        // Extending the expiry or swapping the device after signing
-        // breaks the signature.
         let tampered = body.replace(&(now + 3600).to_string(), &(now + 86_400).to_string());
         assert_eq!(verify_lease_bearer_with(&tampered, &sig, now, &pubkey), None);
         let tampered = body.replace("android-testdevice", "android-otherdevice");
         assert_eq!(verify_lease_bearer_with(&tampered, &sig, now, &pubkey), None);
-        // Flipping one signature hex digit.
         let mut bad_sig = sig.clone();
         let first = if bad_sig.starts_with('0') { "1" } else { "0" };
         bad_sig.replace_range(0..1, first);
