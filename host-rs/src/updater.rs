@@ -486,4 +486,12 @@ mod tests {
         assert!(allow_release_version("v0.10", "0.10"));
         assert!(!allow_release_version("v0.9", "0.10"));
     }
+
+    #[test]
+    fn allows_github_and_rejects_untrusted_download_urls() {
+        assert!(is_allowed_download_url("https://github.com/neel0210/GamePad/releases/download/v0.93/gamepad-host.exe"));
+        assert!(is_allowed_download_url("https://objects.githubusercontent.com/some/asset"));
+        assert!(!is_allowed_download_url("http://github.com/neel0210/GamePad/releases/download/v0.93/gamepad-host.exe"));
+        assert!(!is_allowed_download_url("https://evil.example.com/gamepad-host.exe"));
+    }
 }

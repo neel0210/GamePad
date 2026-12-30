@@ -4,15 +4,31 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        patterns: ["*"]
   - package-ecosystem: "cargo"
     directory: "/host-rs"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      cargo:
+        patterns: ["*"]
   - package-ecosystem: "gradle"
     directory: "/android-app"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      gradle:
+        patterns: ["*"]
   - package-ecosystem: "swift"
     directory: "/ios_app"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      swift:
+        patterns: ["*"]

@@ -52,4 +52,11 @@ class AppUpdaterTest {
         assertEquals(1, AppUpdater.compareVersions("0.22", "0.21"))
         assertEquals(0, AppUpdater.compareVersions("v0.21", "0.21"))
     }
+
+    @Test
+    fun isAllowedDownloadUrl_allowsGithubAndRejectsUntrusted() {
+        assertTrue(AppUpdater.isAllowedDownloadUrlHost("github.com"))
+        assertTrue(AppUpdater.isAllowedDownloadUrlHost("objects.githubusercontent.com"))
+        assertFalse(AppUpdater.isAllowedDownloadUrlHost("evil.example.com"))
+    }
 }

@@ -143,12 +143,7 @@ class AppUpdater @Inject constructor(
         val u = runCatching { URL(urlStr) }.getOrNull() ?: return false
         if (!u.protocol.equals("https", ignoreCase = true)) return false
         val host = u.host.lowercase()
-        val gw = runCatching { URL(BuildConfig.LICENSE_SERVER_URL).host.lowercase() }.getOrNull()
-        return (!gw.isNullOrEmpty() && host == gw) ||
-            host == "github.com" ||
-            host == "objects.githubusercontent.com" ||
-            host == "release-assets.githubusercontent.com" ||
-            host.endsWith(".githubusercontent.com")
+        return isAllowedDownloadUrlHost(host)
     }
 
     private fun downloadBytes(urlStr: String, maxBytes: Int): ByteArray {
@@ -283,6 +278,16 @@ class AppUpdater @Inject constructor(
     companion object {
         private const val RELEASES_API =
             "https://api.github.com/repos/neel0210/GamePad/releases?per_page=10"
+
+        internal fun isAllowedDownloadUrlHost(host: String): Boolean {
+            val h = host.lowercase()
+            val gw = runCatching { URL(BuildConfig.LICENSE_SERVER_URL).host.lowercase() }.getOrNull()
+            return (!gw.isNullOrEmpty() && h == gw) ||
+                h == "github.com" ||
+                h == "objects.githubusercontent.com" ||
+                h == "release-assets.githubusercontent.com" ||
+                h.endsWith(".githubusercontent.com")
+        }
 
         internal fun extractCommitSha(body: String): String? {
             val regex = Regex("""commit:([0-9a-fA-F]{7,40})""")
