@@ -316,6 +316,16 @@ jobs:
         with:
           path: artifacts
 
+      - name: Flatten Apple artifacts
+        run: |
+          # upload-artifact preserves repo-relative paths when sources span two dirs; flatten them.
+          if [ -d artifacts/gamepad-macos ]; then
+            find artifacts/gamepad-macos -mindepth 2 -type f -exec mv -f {} artifacts/gamepad-macos/ \;
+            ls -la artifacts/gamepad-macos
+          else
+            echo "::warning::No Apple artifacts downloaded"
+          fi
+
       - name: Sign Release Artifacts (Ed25519)
         env:
           RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}

@@ -82,12 +82,27 @@ public final class AppUpdater: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             do {
-                var req = URLRequest(url: Self.releasesEndpoint)
-                req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-                req.setValue("GamePadHost/\(currentVersion)", forHTTPHeaderField: "User-Agent")
-                req.timeoutInterval = 15
-
-                let (data, resp) = try await URLSession.shared.data(for: req)
+                var data: Data?
+                var resp: URLResponse?
+                if let gw = Self.gatewayReleasesURL() {
+                    var greq = URLRequest(url: gw)
+                    greq.setValue("application/json", forHTTPHeaderField: "Accept")
+                    greq.setValue("GamePadHost/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+                    greq.timeoutInterval = 15
+                    if let (d, r) = try? await URLSession.shared.data(for: greq),
+                       let h = r as? HTTPURLResponse, h.statusCode == 200 {
+                        data = d
+                        resp = r
+                    }
+                }
+                if data == nil {
+                    var req = URLRequest(url: Self.releasesEndpoint)
+                    req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+                    req.setValue("GamePadHost/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+                    req.timeoutInterval = 15
+                    (data, resp) = try await URLSession.shared.data(for: req)
+                }
+                guard let data else { return }
                 if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
                     if isAutomatic {
                         status = .idle
@@ -225,9 +240,23 @@ public final class AppUpdater: ObservableObject {
         return fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/GamePadHost.app")
     }
 
+    nonisolated private static func gatewayBaseURL() -> URL? {
+        let raw = (Bundle.main.object(forInfoDictionaryKey: "GamePadLicenseURL") as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard raw.lowercased().hasPrefix("https://"), let url = URL(string: raw) else { return nil }
+        return url
+    }
+
+    nonisolated private static func gatewayReleasesURL() -> URL? {
+        gatewayBaseURL()?.appendingPathComponent("api/v1/releases")
+    }
+
     nonisolated private static func isAllowedDownloadURL(_ url: URL) -> Bool {
         guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else {
             return false
+        }
+        if let gwHost = gatewayBaseURL()?.host?.lowercased(), !gwHost.isEmpty, host == gwHost {
+            return true
         }
         return host == "github.com"
             || host == "objects.githubusercontent.com"
