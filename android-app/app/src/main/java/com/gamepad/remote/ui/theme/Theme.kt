@@ -28,9 +28,9 @@ object AppPalette {
     val IndigoPill = Color(0xFF5B52B0)
     val IndigoBright = Color(0xFF8E87F7)
 
-    val BgDeep = Color(0xFF000000)
-    val HeaderBg = Color(0xFF0B0B0E)
-    val CardSurface = Color(0xFF111116)
+    val BgDeep = Color(0xFF0E0F12)
+    val HeaderBg = Color(0xFF111216)
+    val CardSurface = Color(0xFF15171C)
     val CardSurfaceElevated = Color(0xFF1C1F26)
     val CardInset = Color(0xFF1C1F26)
     val CardBorder = Color(0xFF2A2D36)
