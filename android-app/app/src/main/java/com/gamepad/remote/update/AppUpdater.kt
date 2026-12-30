@@ -143,7 +143,9 @@ class AppUpdater @Inject constructor(
         val u = runCatching { URL(urlStr) }.getOrNull() ?: return false
         if (!u.protocol.equals("https", ignoreCase = true)) return false
         val host = u.host.lowercase()
-        return host == "github.com" ||
+        val gw = runCatching { URL(BuildConfig.LICENSE_SERVER_URL).host.lowercase() }.getOrNull()
+        return (!gw.isNullOrEmpty() && host == gw) ||
+            host == "github.com" ||
             host == "objects.githubusercontent.com" ||
             host == "release-assets.githubusercontent.com" ||
             host.endsWith(".githubusercontent.com")
@@ -208,7 +210,16 @@ class AppUpdater @Inject constructor(
     }
 
     private fun queryReleases(): UpdateState {
-        val conn = (URL(RELEASES_API).openConnection() as HttpURLConnection).apply {
+        val server = BuildConfig.LICENSE_SERVER_URL.trim().trimEnd('/')
+        if (server.startsWith("https://")) {
+            val viaGateway = runCatching { queryReleasesFrom("$server/api/v1/releases") }.getOrNull()
+            if (viaGateway != null && viaGateway !is UpdateState.UpToDate) return viaGateway
+        }
+        return queryReleasesFrom(RELEASES_API)
+    }
+
+    private fun queryReleasesFrom(url: String): UpdateState {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000
             readTimeout = 15_000
             setRequestProperty("Accept", "application/vnd.github+json")

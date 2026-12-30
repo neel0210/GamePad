@@ -305,6 +305,8 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: [resolve-version, build-android-release, build-macos-release, build-windows-exe]
+    # macOS is optional: a stalled/failed macOS runner must never block the signed APK/EXE release.
+    if: ${{ !cancelled() && needs.build-android-release.result == 'success' && needs.build-windows-exe.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -336,8 +338,11 @@ jobs:
             artifacts/gamepad-macos/GamePadHost-RS-macOS.zip \
             artifacts/gamepad-windows-exe/gamepad-host.exe; do
             if [ ! -s "$f" ]; then
-              echo "::error::Expected release artifact missing or empty: $f"
-              exit 1
+              case "$f" in
+                */app-release.apk|*/gamepad-host.exe)
+                  echo "::error::Required release artifact missing or empty: $f"; exit 1 ;;
+                *) echo "::warning::Optional (macOS) artifact missing, skipping: $f"; continue ;;
+              esac
             fi
             openssl pkeyutl -sign -inkey "$PEM" -rawin -in "$f" -out "${f}.sig"
             if [ ! -s "${f}.sig" ]; then
@@ -360,7 +365,9 @@ jobs:
           artifacts = {}
           for path in files:
               if not os.path.isfile(path) or os.path.getsize(path) == 0:
-                  raise SystemExit(f"expected release artifact missing or empty: {path}")
+                  if path.endswith(("app-release.apk", "gamepad-host.exe")):
+                      raise SystemExit(f"required release artifact missing: {path}")
+                  continue
               h = hashlib.sha256()
               with open(path, "rb") as fp:
                   for chunk in iter(lambda: fp.read(65536), b""):
@@ -378,7 +385,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
-          fail_on_unmatched_files: true
+          fail_on_unmatched_files: false
           body: |
             ### One-Line Installer (macOS, Windows Git Bash & Connected Android via ADB)
             ```bash

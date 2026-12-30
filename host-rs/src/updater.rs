@@ -183,6 +183,17 @@ pub fn check_for_updates(state: Arc<Mutex<UpdateState>>, shared: Arc<Mutex<Share
 type LatestReleaseTuple = (String, String, String, String, String);
 
 fn fetch_latest_release() -> Result<Option<LatestReleaseTuple>, String> {
+    let server = crate::license::DEFAULT_SERVER_URL.trim().trim_end_matches('/');
+    if server.starts_with("https://") {
+        let gw = format!("{server}/api/v1/releases");
+        if let Ok(r @ Some(_)) = fetch_latest_release_from(&gw) {
+            return Ok(r);
+        }
+    }
+    fetch_latest_release_from(RELEASES_URL)
+}
+
+fn fetch_latest_release_from(releases_url: &str) -> Result<Option<LatestReleaseTuple>, String> {
     let out = cmd_no_window("curl")
         .args([
             "-sL",
@@ -197,7 +208,7 @@ fn fetch_latest_release() -> Result<Option<LatestReleaseTuple>, String> {
             "Accept: application/vnd.github+json",
             "-H",
             "User-Agent: GamePadHost-RS",
-            RELEASES_URL,
+            releases_url,
         ])
         .output()
         .map_err(|e| format!("curl unavailable: {e}"))?;
@@ -280,7 +291,10 @@ fn is_allowed_download_url(url: &str) -> bool {
         return false;
     };
     let host = rest.split('/').next().unwrap_or("").to_ascii_lowercase();
-    host == "github.com"
+    let server = crate::license::DEFAULT_SERVER_URL.trim().trim_end_matches('/');
+    let gw_host = server.strip_prefix("https://").map(|r| r.split('/').next().unwrap_or(""));
+    (gw_host.is_some_and(|g| !g.is_empty() && host == g))
+        || host == "github.com"
         || host == "objects.githubusercontent.com"
         || host == "release-assets.githubusercontent.com"
         || host.ends_with(".githubusercontent.com")

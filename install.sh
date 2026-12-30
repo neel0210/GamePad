@@ -70,7 +70,11 @@ echo -e "${CYAN}${BOLD}━━━ GamePad Verified Installer ━━━${RESET}"
 echo ""
 
 echo -e "${CYAN}▸${RESET} Checking latest release from GitHub..."
-RELEASE_JSON="$(curl -fsSL --proto '=https' --tlsv1.2 "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null || curl -fsSL --proto '=https' --tlsv1.2 "https://api.github.com/repos/${REPO}/releases?per_page=1" 2>/dev/null || true)"
+RELEASE_JSON=""
+if [[ -n "${GAMEPAD_RELEASE_SERVER:-}" && "${GAMEPAD_RELEASE_SERVER}" == https://* ]]; then
+  RELEASE_JSON="$(curl -fsSL --proto '=https' --tlsv1.2 "${GAMEPAD_RELEASE_SERVER%/}/api/v1/releases/latest" 2>/dev/null || true)"
+fi
+[[ -n "${RELEASE_JSON}" ]] || RELEASE_JSON="$(curl -fsSL --proto '=https' --tlsv1.2 "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null || curl -fsSL --proto '=https' --tlsv1.2 "https://api.github.com/repos/${REPO}/releases?per_page=1" 2>/dev/null || true)"
 TAG_NAME="$(echo "${RELEASE_JSON}" | grep -m1 '"tag_name":' | sed -E 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/' || true)"
 TAG_NAME="${TAG_NAME:-latest}"
 
