@@ -56,7 +56,7 @@ impl HostThemeId {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Classic => "Classic Indigo",
+            Self::Classic => "Obsidian Studio",
             Self::Solar => "Solar",
             Self::Ember => "Ember",
             Self::Amethyst => "Amethyst",
@@ -148,10 +148,10 @@ const fn rgb(hex: u32) -> egui::Color32 {
 pub fn palette_for(id: HostThemeId) -> ThemePalette {
     match id {
         HostThemeId::Classic => ThemePalette {
-            bg_deep: rgb(0x121022), card_surface: rgb(0x1D1A35), card_inset: rgb(0x28244A),
-            card_border: rgb(0x35305E), shell: rgb(0x3D348B), shell_well: rgb(0x2B246D),
-            shell_accent: rgb(0x5B52B0), accent: rgb(0xFF6369), amber: rgb(0xD99B26),
-            status_green: rgb(0x4CC38A), text_primary: rgb(0xF2F0FF), text_secondary: rgb(0xABA7C9),
+            bg_deep: rgb(0x0B0C0E), card_surface: rgb(0x121417), card_inset: rgb(0x191C21),
+            card_border: rgb(0x262A33), shell: rgb(0x191C21), shell_well: rgb(0x121417),
+            shell_accent: rgb(0x3B82F6), accent: rgb(0xEF4444), amber: rgb(0xF59E0B),
+            status_green: rgb(0x10B981), text_primary: rgb(0xF4F5F7), text_secondary: rgb(0x9CA3AF),
         },
         HostThemeId::Solar => ThemePalette {
             bg_deep: rgb(0x141108), card_surface: rgb(0x1F1A0D), card_inset: rgb(0x2D2614),
@@ -248,12 +248,12 @@ pub fn active_palette() -> ThemePalette {
     palette_for(active_theme())
 }
 
-pub const CARD_INSET: egui::Color32 = egui::Color32::from_rgb(40, 36, 74);    // #28244A
-pub const ACCENT_RED: egui::Color32 = egui::Color32::from_rgb(255, 99, 105);  // #FF6369
-pub const AMBER: egui::Color32 = egui::Color32::from_rgb(217, 155, 38);       // #D99B26
-pub const STATUS_GREEN: egui::Color32 = egui::Color32::from_rgb(76, 195, 138);// #4CC38A
-pub const TEXT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(242, 240, 255);// #F2F0FF
-pub const TEXT_SECONDARY: egui::Color32 = egui::Color32::from_rgb(171, 167, 201);// #ABA7C9
+pub const CARD_INSET: egui::Color32 = egui::Color32::from_rgb(25, 28, 33);     // #191C21
+pub const ACCENT_RED: egui::Color32 = egui::Color32::from_rgb(239, 68, 68);    // #EF4444
+pub const AMBER: egui::Color32 = egui::Color32::from_rgb(245, 158, 11);        // #F59E0B
+pub const STATUS_GREEN: egui::Color32 = egui::Color32::from_rgb(16, 185, 129); // #10B981
+pub const TEXT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(244, 245, 247);// #F4F5F7
+pub const TEXT_SECONDARY: egui::Color32 = egui::Color32::from_rgb(156, 163, 175);// #9CA3AF
 
 pub fn configure_native_style(ctx: &egui::Context) {
     #[cfg(target_os = "windows")]
@@ -395,12 +395,12 @@ pub fn card_frame() -> egui::Frame {
     egui::Frame::NONE
         .fill(pal.card_surface)
         .stroke(egui::Stroke::new(1.0_f32, pal.card_border))
-        .corner_radius(12.0)
+        .corner_radius(10.0)
         .shadow(egui::Shadow {
-            offset: [0, 3],
-            blur: 12,
+            offset: [0, 2],
+            blur: 8,
             spread: 0,
-            color: egui::Color32::from_black_alpha(55),
+            color: egui::Color32::from_black_alpha(40),
         })
         .inner_margin(14.0)
 }

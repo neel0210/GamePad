@@ -27,19 +27,19 @@ data class OverlayPalette(
 
 fun paletteForTheme(theme: RemoteTheme): OverlayPalette = when (theme) {
     RemoteTheme.CLASSIC -> OverlayPalette(
-        bgDeep = 0xFF0E0F12,
-        bgGlow = 0xFF2B246D,
-        surface = 0xFF15171C,
-        elevated = 0xFF1C1F26,
-        border = 0xFF2A2D36,
-        accent = 0xFF8E87F7,
-        secondary = 0xFFD99B26,
-        onSecondary = 0xFF241A02,
-        highlight = 0xFFE5484D,
-        quaternary = 0xFF1C9C64,
-        textPrimary = 0xFFF1F3F9,
-        textSecondary = 0xFF9AA1B2,
-        textMuted = 0xFF6F7685
+        bgDeep = 0xFF0B0C0E,
+        bgGlow = 0xFF191C21,
+        surface = 0xFF121417,
+        elevated = 0xFF191C21,
+        border = 0xFF262A33,
+        accent = 0xFF2563EB,
+        secondary = 0xFFF59E0B,
+        onSecondary = 0xFF14161A,
+        highlight = 0xFFEF4444,
+        quaternary = 0xFF10B981,
+        textPrimary = 0xFFF4F5F7,
+        textSecondary = 0xFF9CA3AF,
+        textMuted = 0xFF6B7280
     )
     RemoteTheme.EMERALD -> OverlayPalette(
         bgDeep = 0xFF07120D,

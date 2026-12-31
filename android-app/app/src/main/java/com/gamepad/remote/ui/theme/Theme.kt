@@ -23,58 +23,58 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 object AppPalette {
-    val IndigoShell = Color(0xFF3D348B)
-    val IndigoWell = Color(0xFF2B246D)
-    val IndigoPill = Color(0xFF5B52B0)
-    val IndigoBright = Color(0xFF8E87F7)
+    val IndigoShell = Color(0xFF191C21)
+    val IndigoWell = Color(0xFF121417)
+    val IndigoPill = Color(0xFF3B82F6)
+    val IndigoBright = Color(0xFF3B82F6)
 
-    val BgDeep = Color(0xFF0E0F12)
-    val HeaderBg = Color(0xFF111216)
-    val CardSurface = Color(0xFF15171C)
-    val CardSurfaceElevated = Color(0xFF1C1F26)
-    val CardInset = Color(0xFF1C1F26)
-    val CardBorder = Color(0xFF2A2D36)
-    val AccentRed = Color(0xFFE5484D)
-    val AccentRedBtn = Color(0xFFE5484D)
-    val AppGold = Color(0xFFD99B26)
-    val AppBlue = Color(0xFF5B9BD5)
-    val AppEmerald = Color(0xFF1C9C64)
-    val AppEmeraldBright = Color(0xFF4CC38A)
-    val TextPrimary = Color(0xFFF1F3F9)
-    val TextSecondary = Color(0xFF9AA1B2)
-    val TextMuted = Color(0xFF6F7685)
+    val BgDeep = Color(0xFF0B0C0E)
+    val HeaderBg = Color(0xFF0B0C0E)
+    val CardSurface = Color(0xFF121417)
+    val CardSurfaceElevated = Color(0xFF191C21)
+    val CardInset = Color(0xFF191C21)
+    val CardBorder = Color(0xFF262A33)
+    val AccentRed = Color(0xFFEF4444)
+    val AccentRedBtn = Color(0xFFEF4444)
+    val AppGold = Color(0xFFF59E0B)
+    val AppBlue = Color(0xFF3B82F6)
+    val AppEmerald = Color(0xFF10B981)
+    val AppEmeraldBright = Color(0xFF10B981)
+    val TextPrimary = Color(0xFFF4F5F7)
+    val TextSecondary = Color(0xFF9CA3AF)
+    val TextMuted = Color(0xFF6B7280)
 }
 
 private val ClassicDarkColors = darkColorScheme(
-    primary = AppPalette.IndigoBright,
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = AppPalette.IndigoShell,
-    onPrimaryContainer = Color(0xFFECEBFF),
-    secondary = AppPalette.AccentRed,
+    primary = AppPalette.TextPrimary,
+    onPrimary = AppPalette.BgDeep,
+    primaryContainer = AppPalette.CardInset,
+    onPrimaryContainer = AppPalette.TextPrimary,
+    secondary = AppPalette.AppBlue,
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFF44161A),
-    onSecondaryContainer = Color(0xFFFFDADF),
-    tertiary = AppPalette.AppEmeraldBright,
-    onTertiary = Color(0xFF062617),
-    tertiaryContainer = Color(0xFF123826),
-    onTertiaryContainer = Color(0xFFC8F7DF),
+    secondaryContainer = Color(0xFF172554),
+    onSecondaryContainer = Color(0xFFDBEAFE),
+    tertiary = AppPalette.AppEmerald,
+    onTertiary = Color(0xFF052E16),
+    tertiaryContainer = Color(0xFF064E3B),
+    onTertiaryContainer = Color(0xFFD1FAE5),
     error = AppPalette.AccentRed,
     onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFF44161A),
-    onErrorContainer = Color(0xFFFFDADF),
+    errorContainer = Color(0xFF450A0A),
+    onErrorContainer = Color(0xFFFEE2E2),
     background = AppPalette.BgDeep,
     onBackground = AppPalette.TextPrimary,
     surface = AppPalette.CardSurface,
     onSurface = AppPalette.TextPrimary,
     surfaceVariant = AppPalette.CardSurfaceElevated,
     onSurfaceVariant = AppPalette.TextSecondary,
-    surfaceContainerLowest = Color(0xFF0A0B0E),
+    surfaceContainerLowest = Color(0xFF0B0C0E),
     surfaceContainerLow = AppPalette.CardSurface,
     surfaceContainer = AppPalette.HeaderBg,
     surfaceContainerHigh = AppPalette.CardSurfaceElevated,
-    surfaceContainerHighest = Color(0xFF252933),
+    surfaceContainerHighest = Color(0xFF21252C),
     outline = AppPalette.CardBorder,
-    outlineVariant = Color(0xFF20232B)
+    outlineVariant = Color(0xFF1F232B)
 )
 
 private val GamePadShapes = Shapes(
@@ -124,10 +124,15 @@ fun LogoBadge(
 ) {
     Canvas(modifier = modifier.size(size)) {
         val s = this.size.minDimension
-        drawRoundRect(Color(0xFF3D348B), cornerRadius = androidx.compose.ui.geometry.CornerRadius(s * 0.24f))
-        drawRect(Color.White, Offset(s * 0.19f, s * 0.43f), androidx.compose.ui.geometry.Size(s * 0.42f, s * 0.14f))
-        drawRect(Color.White, Offset(s * 0.33f, s * 0.29f), androidx.compose.ui.geometry.Size(s * 0.14f, s * 0.42f))
-        drawCircle(Color(0xFFE5484D), s * 0.09f, Offset(s * 0.76f, s * 0.5f))
+        drawRoundRect(Color(0xFF191C21), cornerRadius = androidx.compose.ui.geometry.CornerRadius(s * 0.24f))
+        drawRoundRect(
+            Color(0xFF3A414E),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(s * 0.24f),
+            style = Stroke(width = (s * 0.05f).coerceAtLeast(1f))
+        )
+        drawRect(Color(0xFFF4F5F7), Offset(s * 0.19f, s * 0.43f), androidx.compose.ui.geometry.Size(s * 0.42f, s * 0.14f))
+        drawRect(Color(0xFFF4F5F7), Offset(s * 0.33f, s * 0.29f), androidx.compose.ui.geometry.Size(s * 0.14f, s * 0.42f))
+        drawCircle(Color(0xFF3B82F6), s * 0.09f, Offset(s * 0.76f, s * 0.5f))
     }
 }
 
