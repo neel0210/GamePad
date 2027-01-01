@@ -187,12 +187,17 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     if (licenseState.isActivated) {
-                        Surface(shape = CircleShape, color = AppPalette.AppGold) {
+                        Surface(
+                            shape = RoundedCornerShape(7.dp),
+                            color = AppPalette.IndigoShell,
+                            border = BorderStroke(1.dp, AppPalette.IndigoPill)
+                        ) {
                             Text(
                                 text = "PRO",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF241A02),
+                                letterSpacing = 0.6.sp,
+                                color = Color.White,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }

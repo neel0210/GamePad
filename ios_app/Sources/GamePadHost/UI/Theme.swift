@@ -257,6 +257,8 @@ struct CleanSecondaryButtonStyle: ButtonStyle {
             .padding(.vertical, compact ? 6 : 8)
             .background(HostTheme.surfaceInset.opacity(configuration.isPressed ? 0.72 : 1.0))
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .stroke(HostTheme.border, lineWidth: 1)
