@@ -32,26 +32,78 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         headerBar
 
-                        groupHeader("Controller")
-                        controllerCard
-
-                        groupHeader("Gyro Aiming", isPro: true)
-                        gyroCard
-
-                        groupHeader("Controller Skin")
-                        skinCard
-
-                        groupHeader("GamePad Pro")
-                        licenseCard
-
-                        groupHeader("Display & Layout")
-                        displayCard
-
-                        groupHeader("Connection")
-                        connectionCard
-
-                        groupHeader("Updates & About")
-                        aboutCard
+                        SectionCard(padding: 0) {
+                            VStack(spacing: 0) {
+                                settingsNavRow(
+                                    title: "Controller",
+                                    subtitle: "Feel, dead zone, gyro aiming, skins",
+                                    isPro: true
+                                ) {
+                                    settingsSubpage("Controller") {
+                                        groupHeader("Controller Feel")
+                                        controllerFeelCard
+                                        groupHeader("Gyro Aiming", isPro: true)
+                                        gyroCard
+                                        groupHeader("Controller Skin")
+                                        skinCard
+                                    }
+                                }
+                                Divider().background(AppPalette.cardBorder).padding(.horizontal, 16)
+                                settingsNavRow(
+                                    title: "Sound & Haptics",
+                                    subtitle: "Vibration feedback and strength"
+                                ) {
+                                    settingsSubpage("Sound & Haptics") {
+                                        hapticsCard
+                                    }
+                                }
+                                Divider().background(AppPalette.cardBorder).padding(.horizontal, 16)
+                                settingsNavRow(
+                                    title: "Display",
+                                    subtitle: "Keep screen on, FPS counter, left-handed"
+                                ) {
+                                    settingsSubpage("Display") {
+                                        displayCard
+                                    }
+                                }
+                                Divider().background(AppPalette.cardBorder).padding(.horizontal, 16)
+                                settingsNavRow(
+                                    title: "Connection",
+                                    subtitle: "Auto-reconnect, clipboard sync"
+                                ) {
+                                    settingsSubpage("Connection") {
+                                        connectionCard
+                                    }
+                                }
+                                Divider().background(AppPalette.cardBorder).padding(.horizontal, 16)
+                                settingsNavRow(
+                                    title: "GamePad Pro",
+                                    subtitle: "License status and Pro features"
+                                ) {
+                                    settingsSubpage("GamePad Pro") {
+                                        licenseCard
+                                    }
+                                }
+                                Divider().background(AppPalette.cardBorder).padding(.horizontal, 16)
+                                settingsNavRow(
+                                    title: "Updates",
+                                    subtitle: "Check for new releases"
+                                ) {
+                                    settingsSubpage("Updates") {
+                                        updatesCard
+                                    }
+                                }
+                                Divider().background(AppPalette.cardBorder).padding(.horizontal, 16)
+                                settingsNavRow(
+                                    title: "Help",
+                                    subtitle: "FAQ, license & repository"
+                                ) {
+                                    settingsSubpage("Help") {
+                                        aboutCard
+                                    }
+                                }
+                            }
+                        }
                     }
                     .padding(.horizontal, isWide ? 24 : 18)
                     .padding(.vertical, 18)
@@ -126,7 +178,113 @@ struct SettingsView: View {
         .padding(.top, 4)
     }
 
+    private func settingsNavRow<Dest: View>(
+        title: String,
+        subtitle: String,
+        isPro: Bool = false,
+        @ViewBuilder destination: () -> Dest
+    ) -> some View {
+        NavigationLink(destination: destination) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text(title)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(AppPalette.textPrimary)
+                        if isPro {
+                            ProBadge()
+                        }
+                    }
+                    Text(subtitle)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(AppPalette.textSecondary)
+                }
+                Spacer()
+                Text("›")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundColor(AppPalette.textSecondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(minHeight: 60)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func settingsSubpage<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        ZStack {
+            AppPalette.bgDeep.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    content()
+                }
+                .padding(.horizontal, isWide ? 24 : 18)
+                .padding(.vertical, 18)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
     // MARK: - Cards
+
+    private var hapticsCard: some View {
+        SectionCard(padding: 16) {
+            toggleRow(
+                title: "Haptic feedback",
+                subtitle: appState.hapticsEnabled ? "Vibrate on button press" : "Disabled",
+                isOn: $appState.hapticsEnabled
+            )
+        }
+    }
+
+    private var controllerFeelCard: some View {
+        SectionCard(padding: 16) {
+            VStack(spacing: 0) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Console layout")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(AppPalette.textPrimary)
+                        Text(isPad ? "Saves separate landscape & portrait layouts" : "Active controller layout")
+                            .font(.system(size: 12))
+                            .foregroundColor(AppPalette.textSecondary)
+                    }
+                    Spacer()
+                    Picker("Console", selection: $appState.consoleLayout) {
+                        ForEach(ConsoleLayoutType.allCases) { layout in
+                            Text(layout.shortLabel).tag(layout)
+                        }
+                    }
+                    .labelsHidden()
+                    .tint(AppPalette.indigoBright)
+                }
+                .padding(.vertical, 6)
+
+                Divider().background(AppPalette.cardBorder)
+
+                sliderRow(
+                    label: "Stick & D-Pad dead zone",
+                    valueText: "\(Int(appState.deadZone * 100))%",
+                    value: $appState.deadZone,
+                    range: 0.05...0.35
+                )
+            }
+        }
+    }
+
+    private var updatesCard: some View {
+        SectionCard(padding: 16) {
+            IOSUpdateStatusRow(updater: appState.updater)
+        }
+    }
 
     private var controllerCard: some View {
         SectionCard(padding: 16) {
