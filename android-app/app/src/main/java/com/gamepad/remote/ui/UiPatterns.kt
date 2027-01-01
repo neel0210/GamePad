@@ -324,9 +324,18 @@ internal fun SpeedDial(
     }
 }
 
-/** Shimmering placeholder block for skeleton loading states. */
+/** Shimmering placeholder block for skeleton loading states. Static grey when reduced motion is active. */
 @Composable
 internal fun SkeletonBox(modifier: Modifier = Modifier, cornerRadius: Dp = 10.dp) {
+    val reduced = rememberReducedMotion()
+    if (reduced) {
+        Box(
+            modifier = modifier
+                .clip(RoundedCornerShape(cornerRadius))
+                .background(Color.White.copy(alpha = 0.08f))
+        )
+        return
+    }
     val transition = rememberInfiniteTransition(label = "skeleton")
     val offset by transition.animateFloat(
         initialValue = -1f,
@@ -341,7 +350,7 @@ internal fun SkeletonBox(modifier: Modifier = Modifier, cornerRadius: Dp = 10.dp
                 Brush.linearGradient(
                     colors = listOf(
                         Color.White.copy(alpha = 0.05f),
-                        Color.White.copy(alpha = 0.14f),
+                        Color.White.copy(alpha = 0.13f),
                         Color.White.copy(alpha = 0.05f)
                     ),
                     start = androidx.compose.ui.geometry.Offset(offset * 300f, 0f),
@@ -351,22 +360,123 @@ internal fun SkeletonBox(modifier: Modifier = Modifier, cornerRadius: Dp = 10.dp
     )
 }
 
-/** Skeleton row shaped like a discovered/saved host row. */
+/** Exact-height (62 dp) skeleton row matching a discovered Wi-Fi host card. */
 @Composable
 internal fun HostSkeletonRow(modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(10.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = modifier.fillMaxWidth().height(62.dp)
     ) {
-        SkeletonBox(modifier = Modifier.size(44.dp), cornerRadius = 14.dp)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-            SkeletonBox(modifier = Modifier.fillMaxWidth(0.55f).height(14.dp))
-            SkeletonBox(modifier = Modifier.fillMaxWidth(0.35f).height(11.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.weight(1f)) {
+                SkeletonBox(modifier = Modifier.fillMaxWidth(0.52f).height(14.dp), cornerRadius = 5.dp)
+                SkeletonBox(modifier = Modifier.fillMaxWidth(0.36f).height(11.dp), cornerRadius = 4.dp)
+            }
+            SkeletonBox(modifier = Modifier.width(46.dp).height(16.dp), cornerRadius = 5.dp)
         }
-        SkeletonBox(modifier = Modifier.width(52.dp).height(26.dp), cornerRadius = 13.dp)
+    }
+}
+
+/**
+ * 200 ms gated skeleton handoff for host discovery:
+ * - No skeleton at all if hosts arrive within [Motion.SKELETON_GATE_MS].
+ * - Exact-height placeholder rows crossfade into real host rows in ~200 ms,
+ *   staggered 50 ms per row via opacity + graphicsLayer (zero layout shift).
+ */
+@Composable
+internal fun DiscoveredHostsHandoff(
+    hosts: List<com.gamepad.remote.discovery.DiscoveredHost>,
+    isScanning: Boolean,
+    onSelectHost: (com.gamepad.remote.discovery.DiscoveredHost) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val reduced = rememberReducedMotion()
+    var showSkeleton by remember { mutableStateOf(false) }
+    LaunchedEffect(isScanning, hosts.isEmpty()) {
+        if (isScanning && hosts.isEmpty()) {
+            delay(Motion.SKELETON_GATE_MS)
+            if (hosts.isEmpty()) showSkeleton = true
+        } else {
+            showSkeleton = false
+        }
+    }
+    androidx.compose.animation.AnimatedContent(
+        targetState = when {
+            hosts.isNotEmpty() -> 1
+            showSkeleton -> 0
+            else -> -1
+        },
+        transitionSpec = {
+            androidx.compose.animation.ContentTransform(
+                targetContentEnter = fadeIn(tween(if (reduced) Motion.REDUCED_FADE_MS else Motion.FADE_MS)),
+                initialContentExit = fadeOut(tween(if (reduced) Motion.REDUCED_FADE_MS else Motion.FADE_MS)),
+                sizeTransform = null
+            )
+        },
+        label = "hostDiscoveryHandoff",
+        modifier = modifier.fillMaxWidth()
+    ) { phase ->
+        when (phase) {
+            0 -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HostSkeletonRow()
+                HostSkeletonRow()
+            }
+            1 -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                hosts.forEachIndexed { idx, host ->
+                    var shown by remember(host.id) { mutableStateOf(false) }
+                    LaunchedEffect(host.id) {
+                        delay(idx * Motion.STAGGER_MS.toLong())
+                        shown = true
+                    }
+                    val rowAlpha by animateFloatAsState(
+                        targetValue = if (shown) 1f else 0f,
+                        animationSpec = Motion.fade(reduced),
+                        label = "hostRowAlpha"
+                    )
+                    val interaction = remember { MutableInteractionSource() }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(10.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(62.dp)
+                            .graphicsLayer { alpha = rowAlpha }
+                            .pressScale(interaction)
+                            .clickable(interactionSource = interaction, indication = null) { onSelectHost(host) }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(host.name, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text(
+                                    "${host.address}:${host.port}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                            Text(
+                                "Pair ›",
+                                color = AppPalette.IndigoBright,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
+            else -> Spacer(Modifier.height(0.dp))
+        }
     }
 }
 

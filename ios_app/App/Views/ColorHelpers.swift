@@ -210,6 +210,7 @@ struct AndroidFillButtonStyle: ButtonStyle {
     var cornerRadius: CGFloat = 12
     var minHeight: CGFloat = 48
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -222,8 +223,8 @@ struct AndroidFillButtonStyle: ButtonStyle {
                     .fill(background)
             )
             .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.45)
-            .scaleEffect(configuration.isPressed ? 0.985 : 1)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? Motion.pressScale : 1)
+            .animation(reduceMotion ? Motion.reducedFade : Motion.press, value: configuration.isPressed)
     }
 }
 
@@ -233,6 +234,7 @@ struct AndroidOutlineButtonStyle: ButtonStyle {
     var cornerRadius: CGFloat = 12
     var minHeight: CGFloat = 44
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -248,8 +250,9 @@ struct AndroidOutlineButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(borderColor, lineWidth: 1)
             )
-            .opacity(isEnabled ? 1 : 0.45)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+            .opacity(isEnabled ? (configuration.isPressed && reduceMotion ? 0.72 : 1) : 0.45)
+            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? Motion.pressScale : 1)
+            .animation(reduceMotion ? Motion.reducedFade : Motion.press, value: configuration.isPressed)
     }
 }
 

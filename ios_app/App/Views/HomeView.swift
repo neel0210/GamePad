@@ -337,48 +337,17 @@ struct HomeView: View {
                 }
                 .padding(.top, 2)
 
-                if discovery.isScanning && discovery.hosts.isEmpty {
-                    ProgressView()
-                        .progressViewStyle(.linear)
-                        .tint(AppPalette.indigoBright)
-                }
-
-                if !discovery.hosts.isEmpty {
-                    VStack(spacing: 8) {
-                        ForEach(discovery.hosts) { host in
-                            Button {
-                                manualTarget = ManualPairTarget(
-                                    name: host.name,
-                                    address: host.address,
-                                    port: host.port,
-                                    endpoint: host.endpoint
-                                )
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(host.name)
-                                            .font(.system(size: 14, weight: .semibold))
-                                            .foregroundColor(AppPalette.textPrimary)
-                                            .lineLimit(1)
-                                        Text(host.address.isEmpty ? "Bonjour · Wi-Fi / Peer-to-Peer" : "\(host.address):\(String(host.port))")
-                                            .font(.system(size: 12).monospaced())
-                                            .foregroundColor(AppPalette.textSecondary)
-                                    }
-                                    Spacer()
-                                    Text("Pair ›")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundColor(AppPalette.indigoBright)
-                                }
-                                .padding(12)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(AppPalette.cardSurfaceElevated)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(appState.isConnecting)
-                        }
-                    }
+                DiscoveredHostsHandoffView(
+                    hosts: discovery.hosts,
+                    isScanning: discovery.isScanning,
+                    isDisabled: appState.isConnecting
+                ) { host in
+                    manualTarget = ManualPairTarget(
+                        name: host.name,
+                        address: host.address,
+                        port: host.port,
+                        endpoint: host.endpoint
+                    )
                 }
             }
         }

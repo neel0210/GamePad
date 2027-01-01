@@ -613,12 +613,11 @@ fun HomeScreen(
                             Text("Rescan", style = MaterialTheme.typography.labelMedium)
                         }
                     }
-                    if (isScanningHosts && hosts.isEmpty()) {
-                        HostSkeletonRow()
-                        HostSkeletonRow()
-                    } else if (isScanningHosts) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
+                    DiscoveredHostsHandoff(
+                        hosts = hosts,
+                        isScanning = isScanningHosts,
+                        onSelectHost = onPairHost
+                    )
                 }
             }
 
