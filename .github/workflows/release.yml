@@ -42,8 +42,8 @@ jobs:
               exit 1
               ;;
           esac
-          if ! printf '%s' "$TAG_NAME" | grep -Eq '^v0\.[0-9]+$'; then
-            echo "::error::Release tag must look like v0.<number>, got: $TAG_NAME"
+          if ! printf '%s' "$TAG_NAME" | grep -Eq '^v0\.[0-9]+(\.[0-9]+)?$'; then
+            echo "::error::Release tag must look like v0.<number> or v0.<number>.<patch>, got: $TAG_NAME"
             exit 1
           fi
           echo "version=${TAG_NAME#v}" >> "$GITHUB_OUTPUT"

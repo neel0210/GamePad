@@ -28,15 +28,16 @@ android {
             ?.removePrefix("v")
             ?.takeIf { it.isNotEmpty() }
             ?: "0.91"
-        // Version code derives from the version name (0.91 -> 91) so
-        // every artifact of a release carries the same number.
+        // Version code derives from the version name (0.96.1 -> 9601, 0.97 -> 9700)
+        // so patch releases always produce a strictly higher Android versionCode.
         versionCode = System.getenv("GAMEPAD_VERSION_CODE")
             ?.trim()
             ?.toIntOrNull()
             ?: (versionName ?: "0.91").split(".").let { parts ->
                 val major = parts.getOrNull(0)?.toIntOrNull() ?: 0
                 val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
-                (major * 100 + minor).coerceAtLeast(31)
+                val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
+                (major * 10000 + minor * 100 + patch).coerceAtLeast(31)
             }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
