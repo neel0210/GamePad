@@ -332,4 +332,36 @@ struct ProgressActionButtonView: View {
         .disabled(isDisabled)
     }
 }
+// MARK: - Item #7: Number Roll (per-digit tabular roll, single VoiceOver readout)
+
+struct RollingNumberTextView: View {
+    let text: String
+    var font: Font = .system(size: 12, weight: .semibold).monospacedDigit()
+    var color: Color = AppPalette.indigoBright
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(text.enumerated()), id: \.offset) { _, ch in
+                Text(String(ch))
+                    .font(font)
+                    .foregroundColor(color)
+                    .id("\(ch)")
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .move(edge: .bottom).combined(with: .opacity),
+                                removal: .move(edge: .top).combined(with: .opacity)
+                            )
+                    )
+            }
+        }
+        .clipped()
+        .animation(reduceMotion ? Motion.reducedFade : Motion.small, value: text)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+    }
+}
 #endif

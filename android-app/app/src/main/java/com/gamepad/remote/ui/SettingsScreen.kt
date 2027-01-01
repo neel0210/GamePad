@@ -1,5 +1,7 @@
 package com.gamepad.remote.ui
 
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -36,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -168,7 +172,8 @@ fun SettingsBottomSheetContent(
                         valueText = "${(settings.hapticStrength * 100).roundToInt()}%",
                         value = settings.hapticStrength,
                         onValueChange = viewModel::setHapticStrength,
-                        range = 0.1f..1f
+                        range = 0.1f..1f,
+                        steps = 8
                     )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -180,7 +185,8 @@ fun SettingsBottomSheetContent(
                         viewModel.setStickDeadzone(it)
                         viewModel.setDeadZone(it)
                     },
-                    range = 0.05f..0.35f
+                    range = 0.05f..0.35f,
+                    steps = 29
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 SettingSliderRow(
@@ -188,7 +194,8 @@ fun SettingsBottomSheetContent(
                     valueText = "${"%.1f".format(settings.stickSensitivity)}×",
                     value = settings.stickSensitivity,
                     onValueChange = viewModel::setStickSensitivity,
-                    range = 0.5f..2.0f
+                    range = 0.5f..2.0f,
+                    steps = 14
                 )
             }
         }
@@ -297,7 +304,8 @@ fun SettingsBottomSheetContent(
                             valueText = "${"%.1f".format(settings.gyroSensitivity)}×",
                             value = settings.gyroSensitivity,
                             onValueChange = viewModel::setGyroSensitivity,
-                            range = 0.2f..3.0f
+                            range = 0.2f..3.0f,
+                            steps = 27
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         SettingSliderRow(
@@ -305,7 +313,8 @@ fun SettingsBottomSheetContent(
                             valueText = "${(settings.gyroDeadzone * 57.3f).roundToInt()}°/s",
                             value = settings.gyroDeadzone,
                             onValueChange = viewModel::setGyroDeadzone,
-                            range = 0f..0.15f
+                            range = 0f..0.15f,
+                            steps = 14
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         SettingSliderRow(
@@ -313,7 +322,8 @@ fun SettingsBottomSheetContent(
                             valueText = "${(settings.gyroSmoothing * 100).roundToInt()}%",
                             value = settings.gyroSmoothing,
                             onValueChange = viewModel::setGyroSmoothing,
-                            range = 0f..0.9f
+                            range = 0f..0.9f,
+                            steps = 17
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         SettingToggleRow(
@@ -444,7 +454,7 @@ fun SettingsBottomSheetContent(
                             val copiesText = if (licenseState.copiesUsed != null && licenseState.maxCopies != null) {
                                 " · ${licenseState.copiesUsed}/${licenseState.maxCopies} devices"
                             } else ""
-                            Text(
+                            RollingNumberText(
                                 text = "Activated · $planLabel$copiesText",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
@@ -765,8 +775,17 @@ private fun SettingSliderRow(
     valueText: String,
     value: Float,
     onValueChange: (Float) -> Unit,
-    range: ClosedFloatingPointRange<Float>
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int = 14
 ) {
+    val view = LocalView.current
+    val intervals = (steps + 1).coerceAtLeast(1)
+    fun indexOf(v: Float): Int {
+        val span = (range.endInclusive - range.start).coerceAtLeast(1e-5f)
+        return (((v - range.start) / span) * intervals).roundToInt().coerceIn(0, intervals)
+    }
+    var lastDetent by remember { mutableIntStateOf(indexOf(value)) }
+
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -784,7 +803,7 @@ private fun SettingSliderRow(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
-                Text(
+                RollingNumberText(
                     text = valueText,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -795,8 +814,22 @@ private fun SettingSliderRow(
         }
         Slider(
             value = value,
-            onValueChange = onValueChange,
-            valueRange = range
+            onValueChange = { next ->
+                val idx = indexOf(next)
+                if (idx != lastDetent) {
+                    lastDetent = idx
+                    val code = if (Build.VERSION.SDK_INT >= 34) {
+                        HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+                    } else {
+                        HapticFeedbackConstants.CLOCK_TICK
+                    }
+                    view.performHapticFeedback(code)
+                }
+                val snapped = range.start + (range.endInclusive - range.start) * (idx.toFloat() / intervals)
+                onValueChange(snapped)
+            },
+            valueRange = range,
+            steps = steps
         )
     }
 }

@@ -158,9 +158,10 @@ struct SettingsView: View {
 
                 sliderRow(
                     label: "Stick & D-Pad dead zone",
-                    valueText: "\(Int(appState.deadZone * 100))%",
+                    valueText: "\(Int((appState.deadZone * 100).rounded()))%",
                     value: $appState.deadZone,
-                    range: 0.05...0.35
+                    range: 0.05...0.35,
+                    step: 0.01
                 )
 
                 if let controllerName = appState.connectedPhysicalControllerName {
@@ -195,7 +196,8 @@ struct SettingsView: View {
                         label: "Gyro sensitivity",
                         valueText: String(format: "%.1f×", appState.gyroSensitivity),
                         value: $appState.gyroSensitivity,
-                        range: 0.2...3.0
+                        range: 0.2...3.0,
+                        step: 0.1
                     )
                 }
             }
@@ -473,17 +475,27 @@ struct SettingsView: View {
         label: String,
         valueText: String,
         value: Binding<Double>,
-        range: ClosedRange<Double>
+        range: ClosedRange<Double>,
+        step: Double = 0.05
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let snappedBinding = Binding<Double>(
+            get: { value.wrappedValue },
+            set: { next in
+                let prevStep = Int(((value.wrappedValue - range.lowerBound) / step).rounded())
+                let nextStep = Int(((next - range.lowerBound) / step).rounded())
+                if nextStep != prevStep {
+                    Motion.selectionTick()
+                }
+                value.wrappedValue = next
+            }
+        )
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(label)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(AppPalette.textPrimary)
                 Spacer()
-                Text(valueText)
-                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                    .foregroundColor(AppPalette.indigoBright)
+                RollingNumberTextView(text: valueText)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(
@@ -495,7 +507,7 @@ struct SettingsView: View {
                             .strokeBorder(AppPalette.cardBorder, lineWidth: 1)
                     )
             }
-            Slider(value: value, in: range)
+            Slider(value: snappedBinding, in: range, step: step)
                 .tint(AppPalette.indigoBright)
         }
         .padding(.vertical, 6)

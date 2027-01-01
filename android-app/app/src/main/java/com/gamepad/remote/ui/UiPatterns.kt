@@ -14,6 +14,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -762,6 +765,73 @@ internal fun ProgressActionButton(
                 ProgressBtnPhase.Idle, ProgressBtnPhase.Failed -> {
                     Text(idleLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Item #7 — Number roll with tabular digits (`tnum`).
+ * - Rolls only the characters/digits that changed; unchanged digits stay completely still.
+ * - Tabular figures keep every digit the exact same width so nothing beside it shifts.
+ * - Single merged `contentDescription` so TalkBack reads the new value once, never per digit step.
+ */
+@Composable
+internal fun RollingNumberText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.labelMedium,
+    fontWeight: FontWeight = FontWeight.SemiBold,
+    color: Color = MaterialTheme.colorScheme.primary
+) {
+    val reduced = rememberReducedMotion()
+    val tabularStyle = remember(style) { style.copy(fontFeatureSettings = "tnum") }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = text
+        }
+    ) {
+        text.forEachIndexed { idx, ch ->
+            if (ch.isDigit()) {
+                val digitVal = ch.digitToInt()
+                AnimatedContent(
+                    targetState = digitVal,
+                    transitionSpec = {
+                        if (reduced) {
+                            ContentTransform(
+                                fadeIn(tween(Motion.REDUCED_FADE_MS)),
+                                fadeOut(tween(Motion.REDUCED_FADE_MS)),
+                                sizeTransform = null
+                            )
+                        } else {
+                            val up = targetState > initialState
+                            ContentTransform(
+                                targetContentEnter = slideInVertically(Motion.small()) { h -> if (up) h else -h } +
+                                    fadeIn(tween(150)),
+                                initialContentExit = slideOutVertically(Motion.small()) { h -> if (up) -h else h } +
+                                    fadeOut(tween(150)),
+                                sizeTransform = null
+                            )
+                        }
+                    },
+                    label = "digitRoll_$idx"
+                ) { d ->
+                    Text(
+                        text = d.toString(),
+                        style = tabularStyle,
+                        fontWeight = fontWeight,
+                        color = color,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            } else {
+                Text(
+                    text = ch.toString(),
+                    style = tabularStyle,
+                    fontWeight = fontWeight,
+                    color = color
+                )
             }
         }
     }
