@@ -543,8 +543,8 @@ fun SettingsBottomSheetContent(
             }
         }
 
-        // App & Updates
-        SettingsGroupHeader("About")
+        // Updates
+        SettingsGroupHeader("Updates")
         SectionCard {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Row(
@@ -614,8 +614,13 @@ fun SettingsBottomSheetContent(
                         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
                     )
                 }
-                if (onOpenHelpAndAbout != null) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            }
+        }
+
+        if (onOpenHelpAndAbout != null) {
+            SettingsGroupHeader("Help")
+            SectionCard {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -624,11 +629,17 @@ fun SettingsBottomSheetContent(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text("Help & About", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                            Text("FAQ, license & developer repository", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Text("Open ›", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                        Text(
+                            "Help & About",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            "›",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
