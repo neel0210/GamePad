@@ -35,7 +35,7 @@ struct SettingsView: View {
                         groupHeader("Controller")
                         controllerCard
 
-                        groupHeader("Gyro Aiming")
+                        groupHeader("Gyro Aiming", isPro: true)
                         gyroCard
 
                         groupHeader("Controller Skin")
@@ -50,7 +50,7 @@ struct SettingsView: View {
                         groupHeader("Connection")
                         connectionCard
 
-                        groupHeader("About")
+                        groupHeader("Updates & About")
                         aboutCard
                     }
                     .padding(.horizontal, isWide ? 24 : 18)
@@ -112,13 +112,18 @@ struct SettingsView: View {
         .padding(.bottom, 4)
     }
 
-    private func groupHeader(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.system(size: 11, weight: .bold))
-            .tracking(0.6)
-            .foregroundColor(AppPalette.textSecondary)
-            .padding(.horizontal, 4)
-            .padding(.top, 4)
+    private func groupHeader(_ title: String, isPro: Bool = false) -> some View {
+        HStack(spacing: 8) {
+            Text(title.uppercased())
+                .font(.system(size: 11, weight: .bold))
+                .tracking(0.6)
+                .foregroundColor(AppPalette.textSecondary)
+            if isPro {
+                ProBadge()
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
     }
 
     // MARK: - Cards
