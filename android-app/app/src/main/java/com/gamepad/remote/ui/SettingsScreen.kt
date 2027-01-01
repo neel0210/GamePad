@@ -61,6 +61,16 @@ import com.gamepad.remote.ui.theme.AppPalette
 import com.gamepad.remote.update.UpdateState
 import kotlin.math.roundToInt
 
+private enum class SettingsCategory(val title: String, val subtitle: String, val isPro: Boolean = false) {
+    CONTROLLER("Controller", "Feel, dead zone, gyro aiming, skins", isPro = true),
+    SOUND_HAPTICS("Sound & Haptics", "Vibration feedback and strength"),
+    DISPLAY("Display", "Keep screen on, FPS counter, left-handed"),
+    CONNECTION("Connection", "Auto-reconnect, clipboard sync"),
+    PRO("GamePad Pro", "License status and Pro features"),
+    UPDATES("Updates", "Check for new releases"),
+    HELP("Help", "FAQ, license & repository")
+}
+
 @Composable
 fun SettingsScreen(viewModel: MainViewModel) {
     Column(
@@ -94,8 +104,10 @@ fun SettingsBottomSheetContent(
     var showClipboardDialog by remember { mutableStateOf(false) }
     var showActivationDialog by remember { mutableStateOf(false) }
     var clipboardInput by remember { mutableStateOf("") }
+    var activeCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     val licenseState by viewModel.licenseState.collectAsState()
     val proUnlocked = licenseState.isActivated && (licenseState.payload?.hasAccentThemesFlag == true)
+    val gyroProUnlocked = licenseState.isActivated && licenseState.payload != null
 
     Column(
         modifier = Modifier
@@ -114,22 +126,40 @@ fun SettingsBottomSheetContent(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (activeCategory != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.clickable { activeCategory = null }
+                    ) {
+                        Text(
+                            "‹ Back",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
                 Text(
-                    "Settings",
+                    activeCategory?.title ?: "Settings",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Text(
-                        text = "v$versionName",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
+                if (activeCategory == null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Text(
+                            text = "v$versionName",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
                 }
             }
             if (onDone != null) {
@@ -150,6 +180,71 @@ fun SettingsBottomSheetContent(
             }
         }
 
+        if (activeCategory == null) {
+            SectionCard {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    SettingsCategory.entries.forEachIndexed { idx, cat ->
+                        if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 60.dp)
+                                .clickable {
+                                    if (cat == SettingsCategory.HELP && onOpenHelpAndAbout != null) {
+                                        onOpenHelpAndAbout()
+                                    } else {
+                                        activeCategory = cat
+                                    }
+                                }
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = cat.title,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (cat.isPro) {
+                                        Surface(
+                                            shape = RoundedCornerShape(4.dp),
+                                            color = AppPalette.IndigoShell,
+                                            border = BorderStroke(1.dp, AppPalette.IndigoPill)
+                                        ) {
+                                            Text(
+                                                text = "PRO",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = cat.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = "›",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (activeCategory == SettingsCategory.SOUND_HAPTICS) {
         // Sound & Haptics
         SettingsGroupHeader("Sound & Haptics")
         SectionCard {
@@ -172,7 +267,9 @@ fun SettingsBottomSheetContent(
                 }
             }
         }
+        }
 
+        if (activeCategory == SettingsCategory.CONTROLLER) {
         // Feel & Tuning
         SettingsGroupHeader("Controller Feel")
         SectionCard {
@@ -382,7 +479,9 @@ fun SettingsBottomSheetContent(
                 )
             }
         }
+        }
 
+        if (activeCategory == SettingsCategory.PRO) {
         // Dedicated GamePad Pro section (showcases Pro features when not activated)
         SettingsGroupHeader("GamePad Pro")
         SectionCard {
@@ -481,7 +580,9 @@ fun SettingsBottomSheetContent(
                 )
             }
         }
+        }
 
+        if (activeCategory == SettingsCategory.DISPLAY) {
         // Screen & Layout
         SettingsGroupHeader("Display & Layout")
         SectionCard {
@@ -508,7 +609,9 @@ fun SettingsBottomSheetContent(
                 )
             }
         }
+        }
 
+        if (activeCategory == SettingsCategory.CONNECTION) {
         // Connection
         SettingsGroupHeader("Connection")
         SectionCard {
@@ -542,7 +645,9 @@ fun SettingsBottomSheetContent(
                 }
             }
         }
+        }
 
+        if (activeCategory == SettingsCategory.UPDATES) {
         // Updates
         SettingsGroupHeader("Updates")
         SectionCard {
@@ -617,32 +722,6 @@ fun SettingsBottomSheetContent(
             }
         }
 
-        if (onOpenHelpAndAbout != null) {
-            SettingsGroupHeader("Help")
-            SectionCard {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
-                            .clickable(onClick = onOpenHelpAndAbout),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Help & About",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            "›",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
         }
 
         Spacer(Modifier.height(12.dp))
