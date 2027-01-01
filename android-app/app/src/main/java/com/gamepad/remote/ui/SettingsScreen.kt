@@ -150,8 +150,8 @@ fun SettingsBottomSheetContent(
             }
         }
 
-        // Feel & Tuning
-        SettingsGroupHeader("Controller Feel")
+        // Sound & Haptics
+        SettingsGroupHeader("Sound & Haptics")
         SectionCard {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 SettingToggleRow(
@@ -161,6 +161,7 @@ fun SettingsBottomSheetContent(
                     onCheckedChange = { viewModel.setVibrationDisabled(!it) }
                 )
                 if (!settings.vibrationDisabled) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     SettingSliderRow(
                         label = "Vibration strength",
                         valueText = "${(settings.hapticStrength * 100).roundToInt()}%",
@@ -169,7 +170,13 @@ fun SettingsBottomSheetContent(
                         range = 0.1f..1f
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            }
+        }
+
+        // Feel & Tuning
+        SettingsGroupHeader("Controller Feel")
+        SectionCard {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 SettingSliderRow(
                     label = "Stick & D-Pad dead zone",
                     valueText = "${(settings.stickDeadzone * 100).roundToInt()}%",
@@ -192,7 +199,7 @@ fun SettingsBottomSheetContent(
         }
 
         // Gyro aiming
-        SettingsGroupHeader("Gyro Aiming")
+        SettingsGroupHeader("Gyro Aiming", isPro = true)
         SectionCard {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 if (!viewModel.gyroAvailable) {
@@ -537,7 +544,7 @@ fun SettingsBottomSheetContent(
         }
 
         // App & Updates
-        SettingsGroupHeader("Updates & Info")
+        SettingsGroupHeader("About")
         SectionCard {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Row(
@@ -660,14 +667,34 @@ fun SettingsBottomSheetContent(
 }
 
 @Composable
-private fun SettingsGroupHeader(title: String) {
-    Text(
-        text = title.uppercase(),
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+private fun SettingsGroupHeader(title: String, isPro: Boolean = false) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.padding(horizontal = 4.dp)
-    )
+    ) {
+        Text(
+            text = title.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (isPro) {
+            Surface(
+                shape = RoundedCornerShape(4.dp),
+                color = AppPalette.IndigoShell,
+                border = BorderStroke(1.dp, AppPalette.IndigoPill)
+            ) {
+                Text(
+                    text = "PRO",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                )
+            }
+        }
+    }
 }
 
 @Composable
