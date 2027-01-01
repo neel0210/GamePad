@@ -7,7 +7,7 @@ package com.gamepad.remote.data
  * on the JVM. Palettes live in `gamepad/OverlayPalette.kt`.
  */
 enum class RemoteTheme(val label: String, val isAccent: Boolean = false) {
-    CLASSIC("Obsidian"),
+    CLASSIC("Indigo"),
     EMERALD("Emerald"),
     SUNSET("Sunset"),
     AURORA("Aurora"),

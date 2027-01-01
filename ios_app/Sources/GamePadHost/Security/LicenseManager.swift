@@ -915,6 +915,24 @@ public final class LicenseStore: ObservableObject {
         onActivationChanged?(false)
     }
 
+    private static func hardwareModel() -> String {
+        var size: size_t = 0
+        guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 0 else { return "" }
+        var buffer = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("hw.model", &buffer, &size, nil, 0) == 0 else { return "" }
+        return String(cString: buffer)
+    }
+
+    private static func cpuArch() -> String {
+        #if arch(arm64)
+        return "arm64"
+        #elseif arch(x86_64)
+        return "x86_64"
+        #else
+        return ""
+        #endif
+    }
+
     private func postServer(baseUrl: String, path: String, key: String, deviceId: String) async -> ServerActivateResp? {
         guard Self.isAllowedServerUrl(baseUrl), let url = URL(string: "\(baseUrl)\(path)") else { return nil }
         var req = URLRequest(url: url, timeoutInterval: 8.0)
@@ -925,6 +943,9 @@ public final class LicenseStore: ObservableObject {
             "device_id": deviceId,
             "platform": "macos",
             "device_name": Host.current().localizedName ?? "Mac",
+            "device_model": Self.hardwareModel(),
+            "os_version": "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
+            "arch": Self.cpuArch(),
             "app_version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.91"
         ]
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)

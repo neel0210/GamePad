@@ -13,29 +13,29 @@ extension Color {
 
 /// Exact Android APK `AppPalette` & `ClassicDarkColors` tokens (`Theme.kt`).
 enum AppPalette {
-    static let indigoShell = Color(hexRgb: 0x191C21)
-    static let indigoWell = Color(hexRgb: 0x121417)
-    static let indigoPill = Color(hexRgb: 0x3B82F6)
-    static let indigoBright = Color(hexRgb: 0x3B82F6)
+    static let indigoShell = Color(hexRgb: 0x3D348B)
+    static let indigoWell = Color(hexRgb: 0x2B246D)
+    static let indigoPill = Color(hexRgb: 0x5B52B0)
+    static let indigoBright = Color(hexRgb: 0x8E87F7)
 
-    static let bgDeep = Color(hexRgb: 0x0B0C0E)
-    static let headerBg = Color(hexRgb: 0x0B0C0E)
-    static let cardSurface = Color(hexRgb: 0x121417)
-    static let cardSurfaceElevated = Color(hexRgb: 0x191C21)
-    static let cardInset = Color(hexRgb: 0x191C21)
-    static let cardBorder = Color(hexRgb: 0x262A33)
-    static let surfaceContainerHighest = Color(hexRgb: 0x21252C)
+    static let bgDeep = Color(hexRgb: 0x0E0F12)
+    static let headerBg = Color(hexRgb: 0x111216)
+    static let cardSurface = Color(hexRgb: 0x15171C)
+    static let cardSurfaceElevated = Color(hexRgb: 0x1C1F26)
+    static let cardInset = Color(hexRgb: 0x1C1F26)
+    static let cardBorder = Color(hexRgb: 0x2A2D36)
+    static let surfaceContainerHighest = Color(hexRgb: 0x252933)
 
-    static let accentRed = Color(hexRgb: 0xEF4444)
-    static let accentRedBtn = Color(hexRgb: 0xEF4444)
-    static let appGold = Color(hexRgb: 0xF59E0B)
-    static let appBlue = Color(hexRgb: 0x3B82F6)
-    static let appEmerald = Color(hexRgb: 0x10B981)
-    static let appEmeraldBright = Color(hexRgb: 0x10B981)
+    static let accentRed = Color(hexRgb: 0xE5484D)
+    static let accentRedBtn = Color(hexRgb: 0xE5484D)
+    static let appGold = Color(hexRgb: 0xD99B26)
+    static let appBlue = Color(hexRgb: 0x5B9BD5)
+    static let appEmerald = Color(hexRgb: 0x1C9C64)
+    static let appEmeraldBright = Color(hexRgb: 0x4CC38A)
 
-    static let textPrimary = Color(hexRgb: 0xF4F5F7)
-    static let textSecondary = Color(hexRgb: 0x9CA3AF)
-    static let textMuted = Color(hexRgb: 0x6B7280)
+    static let textPrimary = Color(hexRgb: 0xF1F3F9)
+    static let textSecondary = Color(hexRgb: 0x9AA1B2)
+    static let textMuted = Color(hexRgb: 0x6F7685)
 
     static let errorContainer = Color(hexRgb: 0x2B1418)
     static let errorTextSoft = Color(hexRgb: 0xFFB4B8)
@@ -105,18 +105,19 @@ struct LogoBadge: View {
                 Path(roundedRect: bgRect, cornerRadius: s * 0.24),
                 with: .color(AppPalette.indigoShell)
             )
-            // Obsidian D-pad cross + Cobalt action dot
+            // White D-pad cross
             ctx.fill(
                 Path(CGRect(x: s * 0.19, y: s * 0.43, width: s * 0.42, height: s * 0.14)),
-                with: .color(AppPalette.textPrimary)
+                with: .color(.white)
             )
             ctx.fill(
                 Path(CGRect(x: s * 0.33, y: s * 0.29, width: s * 0.14, height: s * 0.42)),
-                with: .color(AppPalette.textPrimary)
+                with: .color(.white)
             )
+            // Red action dot
             let dotR = s * 0.09
             let dotRect = CGRect(x: s * 0.76 - dotR, y: s * 0.50 - dotR, width: dotR * 2, height: dotR * 2)
-            ctx.fill(Path(ellipseIn: dotRect), with: .color(AppPalette.appBlue))
+            ctx.fill(Path(ellipseIn: dotRect), with: .color(AppPalette.accentRed))
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)

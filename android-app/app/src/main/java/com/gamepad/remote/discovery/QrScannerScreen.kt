@@ -671,10 +671,10 @@ private fun LogoScannerOverlay(
 private fun MiniLogoDot(sizeDp: Int) {
     Canvas(modifier = Modifier.size(sizeDp.dp)) {
         val s = this.size.minDimension
-        drawRoundRect(Color(0xFF191C21), cornerRadius = androidx.compose.ui.geometry.CornerRadius(s * 0.24f))
-        drawRect(Color(0xFFF4F5F7), Offset(s * 0.19f, s * 0.43f), androidx.compose.ui.geometry.Size(s * 0.42f, s * 0.14f))
-        drawRect(Color(0xFFF4F5F7), Offset(s * 0.33f, s * 0.29f), androidx.compose.ui.geometry.Size(s * 0.14f, s * 0.42f))
-        drawCircle(Color(0xFF3B82F6), s * 0.09f, Offset(s * 0.76f, s * 0.5f))
+        drawRoundRect(Color(0xFF3D348B), cornerRadius = androidx.compose.ui.geometry.CornerRadius(s * 0.24f))
+        drawRect(Color.White, Offset(s * 0.19f, s * 0.43f), androidx.compose.ui.geometry.Size(s * 0.42f, s * 0.14f))
+        drawRect(Color.White, Offset(s * 0.33f, s * 0.29f), androidx.compose.ui.geometry.Size(s * 0.14f, s * 0.42f))
+        drawCircle(Color(0xFFE5484D), s * 0.09f, Offset(s * 0.76f, s * 0.5f))
     }
 }
 

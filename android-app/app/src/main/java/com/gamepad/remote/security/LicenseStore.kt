@@ -532,6 +532,9 @@ class LicenseStore(private val context: Context) {
                 put("device_id", deviceId())
                 put("platform", "android")
                 put("device_name", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                put("device_model", "${Build.BRAND} ${Build.DEVICE} (${Build.MODEL})".trim())
+                put("os_version", "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+                put("arch", Build.SUPPORTED_ABIS.firstOrNull().orEmpty())
                 put("app_version", BuildConfig.VERSION_NAME)
             }
             conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }

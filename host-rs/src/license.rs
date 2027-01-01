@@ -538,6 +538,59 @@ fn verify_lease_bearer_with(
     Some((leased_until, flags))
 }
 
+fn detect_device_metadata() -> (String, String, &'static str) {
+    static META: OnceLock<(String, String)> = OnceLock::new();
+    let (model, os_ver) = META.get_or_init(|| {
+        #[cfg(target_os = "macos")]
+        {
+            let run = |prog: &str, args: &[&str]| -> String {
+                Command::new(prog)
+                    .args(args)
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                    .unwrap_or_default()
+            };
+            let m = run("sysctl", &["-n", "hw.model"]);
+            let v = run("sw_vers", &["-productVersion"]);
+            let os = if v.is_empty() {
+                "macOS".to_string()
+            } else {
+                format!("macOS {v}")
+            };
+            (m, os)
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            let run_ps = |script: &str| -> String {
+                Command::new("powershell")
+                    .args(["-NoProfile", "-Command", script])
+                    .creation_flags(0x0800_0000)
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                    .unwrap_or_default()
+            };
+            let m = run_ps("(Get-CimInstance Win32_ComputerSystem).Model");
+            let v = run_ps("[System.Environment]::OSVersion.VersionString");
+            let model = if m.is_empty() {
+                std::env::var("PROCESSOR_IDENTIFIER").unwrap_or_default()
+            } else {
+                m
+            };
+            (model, v)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            (String::new(), std::env::consts::OS.to_string())
+        }
+    });
+    (model.clone(), os_ver.clone(), std::env::consts::ARCH)
+}
+
 fn post_server(server_url: &str, path: &str, key: &str, device_id: &str) -> Option<ServerActivateResp> {
     if !is_allowed_server_url(server_url) {
         return None;
@@ -546,12 +599,16 @@ fn post_server(server_url: &str, path: &str, key: &str, device_id: &str) -> Opti
         .ok()
         .and_then(|h| h.into_string().ok())
         .unwrap_or_else(|| "Desktop".to_string());
+    let (device_model, os_version, arch) = detect_device_metadata();
     let app_ver = crate::updater::current_app_version();
     let body = serde_json::json!({
         "key": key,
         "device_id": device_id,
         "platform": platform_name(),
         "device_name": host_name,
+        "device_model": device_model,
+        "os_version": os_version,
+        "arch": arch,
         "app_version": app_ver,
     })
     .to_string();

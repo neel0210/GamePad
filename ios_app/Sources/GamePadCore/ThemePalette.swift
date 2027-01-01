@@ -21,7 +21,7 @@ public enum RemoteThemeId: String, CaseIterable, Codable, Sendable, Identifiable
 
     public var label: String {
         switch self {
-        case .classic: return "Obsidian"
+        case .classic: return "Indigo"
         case .emerald: return "Emerald"
         case .sunset: return "Sunset"
         case .aurora: return "Aurora"
@@ -86,7 +86,7 @@ public struct ThemePaletteHex: Equatable, Sendable {
     public static func forTheme(_ theme: RemoteThemeId) -> ThemePaletteHex {
         switch theme {
         case .classic:
-            return .init(bgDeep: 0x0B0C0E, bgGlow: 0x191C21, surface: 0x121417, elevated: 0x191C21, border: 0x262A33, accent: 0x2563EB, secondary: 0xF59E0B, onSecondary: 0x14161A, highlight: 0xEF4444, quaternary: 0x10B981, textPrimary: 0xF4F5F7, textSecondary: 0x9CA3AF, textMuted: 0x6B7280)
+            return .init(bgDeep: 0x0E0F12, bgGlow: 0x2B246D, surface: 0x15171C, elevated: 0x1C1F26, border: 0x2A2D36, accent: 0x8E87F7, secondary: 0xD99B26, onSecondary: 0x241A02, highlight: 0xE5484D, quaternary: 0x1C9C64, textPrimary: 0xF1F3F9, textSecondary: 0x9AA1B2, textMuted: 0x6F7685)
         case .emerald:
             return .init(bgDeep: 0x07120D, bgGlow: 0x0E3B26, surface: 0x0E1F16, elevated: 0x16301F, border: 0x245C3D, accent: 0x4CC38A, secondary: 0xD9A62E, onSecondary: 0x241A02, highlight: 0xE5484D, quaternary: 0xB8E356, textPrimary: 0xF2F7F0, textSecondary: 0xA7BFA9, textMuted: 0x6E8571)
         case .sunset:

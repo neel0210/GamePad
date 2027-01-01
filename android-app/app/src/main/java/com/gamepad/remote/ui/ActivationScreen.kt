@@ -141,13 +141,13 @@ fun ActivationScreen(
             ) {
                 LogoBadge(size = 40.dp)
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = AppPalette.CardInset,
-                    border = BorderStroke(1.dp, AppPalette.AppBlue)
+                    shape = RoundedCornerShape(8.dp),
+                    color = AppPalette.IndigoShell,
+                    border = BorderStroke(1.dp, AppPalette.IndigoPill)
                 ) {
                     Text(
                         text = "PRO",
-                        color = AppPalette.AppBlue,
+                        color = Color.White,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.sp,
@@ -345,19 +345,19 @@ fun ActivationScreen(
                         },
                         enabled = !activating,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = AppPalette.TextPrimary,
-                            contentColor = AppPalette.BgDeep
+                            containerColor = AppPalette.IndigoPill,
+                            contentColor = Color.White
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp),
-                        shape = RoundedCornerShape(10.dp)
+                            .height(50.dp),
+                        shape = RoundedCornerShape(12.dp)
                     ) {
                         if (activating) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,
-                                color = AppPalette.BgDeep
+                                color = Color.White
                             )
                         } else {
                             Text("Activate License", fontWeight = FontWeight.SemiBold)
