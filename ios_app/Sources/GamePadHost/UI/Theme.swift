@@ -60,7 +60,7 @@ public enum HostThemeId: String, CaseIterable, Identifiable, Sendable {
 
     public var label: String {
         switch self {
-        case .classic: return "Obsidian Studio"
+        case .classic: return "Classic Indigo"
         case .solar: return "Solar"
         case .ember: return "Ember"
         case .amethyst: return "Amethyst"
@@ -93,16 +93,16 @@ struct HostThemePalette {
         switch id {
         case .classic:
             return HostThemePalette(
-                canvas: NSColor.dynamicHex(0xF8F9FA, dark: 0x0B0C0E),
-                surface: NSColor.dynamicHex(0xFFFFFF, dark: 0x121417),
-                surfaceInset: NSColor.dynamicHex(0xF1F3F5, dark: 0x191C21),
-                border: NSColor.dynamicHex(0xE2E5EA, dark: 0x262A33),
-                textPrimary: NSColor.dynamicHex(0x111318, dark: 0xF4F5F7),
-                textSecondary: NSColor.dynamicHex(0x4B5563, dark: 0x9CA3AF),
-                shell: NSColor.hex(0x191C21), shellWell: NSColor.hex(0x121417), shellAccent: NSColor.hex(0x3B82F6),
-                action: NSColor.dynamicHex(0xDC2626, dark: 0xEF4444),
-                statusGreen: NSColor.dynamicHex(0x059669, dark: 0x10B981),
-                accentAmber: NSColor.hex(0xF59E0B)
+                canvas: NSColor.dynamicHex(0xEEF0FA, dark: 0x121022),
+                surface: NSColor.dynamicHex(0xFFFFFF, dark: 0x1D1A35),
+                surfaceInset: NSColor.dynamicHex(0xE6E9F6, dark: 0x28244A),
+                border: NSColor.dynamicHex(0xDADDF0, dark: 0x35305E),
+                textPrimary: NSColor.dynamicHex(0x17152E, dark: 0xF2F0FF),
+                textSecondary: NSColor.dynamicHex(0x5D5A78, dark: 0xABA7C9),
+                shell: NSColor.hex(0x3D348B), shellWell: NSColor.hex(0x2B246D), shellAccent: NSColor.hex(0x5B52B0),
+                action: NSColor.dynamicHex(0xE5484D, dark: 0xFF6369),
+                statusGreen: NSColor.dynamicHex(0x1C9C64, dark: 0x4CC38A),
+                accentAmber: NSColor.hex(0xD99B26)
             )
         case .solar:
             return HostThemePalette(
@@ -236,12 +236,12 @@ struct SurfacePanel<Content: View>: View {
             .padding(padding)
             .frame(maxWidth: .infinity)
             .background(HostTheme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(HostTheme.border, lineWidth: 1)
             )
-            .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 2)
+            .shadow(color: Color.black.opacity(0.18), radius: 10, x: 0, y: 4)
     }
 }
 

@@ -1825,11 +1825,10 @@ impl GamePadHostApp {
                     } else {
                         "Activate License"
                     };
-                    let pal = active_palette();
                     let act_btn = egui::Button::new(
-                        egui::RichText::new(btn_lbl).size(12.0).strong().color(fg_for_bg(pal.shell_accent)),
+                        egui::RichText::new(btn_lbl).size(12.0).color(egui::Color32::WHITE),
                     )
-                    .fill(pal.shell_accent)
+                    .fill(ACCENT_RED)
                     .corner_radius(8.0);
                     if ui
                         .add_enabled(!self.activating_license && !trimmed.is_empty(), act_btn)
