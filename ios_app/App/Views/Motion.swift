@@ -158,4 +158,178 @@ struct DiscoveredHostsHandoffView: View {
         }
     }
 }
+// MARK: - Item #9: Hold to Confirm (1s fill + VoiceOver/keyboard confirm dialog fallback)
+
+struct HoldToConfirmButtonView: View {
+    let label: String
+    let confirmTitle: String
+    let confirmMessage: String
+    var compact: Bool = false
+    var fillColor: Color = AppPalette.accentRed
+    let onConfirmed: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var holding = false
+    @State private var progress: CGFloat = 0
+    @State private var holdTask: Task<Void, Never>?
+    @State private var showAccessibleConfirm = false
+
+    var body: some View {
+        Text(holding ? "Hold…" : label)
+            .font(.system(size: compact ? 12.5 : 14, weight: .semibold))
+            .foregroundColor(holding ? fillColor : (compact ? AppPalette.textSecondary : fillColor))
+            .padding(.horizontal, compact ? 12 : 16)
+            .frame(maxWidth: compact ? nil : .infinity, minWidth: 44, minHeight: 44)
+            .background(
+                GeometryReader { geo in
+                    Rectangle()
+                        .fill(fillColor.opacity(0.28))
+                        .frame(width: geo.size.width * progress, height: geo.size.height, alignment: .leading)
+                }
+            )
+            .clipShape(RoundedRectangle(cornerRadius: compact ? 9 : 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: compact ? 9 : 12, style: .continuous)
+                    .strokeBorder(holding ? fillColor : (compact ? AppPalette.cardBorder : fillColor.opacity(0.6)), lineWidth: 1)
+            )
+            .scaleEffect(holding && !reduceMotion ? Motion.pressScale : 1.0)
+            .animation(reduceMotion ? Motion.reducedFade : Motion.press, value: holding)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        guard !holding else { return }
+                        holding = true
+                        Motion.selectionTick()
+                        withAnimation(.linear(duration: 1.0)) {
+                            progress = 1.0
+                        }
+                        holdTask?.cancel()
+                        holdTask = Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 1_000_000_000)
+                            guard !Task.isCancelled, holding else { return }
+                            holding = false
+                            progress = 0
+                            UINotificationFeedbackGenerator().notificationOccurred(.success)
+                            onConfirmed()
+                        }
+                    }
+                    .onEnded { _ in
+                        holdTask?.cancel()
+                        if holding {
+                            holding = false
+                            withAnimation(Motion.small) {
+                                progress = 0
+                            }
+                        }
+                    }
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityHint("Hold for 1 second, or double-tap to open confirmation")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction {
+                showAccessibleConfirm = true
+            }
+            .confirmationDialog(confirmTitle, isPresented: $showAccessibleConfirm, titleVisibility: .visible) {
+                Button(label, role: .destructive) { onConfirmed() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(confirmMessage)
+            }
+    }
+}
+
+// MARK: - Item #10: Button to Progress -> Drawn Checkmark
+
+enum ProgressBtnPhase: Equatable {
+    case idle, working, done, failed
+}
+
+private struct CheckmarkShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.width * 0.18, y: rect.height * 0.54))
+        p.addLine(to: CGPoint(x: rect.width * 0.43, y: rect.height * 0.78))
+        p.addLine(to: CGPoint(x: rect.width * 0.84, y: rect.height * 0.24))
+        return p
+    }
+}
+
+struct ProgressActionButtonView: View {
+    let idleLabel: String
+    let workingLabel: String
+    var doneLabel: String = "Done"
+    let phase: ProgressBtnPhase
+    var background: Color = AppPalette.accentRed
+    var minHeight: CGFloat = 48
+    var isDisabled: Bool = false
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var spinAngle: Double = 0
+    @State private var checkTrim: CGFloat = 0
+
+    private var busy: Bool { phase == .working || phase == .done }
+    private var fillColor: Color { phase == .done ? AppPalette.appEmerald : background }
+
+    var body: some View {
+        Button {
+            guard !busy && !isDisabled else { return }
+            action()
+        } label: {
+            ZStack {
+                switch phase {
+                case .working:
+                    HStack(spacing: 9) {
+                        ZStack {
+                            Circle()
+                                .stroke(Color.white.opacity(0.28), lineWidth: 2.2)
+                            Circle()
+                                .trim(from: 0, to: 0.30)
+                                .stroke(Color.white, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                                .rotationEffect(.degrees(reduceMotion ? 0 : spinAngle))
+                        }
+                        .frame(width: 17, height: 17)
+                        .onAppear {
+                            spinAngle = 0
+                            guard !reduceMotion else { return }
+                            withAnimation(.linear(duration: 0.75).repeatForever(autoreverses: false)) {
+                                spinAngle = 360
+                            }
+                        }
+                        Text(workingLabel)
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .transition(.opacity)
+                case .done:
+                    HStack(spacing: 8) {
+                        CheckmarkShape()
+                            .trim(from: 0, to: checkTrim)
+                            .stroke(Color.white, style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+                            .frame(width: 17, height: 17)
+                            .onAppear {
+                                checkTrim = reduceMotion ? 1 : 0
+                                if !reduceMotion {
+                                    withAnimation(.easeOut(duration: 0.26)) {
+                                        checkTrim = 1
+                                    }
+                                }
+                            }
+                        Text(doneLabel)
+                            .font(.system(size: 14, weight: .bold))
+                    }
+                    .transition(.opacity)
+                case .idle, .failed:
+                    Text(idleLabel)
+                        .font(.system(size: 14, weight: .bold))
+                        .transition(.opacity)
+                }
+            }
+            .animation(reduceMotion ? Motion.reducedFade : Motion.fade, value: phase)
+        }
+        .buttonStyle(AndroidFillButtonStyle(background: fillColor, foreground: .white, minHeight: minHeight))
+        .disabled(isDisabled)
+    }
+}
 #endif

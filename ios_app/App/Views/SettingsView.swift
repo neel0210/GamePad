@@ -10,7 +10,7 @@ struct SettingsView: View {
 
     @State private var licenseInput = ""
     @State private var licenseError: String?
-    @State private var isActivatingLicense = false
+    @State private var activatePhase: ProgressBtnPhase = .idle
     @State private var showDeactivateConfirm = false
     @FocusState private var licenseFieldFocused: Bool
 
@@ -270,10 +270,13 @@ struct SettingsView: View {
                                 .textSelection(.enabled)
                         }
                     }
-                    Button("Deactivate License") {
-                        showDeactivateConfirm = true
+                    HoldToConfirmButtonView(
+                        label: "Deactivate License",
+                        confirmTitle: "Deactivate license on this device?",
+                        confirmMessage: "Frees this seat so you can activate on another device."
+                    ) {
+                        appState.deactivateLicense()
                     }
-                    .buttonStyle(AndroidOutlineButtonStyle(borderColor: AppPalette.accentRed.opacity(0.6), foreground: AppPalette.accentRed))
                 }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
@@ -334,15 +337,16 @@ struct SettingsView: View {
                         .buttonStyle(AndroidOutlineButtonStyle(minHeight: 46))
                         .frame(maxWidth: 130)
 
-                        Button(isActivatingLicense ? "Activating…" : "Activate License", action: activate)
-                            .buttonStyle(
-                                AndroidFillButtonStyle(
-                                    background: AppPalette.indigoPill,
-                                    foreground: .white,
-                                    minHeight: 46
-                                )
-                            )
-                            .disabled(isActivatingLicense || licenseInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        ProgressActionButtonView(
+                            idleLabel: "Activate License",
+                            workingLabel: "Verifying…",
+                            doneLabel: "Activated",
+                            phase: activatePhase,
+                            background: AppPalette.indigoPill,
+                            minHeight: 46,
+                            isDisabled: activatePhase == .idle && licenseInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                            action: activate
+                        )
                     }
                 }
             }
@@ -506,17 +510,22 @@ struct SettingsView: View {
 
     private func activate() {
         let key = licenseInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty, !isActivatingLicense else { return }
-        isActivatingLicense = true
+        guard !key.isEmpty, activatePhase != .working, activatePhase != .done else { return }
+        licenseError = nil
+        activatePhase = .working
         Task {
             let error = await appState.activateLicense(key)
-            withAnimation {
+            withAnimation(Motion.fade) {
                 licenseError = error
             }
-            isActivatingLicense = false
             if error == nil {
+                activatePhase = .done
+                try? await Task.sleep(nanoseconds: 550_000_000)
                 licenseInput = ""
                 licenseFieldFocused = false
+                activatePhase = .idle
+            } else {
+                activatePhase = .failed
             }
         }
     }
@@ -539,8 +548,15 @@ private struct IOSUpdateStatusRow: View {
             Spacer()
             switch updater.status {
             case .checking:
-                ProgressView()
-                    .tint(AppPalette.indigoBright)
+                Text("Checking…")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(AppPalette.textSecondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(AppPalette.cardSurfaceElevated)
+                    )
             case let .available(_, releaseUrl, ipaUrl):
                 Button("Update") {
                     openURL(ipaUrl ?? releaseUrl)

@@ -65,11 +65,44 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import com.gamepad.remote.ui.theme.AppPalette
 import com.gamepad.remote.ui.theme.Motion
 import com.gamepad.remote.ui.theme.rememberReducedMotion
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Shared mobile UI patterns (tab bar, speed dial, skeleton, toast, stepper,
@@ -476,6 +509,260 @@ internal fun DiscoveredHostsHandoff(
                 }
             }
             else -> Spacer(Modifier.height(0.dp))
+        }
+    }
+}
+
+/**
+ * Item #9 — Hold to confirm (1 s fill).
+ * - Quick tap never confirms; releasing early springs the fill back to 0.
+ * - Keyboard (Enter/Space) and TalkBack (`semantics { onClick }`) open a standard confirm dialog.
+ * - Minimum 44x44 dp touch target.
+ */
+@Composable
+internal fun HoldToConfirmButton(
+    label: String,
+    confirmTitle: String,
+    confirmBody: String,
+    onConfirmed: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    fillColor: Color = AppPalette.AccentRed,
+    holdDurationMs: Int = 1000
+) {
+    val reduced = rememberReducedMotion()
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val progress = remember { Animatable(0f) }
+    var holding by remember { mutableStateOf(false) }
+    var showAccessibleConfirm by remember { mutableStateOf(false) }
+
+    val scale by animateFloatAsState(
+        targetValue = if (holding && !reduced) Motion.PRESS_SCALE else 1f,
+        animationSpec = Motion.press(),
+        label = "holdScale"
+    )
+
+    if (showAccessibleConfirm) {
+        AlertDialog(
+            onDismissRequest = { showAccessibleConfirm = false },
+            title = { Text(confirmTitle) },
+            text = { Text(confirmBody) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showAccessibleConfirm = false
+                    onConfirmed()
+                }) {
+                    Text(label, color = fillColor, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAccessibleConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(if (compact) 9.dp else 12.dp),
+        color = Color.Transparent,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (holding) fillColor else MaterialTheme.colorScheme.outline
+        ),
+        modifier = modifier
+            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(if (compact) 9.dp else 12.dp))
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                onClick(label = confirmTitle) {
+                    showAccessibleConfirm = true
+                    true
+                }
+            }
+            .onKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyUp && (ev.key == Key.Enter || ev.key == Key.Spacebar)) {
+                    showAccessibleConfirm = true
+                    true
+                } else false
+            }
+            .pointerInput(onConfirmed, holdDurationMs) {
+                detectTapGestures(
+                    onPress = {
+                        holding = true
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val job = scope.launch {
+                            progress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(durationMillis = holdDurationMs, easing = LinearEasing)
+                            )
+                        }
+                        val released = tryAwaitRelease()
+                        holding = false
+                        if (progress.value >= 0.99f && released) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            progress.snapTo(0f)
+                            onConfirmed()
+                        } else {
+                            job.cancel()
+                            scope.launch {
+                                progress.animateTo(0f, Motion.small())
+                            }
+                        }
+                    }
+                )
+            }
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .drawWithContent {
+                    val p = progress.value.coerceIn(0f, 1f)
+                    if (p > 0f) {
+                        drawRect(
+                            color = fillColor.copy(alpha = 0.28f),
+                            topLeft = Offset.Zero,
+                            size = Size(size.width * p, size.height)
+                        )
+                    }
+                    drawContent()
+                }
+                .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 8.dp else 10.dp)
+        ) {
+            Text(
+                text = if (holding) "Hold…" else label,
+                style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (holding) fillColor else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+internal enum class ProgressBtnPhase { Idle, Working, Done, Failed }
+
+/**
+ * Item #10 — Button to progress → drawn checkmark.
+ * - Ignores repeated taps while [ProgressBtnPhase.Working] or [ProgressBtnPhase.Done] (5 taps = 1 request).
+ * - Shows animated progress ring inside the fixed-height button, draws a checkmark ONLY after
+ *   server confirms [ProgressBtnPhase.Done], or reverts with message on [ProgressBtnPhase.Failed].
+ */
+@Composable
+internal fun ProgressActionButton(
+    idleLabel: String,
+    workingLabel: String,
+    phase: ProgressBtnPhase,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    containerColor: Color = AppPalette.AccentRed,
+    doneLabel: String = "Done"
+) {
+    val reduced = rememberReducedMotion()
+    val interaction = remember { MutableInteractionSource() }
+    val busy = phase == ProgressBtnPhase.Working || phase == ProgressBtnPhase.Done
+    val effectiveColor = when (phase) {
+        ProgressBtnPhase.Done -> AppPalette.AppEmerald
+        else -> containerColor
+    }
+    val checkTrim = remember { Animatable(0f) }
+    LaunchedEffect(phase) {
+        if (phase == ProgressBtnPhase.Done) {
+            checkTrim.snapTo(if (reduced) 1f else 0f)
+            if (!reduced) checkTrim.animateTo(1f, tween(260))
+        } else {
+            checkTrim.snapTo(0f)
+        }
+    }
+
+    Button(
+        onClick = { if (!busy && enabled) onClick() },
+        enabled = enabled,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = effectiveColor,
+            contentColor = Color.White,
+            disabledContainerColor = effectiveColor.copy(alpha = 0.45f),
+            disabledContentColor = Color.White.copy(alpha = 0.7f)
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .pressScale(interaction)
+    ) {
+        AnimatedContent(
+            targetState = phase,
+            transitionSpec = {
+                ContentTransform(
+                    targetContentEnter = fadeIn(tween(if (reduced) Motion.REDUCED_FADE_MS else Motion.FADE_MS)),
+                    initialContentExit = fadeOut(tween(if (reduced) Motion.REDUCED_FADE_MS else Motion.FADE_MS)),
+                    sizeTransform = null
+                )
+            },
+            label = "progressBtnContent"
+        ) { st ->
+            when (st) {
+                ProgressBtnPhase.Working -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val spin = rememberInfiniteTransition(label = "btnArc")
+                        val angle by spin.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 360f,
+                            animationSpec = infiniteRepeatable(tween(750, easing = LinearEasing)),
+                            label = "btnArcAngle"
+                        )
+                        Canvas(modifier = Modifier.size(18.dp)) {
+                            drawArc(
+                                color = Color.White.copy(alpha = 0.28f),
+                                startAngle = 0f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                            drawArc(
+                                color = Color.White,
+                                startAngle = if (reduced) -90f else angle,
+                                sweepAngle = 110f,
+                                useCenter = false,
+                                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                        }
+                        Text(workingLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                ProgressBtnPhase.Done -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Canvas(modifier = Modifier.size(18.dp)) {
+                            val full = Path().apply {
+                                moveTo(size.width * 0.18f, size.height * 0.54f)
+                                lineTo(size.width * 0.43f, size.height * 0.78f)
+                                lineTo(size.width * 0.84f, size.height * 0.24f)
+                            }
+                            val pm = PathMeasure().apply { setPath(full, false) }
+                            val sub = Path()
+                            pm.getSegment(0f, pm.length * checkTrim.value, sub, true)
+                            drawPath(
+                                path = sub,
+                                color = Color.White,
+                                style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            )
+                        }
+                        Text(doneLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+                ProgressBtnPhase.Idle, ProgressBtnPhase.Failed -> {
+                    Text(idleLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 }

@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,7 +69,8 @@ fun ActivationScreen(
 ) {
     var keyInput by remember { mutableStateOf("") }
     var localError by remember(licenseState.error) { mutableStateOf(licenseState.error) }
-    var activating by remember { mutableStateOf(false) }
+    var phase by remember { mutableStateOf(ProgressBtnPhase.Idle) }
+    val activating = phase == ProgressBtnPhase.Working || phase == ProgressBtnPhase.Done
     var scanningQr by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
 
@@ -90,11 +90,15 @@ fun ActivationScreen(
                 } else {
                     scanningQr = false
                     keyInput = trimmed
-                    activating = true
+                    phase = ProgressBtnPhase.Working
                     localError = null
                     onActivate(raw) { res ->
-                        activating = false
-                        if (res is LicenseResult.Invalid) localError = res.reason
+                        if (res is LicenseResult.Invalid) {
+                            phase = ProgressBtnPhase.Failed
+                            localError = res.reason
+                        } else {
+                            phase = ProgressBtnPhase.Done
+                        }
                     }
                     true
                 }
@@ -330,39 +334,30 @@ fun ActivationScreen(
 
                     Spacer(Modifier.height(12.dp))
 
-                    Button(
+                    ProgressActionButton(
+                        idleLabel = "Activate License",
+                        workingLabel = "Verifying…",
+                        doneLabel = "Activated",
+                        phase = phase,
+                        containerColor = AppPalette.IndigoPill,
+                        modifier = Modifier.height(50.dp),
                         onClick = {
                             if (keyInput.isBlank()) {
                                 localError = "Please enter or paste your license key"
                             } else {
-                                activating = true
+                                phase = ProgressBtnPhase.Working
                                 localError = null
                                 onActivate(keyInput) { res ->
-                                    activating = false
-                                    if (res is LicenseResult.Invalid) localError = res.reason
+                                    if (res is LicenseResult.Invalid) {
+                                        phase = ProgressBtnPhase.Failed
+                                        localError = res.reason
+                                    } else {
+                                        phase = ProgressBtnPhase.Done
+                                    }
                                 }
                             }
-                        },
-                        enabled = !activating,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AppPalette.IndigoPill,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        if (activating) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White
-                            )
-                        } else {
-                            Text("Activate License", fontWeight = FontWeight.SemiBold)
                         }
-                    }
+                    )
                 }
             }
 

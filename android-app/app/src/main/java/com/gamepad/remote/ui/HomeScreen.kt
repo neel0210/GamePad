@@ -430,9 +430,16 @@ fun HomeScreen(
                                 )
                             }
                             if (primarySaved != null) {
-                                TextButton(onClick = { viewModel.forgetTrustedHost(primarySaved.id) }) {
-                                    Text("Forget", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                                HoldToConfirmButton(
+                                    label = "Forget",
+                                    confirmTitle = "Forget \"${primarySaved.name}\"?",
+                                    confirmBody = "You will need to pair again with a QR code or PIN to reconnect.",
+                                    compact = true,
+                                    onConfirmed = {
+                                        viewModel.forgetTrustedHost(primarySaved.id)
+                                        toastMessage = "Forgot ${primarySaved.name}"
+                                    }
+                                )
                             }
                         }
 
@@ -442,11 +449,17 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        if (connState == ConnectionState.CONNECTING || connState == ConnectionState.RECONNECTING) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        val startPhase = when (connState) {
+                            ConnectionState.CONNECTING, ConnectionState.RECONNECTING -> ProgressBtnPhase.Working
+                            else -> ProgressBtnPhase.Idle
                         }
 
-                        Button(
+                        ProgressActionButton(
+                            idleLabel = "Start playing",
+                            workingLabel = "Connecting…",
+                            doneLabel = "Connected",
+                            phase = startPhase,
+                            containerColor = AppPalette.AccentRed,
                             onClick = {
                                 if (connState != ConnectionState.CONNECTED && primarySaved != null) {
                                     viewModel.connectToHost(
@@ -460,18 +473,8 @@ fun HomeScreen(
                                     )
                                 }
                                 onOpenRemote()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AppPalette.AccentRed,
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
-                        ) {
-                            Text("Start playing", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        }
+                            }
+                        )
                     }
                 }
             }

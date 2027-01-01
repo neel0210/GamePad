@@ -456,9 +456,12 @@ fun SettingsBottomSheetContent(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        OutlinedButton(onClick = { viewModel.deactivateLicense() }) {
-                            Text("Deactivate")
-                        }
+                        HoldToConfirmButton(
+                            label = "Deactivate",
+                            confirmTitle = "Deactivate license on this device?",
+                            confirmBody = "Frees this seat so you can activate on another device.",
+                            onConfirmed = { viewModel.deactivateLicense() }
+                        )
                     }
                 } else {
                     Text(

@@ -68,13 +68,7 @@ struct HomeView: View {
             .refreshable {
                 await refreshDiscovery()
             }
-
-            if appState.isConnecting {
-                connectingOverlay
-                    .transition(.opacity)
-            }
         }
-        .animation(.easeInOut(duration: 0.2), value: appState.isConnecting)
         .sheet(isPresented: $showScanner) {
             QrScannerView { payload in
                 showScanner = false
@@ -228,25 +222,29 @@ struct HomeView: View {
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 8)
-                        Button("Forget") {
-                            hostToForget = primary
+                        HoldToConfirmButtonView(
+                            label: "Forget",
+                            confirmTitle: "Forget \"\(primary.name)\"?",
+                            confirmMessage: "You'll need to pair again with a QR code or PIN to reconnect.",
+                            compact: true
+                        ) {
+                            withAnimation(Motion.small) { appState.forget(record: primary) }
                         }
-                        .font(.system(size: 13))
-                        .foregroundColor(AppPalette.textSecondary)
                     }
 
                     Text("Saved · \(primary.lastAddress):\(String(primary.port))")
                         .font(.system(size: 13))
                         .foregroundColor(AppPalette.textSecondary)
 
-                    Button {
+                    ProgressActionButtonView(
+                        idleLabel: "Start playing",
+                        workingLabel: "Connecting…",
+                        doneLabel: "Connected",
+                        phase: appState.isConnecting ? .working : .idle,
+                        background: AppPalette.accentRed
+                    ) {
                         Task { await appState.connect(record: primary) }
-                    } label: {
-                        Text("Start playing")
-                            .font(.system(size: 14, weight: .bold))
                     }
-                    .buttonStyle(AndroidFillButtonStyle(background: AppPalette.accentRed, foreground: .white))
-                    .disabled(appState.isConnecting)
 
                     if appState.trustedHosts.count > 1 {
                         Divider().background(AppPalette.cardBorder)
@@ -263,11 +261,14 @@ struct HomeView: View {
                                         .foregroundColor(AppPalette.textSecondary)
                                 }
                                 Spacer()
-                                Button("Forget") {
-                                    hostToForget = host
+                                HoldToConfirmButtonView(
+                                    label: "Forget",
+                                    confirmTitle: "Forget \"\(host.name)\"?",
+                                    confirmMessage: "You'll need to pair again with a QR code or PIN to reconnect.",
+                                    compact: true
+                                ) {
+                                    withAnimation(Motion.small) { appState.forget(record: host) }
                                 }
-                                .font(.system(size: 12))
-                                .foregroundColor(AppPalette.textMuted)
                                 Button("Connect ›") {
                                     Task { await appState.connect(record: host) }
                                 }
@@ -414,32 +415,6 @@ struct HomeView: View {
                     .frame(minHeight: 48)
                 }
             }
-        }
-    }
-
-    // MARK: - Connecting Overlay
-
-    private var connectingOverlay: some View {
-        ZStack {
-            Color.black.opacity(0.55).ignoresSafeArea()
-            VStack(spacing: 14) {
-                ProgressView()
-                    .controlSize(.large)
-                    .tint(AppPalette.indigoBright)
-                Text("Connecting…")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(AppPalette.textPrimary)
-            }
-            .padding(.horizontal, 34)
-            .padding(.vertical, 24)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(AppPalette.cardSurface)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(AppPalette.cardBorder, lineWidth: 1)
-            )
         }
     }
 
