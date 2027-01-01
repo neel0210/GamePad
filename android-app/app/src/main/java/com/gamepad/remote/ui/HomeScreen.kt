@@ -384,7 +384,7 @@ fun HomeScreen(
                     ConnectionState.DISCONNECTED -> primarySaved?.let { "Saved · ${it.address}:${it.port}" } ?: "Standby"
                 }
 
-                SectionCard(modifier = Modifier.entrance(0), elevated = true) {
+                SectionCard(modifier = Modifier.entrance(0)) {
                     Column(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -430,16 +430,9 @@ fun HomeScreen(
                                 )
                             }
                             if (primarySaved != null) {
-                                HoldToConfirmButton(
-                                    label = "Forget",
-                                    confirmTitle = "Forget \"${primarySaved.name}\"?",
-                                    confirmBody = "You will need to pair again with a QR code or PIN to reconnect.",
-                                    compact = true,
-                                    onConfirmed = {
-                                        viewModel.forgetTrustedHost(primarySaved.id)
-                                        toastMessage = "Forgot ${primarySaved.name}"
-                                    }
-                                )
+                                TextButton(onClick = { viewModel.forgetTrustedHost(primarySaved.id) }) {
+                                    Text("Forget", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
 
@@ -449,17 +442,11 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        val startPhase = when (connState) {
-                            ConnectionState.CONNECTING, ConnectionState.RECONNECTING -> ProgressBtnPhase.Working
-                            else -> ProgressBtnPhase.Idle
+                        if (connState == ConnectionState.CONNECTING || connState == ConnectionState.RECONNECTING) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
 
-                        ProgressActionButton(
-                            idleLabel = "Start playing",
-                            workingLabel = "Connecting…",
-                            doneLabel = "Connected",
-                            phase = startPhase,
-                            containerColor = AppPalette.AccentRed,
+                        Button(
                             onClick = {
                                 if (connState != ConnectionState.CONNECTED && primarySaved != null) {
                                     viewModel.connectToHost(
@@ -473,8 +460,18 @@ fun HomeScreen(
                                     )
                                 }
                                 onOpenRemote()
-                            }
-                        )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AppPalette.AccentRed,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text("Start playing", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -616,11 +613,12 @@ fun HomeScreen(
                             Text("Rescan", style = MaterialTheme.typography.labelMedium)
                         }
                     }
-                    DiscoveredHostsHandoff(
-                        hosts = hosts,
-                        isScanning = isScanningHosts,
-                        onSelectHost = onPairHost
-                    )
+                    if (isScanningHosts && hosts.isEmpty()) {
+                        HostSkeletonRow()
+                        HostSkeletonRow()
+                    } else if (isScanningHosts) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
                 }
             }
 

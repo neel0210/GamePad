@@ -9,19 +9,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -50,12 +38,9 @@ import androidx.navigation.navArgument
 import com.gamepad.remote.discovery.QrScannerScreen
 import com.gamepad.remote.protocol.ProtocolConstants
 import com.gamepad.remote.service.ConnectionState
-import com.gamepad.remote.ui.theme.Motion
-import com.gamepad.remote.ui.theme.rememberReducedMotion
 import com.gamepad.remote.ui.AboutScreen
 import com.gamepad.remote.ui.AppToast
 import com.gamepad.remote.ui.GlassTabBar
-import com.gamepad.remote.ui.LocalSheetRecede
 import com.gamepad.remote.ui.TabItem
 import com.gamepad.remote.ui.HomeScreen
 import com.gamepad.remote.ui.MainViewModel
@@ -161,24 +146,7 @@ fun GamePadApp(viewModel: MainViewModel = hiltViewModel()) {
         NavRoute.Settings.route, NavRoute.About.route -> 2
         else -> -1
     }
-    val sheetRecede = remember { mutableFloatStateOf(0f) }
-    val reducedMotionRoot = rememberReducedMotion()
-    val smoothRecede by animateFloatAsState(
-        targetValue = if (reducedMotionRoot) 0f else sheetRecede.floatValue,
-        animationSpec = Motion.small(),
-        label = "stackRecede"
-    )
-    CompositionLocalProvider(LocalSheetRecede provides sheetRecede) {
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
     Scaffold(
-        modifier = Modifier.graphicsLayer {
-            val s = 1f - (0.08f * smoothRecede)
-            scaleX = s
-            scaleY = s
-            shape = RoundedCornerShape((18f * smoothRecede).dp)
-            clip = smoothRecede > 0.01f
-            alpha = 1f - (0.14f * smoothRecede)
-        },
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             if (showTabBar) {
@@ -211,34 +179,9 @@ fun GamePadApp(viewModel: MainViewModel = hiltViewModel()) {
         }
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize()) {
-        val reducedMotion = rememberReducedMotion()
-        fun tabOrder(route: String?): Int = when (route) {
-            NavRoute.Home.route -> 0
-            NavRoute.Remote.route -> 1
-            NavRoute.Settings.route, NavRoute.About.route, NavRoute.Troubleshooting.route -> 2
-            else -> 0
-        }
         NavHost(
             navController = navController,
             startDestination = NavRoute.Home.route,
-            enterTransition = {
-                val dir = if (tabOrder(targetState.destination.route) >= tabOrder(initialState.destination.route)) 1 else -1
-                if (reducedMotion) fadeIn(tween(Motion.REDUCED_FADE_MS))
-                else slideInHorizontally(Motion.small()) { w -> (w * 0.14f * dir).toInt() } + fadeIn(tween(Motion.FADE_MS))
-            },
-            exitTransition = {
-                val dir = if (tabOrder(targetState.destination.route) >= tabOrder(initialState.destination.route)) 1 else -1
-                if (reducedMotion) fadeOut(tween(Motion.REDUCED_FADE_MS))
-                else slideOutHorizontally(Motion.small()) { w -> (-w * 0.10f * dir).toInt() } + fadeOut(tween(Motion.FADE_MS))
-            },
-            popEnterTransition = {
-                if (reducedMotion) fadeIn(tween(Motion.REDUCED_FADE_MS))
-                else slideInHorizontally(Motion.small()) { w -> (-w * 0.14f).toInt() } + fadeIn(tween(Motion.FADE_MS))
-            },
-            popExitTransition = {
-                if (reducedMotion) fadeOut(tween(Motion.REDUCED_FADE_MS))
-                else slideOutHorizontally(Motion.small()) { w -> (w * 0.14f).toInt() } + fadeOut(tween(Motion.FADE_MS))
-            },
             modifier = if (isImmersiveRoute) Modifier else Modifier.padding(innerPadding)
         ) {
             composable(NavRoute.Home.route) {
@@ -315,7 +258,5 @@ fun GamePadApp(viewModel: MainViewModel = hiltViewModel()) {
                 .padding(bottom = if (showTabBar) 96.dp else 28.dp)
         )
         }
-    }
-    }
     }
 }

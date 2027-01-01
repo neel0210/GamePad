@@ -10,7 +10,7 @@ struct SettingsView: View {
 
     @State private var licenseInput = ""
     @State private var licenseError: String?
-    @State private var activatePhase: ProgressBtnPhase = .idle
+    @State private var isActivatingLicense = false
     @State private var showDeactivateConfirm = false
     @FocusState private var licenseFieldFocused: Bool
 
@@ -126,7 +126,7 @@ struct SettingsView: View {
     private var controllerCard: some View {
         SectionCard(padding: 16) {
             VStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 8) {
+                HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Console layout")
                             .font(.system(size: 14, weight: .semibold))
@@ -135,11 +135,14 @@ struct SettingsView: View {
                             .font(.system(size: 12))
                             .foregroundColor(AppPalette.textSecondary)
                     }
-                    SlidingPillPicker(
-                        options: ConsoleLayoutType.allCases,
-                        selection: $appState.consoleLayout,
-                        label: { $0.shortLabel }
-                    )
+                    Spacer()
+                    Picker("Console", selection: $appState.consoleLayout) {
+                        ForEach(ConsoleLayoutType.allCases) { layout in
+                            Text(layout.shortLabel).tag(layout)
+                        }
+                    }
+                    .labelsHidden()
+                    .tint(AppPalette.indigoBright)
                 }
                 .padding(.vertical, 6)
 
@@ -155,10 +158,9 @@ struct SettingsView: View {
 
                 sliderRow(
                     label: "Stick & D-Pad dead zone",
-                    valueText: "\(Int((appState.deadZone * 100).rounded()))%",
+                    valueText: "\(Int(appState.deadZone * 100))%",
                     value: $appState.deadZone,
-                    range: 0.05...0.35,
-                    step: 0.01
+                    range: 0.05...0.35
                 )
 
                 if let controllerName = appState.connectedPhysicalControllerName {
@@ -193,8 +195,7 @@ struct SettingsView: View {
                         label: "Gyro sensitivity",
                         valueText: String(format: "%.1f×", appState.gyroSensitivity),
                         value: $appState.gyroSensitivity,
-                        range: 0.2...3.0,
-                        step: 0.1
+                        range: 0.2...3.0
                     )
                 }
             }
@@ -269,13 +270,10 @@ struct SettingsView: View {
                                 .textSelection(.enabled)
                         }
                     }
-                    HoldToConfirmButtonView(
-                        label: "Deactivate License",
-                        confirmTitle: "Deactivate license on this device?",
-                        confirmMessage: "Frees this seat so you can activate on another device."
-                    ) {
-                        appState.deactivateLicense()
+                    Button("Deactivate License") {
+                        showDeactivateConfirm = true
                     }
+                    .buttonStyle(AndroidOutlineButtonStyle(borderColor: AppPalette.accentRed.opacity(0.6), foreground: AppPalette.accentRed))
                 }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
@@ -336,16 +334,15 @@ struct SettingsView: View {
                         .buttonStyle(AndroidOutlineButtonStyle(minHeight: 46))
                         .frame(maxWidth: 130)
 
-                        ProgressActionButtonView(
-                            idleLabel: "Activate License",
-                            workingLabel: "Verifying…",
-                            doneLabel: "Activated",
-                            phase: activatePhase,
-                            background: AppPalette.indigoPill,
-                            minHeight: 46,
-                            isDisabled: activatePhase == .idle && licenseInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                            action: activate
-                        )
+                        Button(isActivatingLicense ? "Activating…" : "Activate License", action: activate)
+                            .buttonStyle(
+                                AndroidFillButtonStyle(
+                                    background: AppPalette.indigoPill,
+                                    foreground: .white,
+                                    minHeight: 46
+                                )
+                            )
+                            .disabled(isActivatingLicense || licenseInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
             }
@@ -472,27 +469,17 @@ struct SettingsView: View {
         label: String,
         valueText: String,
         value: Binding<Double>,
-        range: ClosedRange<Double>,
-        step: Double = 0.05
+        range: ClosedRange<Double>
     ) -> some View {
-        let snappedBinding = Binding<Double>(
-            get: { value.wrappedValue },
-            set: { next in
-                let prevStep = Int(((value.wrappedValue - range.lowerBound) / step).rounded())
-                let nextStep = Int(((next - range.lowerBound) / step).rounded())
-                if nextStep != prevStep {
-                    Motion.selectionTick()
-                }
-                value.wrappedValue = next
-            }
-        )
-        return VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(label)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(AppPalette.textPrimary)
                 Spacer()
-                RollingNumberTextView(text: valueText)
+                Text(valueText)
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundColor(AppPalette.indigoBright)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(
@@ -504,7 +491,7 @@ struct SettingsView: View {
                             .strokeBorder(AppPalette.cardBorder, lineWidth: 1)
                     )
             }
-            Slider(value: snappedBinding, in: range, step: step)
+            Slider(value: value, in: range)
                 .tint(AppPalette.indigoBright)
         }
         .padding(.vertical, 6)
@@ -519,22 +506,17 @@ struct SettingsView: View {
 
     private func activate() {
         let key = licenseInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty, activatePhase != .working, activatePhase != .done else { return }
-        licenseError = nil
-        activatePhase = .working
+        guard !key.isEmpty, !isActivatingLicense else { return }
+        isActivatingLicense = true
         Task {
             let error = await appState.activateLicense(key)
-            withAnimation(Motion.fade) {
+            withAnimation {
                 licenseError = error
             }
+            isActivatingLicense = false
             if error == nil {
-                activatePhase = .done
-                try? await Task.sleep(nanoseconds: 550_000_000)
                 licenseInput = ""
                 licenseFieldFocused = false
-                activatePhase = .idle
-            } else {
-                activatePhase = .failed
             }
         }
     }
@@ -557,15 +539,8 @@ private struct IOSUpdateStatusRow: View {
             Spacer()
             switch updater.status {
             case .checking:
-                Text("Checking…")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundColor(AppPalette.textSecondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(AppPalette.cardSurfaceElevated)
-                    )
+                ProgressView()
+                    .tint(AppPalette.indigoBright)
             case let .available(_, releaseUrl, ipaUrl):
                 Button("Update") {
                     openURL(ipaUrl ?? releaseUrl)

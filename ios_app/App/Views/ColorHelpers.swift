@@ -126,14 +126,11 @@ struct LogoBadge: View {
 
 /// Exact replica of Android `SectionCard` (`#15171C` surface, `18pt` radius, `1pt #2A2D36` border).
 struct SectionCard<Content: View>: View {
-    var elevated: Bool = false
-    var borderColor: Color? = nil
+    var borderColor: Color = AppPalette.cardBorder
     var padding: CGFloat = 18
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        let fill = elevated ? AppPalette.cardSurfaceElevated : AppPalette.cardSurface
-        let stroke = borderColor ?? (elevated ? AppPalette.indigoPill.opacity(0.65) : AppPalette.cardBorder)
         VStack(alignment: .leading, spacing: 0) {
             content()
         }
@@ -141,11 +138,11 @@ struct SectionCard<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(fill)
+                .fill(AppPalette.cardSurface)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(stroke, lineWidth: 1)
+                .strokeBorder(borderColor, lineWidth: 1)
         )
     }
 }
@@ -213,7 +210,6 @@ struct AndroidFillButtonStyle: ButtonStyle {
     var cornerRadius: CGFloat = 12
     var minHeight: CGFloat = 48
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -226,8 +222,8 @@ struct AndroidFillButtonStyle: ButtonStyle {
                     .fill(background)
             )
             .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.45)
-            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? Motion.pressScale : 1)
-            .animation(reduceMotion ? Motion.reducedFade : Motion.press, value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
     }
 }
 
@@ -237,7 +233,6 @@ struct AndroidOutlineButtonStyle: ButtonStyle {
     var cornerRadius: CGFloat = 12
     var minHeight: CGFloat = 44
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -253,9 +248,8 @@ struct AndroidOutlineButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(borderColor, lineWidth: 1)
             )
-            .opacity(isEnabled ? (configuration.isPressed && reduceMotion ? 0.72 : 1) : 0.45)
-            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? Motion.pressScale : 1)
-            .animation(reduceMotion ? Motion.reducedFade : Motion.press, value: configuration.isPressed)
+            .opacity(isEnabled ? 1 : 0.45)
+            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
     }
 }
 

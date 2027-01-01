@@ -248,7 +248,6 @@ struct SurfacePanel<Content: View>: View {
 struct CleanSecondaryButtonStyle: ButtonStyle {
     var compact: Bool = false
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -258,20 +257,21 @@ struct CleanSecondaryButtonStyle: ButtonStyle {
             .padding(.vertical, compact ? 6 : 8)
             .background(HostTheme.surfaceInset.opacity(configuration.isPressed ? 0.72 : 1.0))
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .stroke(HostTheme.border, lineWidth: 1)
             )
             .opacity(isEnabled ? 1.0 : 0.45)
-            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.97 : 1.0)
-            .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.18, dampingFraction: 1.0), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && isEnabled ? 0.98 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
 struct CleanActionButtonStyle: ButtonStyle {
     var compact: Bool = false
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -286,8 +286,8 @@ struct CleanActionButtonStyle: ButtonStyle {
                     .stroke(Color.white.opacity(0.15), lineWidth: 0.75)
             )
             .opacity(isEnabled ? 1.0 : 0.45)
-            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.97 : 1.0)
-            .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.18, dampingFraction: 1.0), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && isEnabled ? 0.98 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 

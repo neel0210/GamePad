@@ -82,16 +82,18 @@ struct PairingView: View {
                                     .buttonStyle(AndroidOutlineButtonStyle())
                                     .disabled(appState.isConnecting)
 
-                                ProgressActionButtonView(
-                                    idleLabel: "Verify",
-                                    workingLabel: "Pairing…",
-                                    doneLabel: "Paired",
-                                    phase: appState.isConnecting ? .working : .idle,
-                                    background: AppPalette.indigoBright,
-                                    minHeight: 44,
-                                    isDisabled: !canSubmit && !appState.isConnecting,
-                                    action: submit
-                                )
+                                Button {
+                                    submit()
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        if appState.isConnecting {
+                                            ProgressView().tint(.white)
+                                        }
+                                        Text(appState.isConnecting ? "Pairing…" : "Verify")
+                                    }
+                                }
+                                .buttonStyle(AndroidFillButtonStyle(background: AppPalette.indigoBright, foreground: .white, minHeight: 44))
+                                .disabled(!canSubmit)
                             }
                         }
                     }

@@ -14,9 +14,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,19 +48,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableFloatState
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -76,44 +65,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathMeasure
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import com.gamepad.remote.ui.theme.AppPalette
-import com.gamepad.remote.ui.theme.Motion
-import com.gamepad.remote.ui.theme.rememberReducedMotion
-import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /**
  * Shared mobile UI patterns (tab bar, speed dial, skeleton, toast, stepper,
@@ -121,50 +74,40 @@ import kotlinx.coroutines.launch
  * Pure presentation: every action is wired by the caller to real state.
  */
 
-/** Staggered entrance: fade (+ tiny scale), [Motion.STAGGER_MS] per index. Reduced motion: fade only. */
+/** Staggered entrance: scale + fade, delayed by [index]. */
 @Composable
 internal fun Modifier.entrance(index: Int): Modifier {
-    val reduced = rememberReducedMotion()
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        delay(index * Motion.STAGGER_MS.toLong())
+        delay(index * 70L)
         visible = true
     }
     val alpha by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = Motion.fade(reduced),
+        animationSpec = tween(420),
         label = "entranceAlpha"
     )
     val scale by animateFloatAsState(
-        targetValue = if (visible || reduced) 1f else 0.98f,
-        animationSpec = Motion.large(),
+        targetValue = if (visible) 1f else 0.94f,
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow),
         label = "entranceScale"
     )
-    return this.graphicsLayer { this.alpha = alpha; scaleX = scale; scaleY = scale }
+    return this.alpha(alpha).scale(scale)
 }
 
-/**
- * Press feedback: shrinks to [Motion.PRESS_SCALE] the moment the finger goes down
- * (not on release) and springs back; interruptible from the current value.
- */
+/** Press feedback: shrinks slightly while pressed. */
 @Composable
 internal fun Modifier.pressScale(interactionSource: MutableInteractionSource): Modifier {
-    val reduced = rememberReducedMotion()
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && !reduced) Motion.PRESS_SCALE else 1f,
-        animationSpec = Motion.press(),
+        targetValue = if (pressed) 0.93f else 1f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
         label = "pressScale"
     )
-    val alpha by animateFloatAsState(
-        targetValue = if (pressed && reduced) 0.7f else 1f,
-        animationSpec = Motion.fade(true),
-        label = "pressAlpha"
-    )
-    return this.graphicsLayer { scaleX = scale; scaleY = scale; this.alpha = alpha }
+    return this.scale(scale)
 }
 
-/** Flat brand icon tile (no AI-slop gradient): uses the first brand colour fill + clean 1 dp border. */
+/** Gradient glass icon tile used for pair actions and quick actions. */
 @Composable
 internal fun GradientIconTile(
     icon: ImageVector,
@@ -174,14 +117,12 @@ internal fun GradientIconTile(
     tileSize: Dp = 44.dp,
     iconSize: Dp = 22.dp
 ) {
-    val fill = colors.firstOrNull() ?: AppPalette.IndigoShell
-    val border = if (fill == AppPalette.IndigoShell) AppPalette.IndigoPill else fill.copy(alpha = 0.55f)
     Box(
         modifier = modifier
             .size(tileSize)
-            .clip(RoundedCornerShape(tileSize * 0.30f))
-            .background(fill)
-            .border(1.dp, border, RoundedCornerShape(tileSize * 0.30f)),
+            .clip(RoundedCornerShape(tileSize * 0.32f))
+            .background(Brush.linearGradient(colors))
+            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(tileSize * 0.32f)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -196,8 +137,8 @@ internal fun GradientIconTile(
 internal data class TabItem(val label: String, val icon: ImageVector)
 
 /**
- * Floating tab bar with a ~300 ms spring-gliding brand pill indicator.
- * Interruptible: rapid taps retarget the spring from its live position with zero jump.
+ * Floating glass tab bar with a spring-sliding gradient indicator.
+ * [selectedIndex] of -1 means no tab is active (indicator hidden).
  */
 @Composable
 internal fun GlassTabBar(
@@ -206,32 +147,34 @@ internal fun GlassTabBar(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val reduced = rememberReducedMotion()
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 12.dp),
         shape = RoundedCornerShape(28.dp),
-        color = AppPalette.CardSurface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, AppPalette.CardBorder),
+        color = Color(0xE614161C),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
         shadowElevation = 12.dp
     ) {
         BoxWithConstraints(modifier = Modifier.padding(6.dp)) {
             val tabWidth = maxWidth / tabs.size
-            val indicatorFraction by animateFloatAsState(
-                targetValue = selectedIndex.coerceAtLeast(0).toFloat(),
-                animationSpec = if (reduced) Motion.fade(true) else Motion.small(),
-                label = "tabIndicatorFraction"
+            val indicatorOffset by animateDpAsState(
+                targetValue = tabWidth * selectedIndex.coerceAtLeast(0),
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+                label = "tabIndicator"
             )
             if (selectedIndex >= 0) {
                 Box(
                     modifier = Modifier
+                        .offset(x = indicatorOffset)
                         .width(tabWidth)
                         .height(52.dp)
-                        .graphicsLayer { translationX = tabWidth.toPx() * indicatorFraction }
                         .clip(RoundedCornerShape(22.dp))
-                        .background(AppPalette.IndigoShell)
-                        .border(1.dp, AppPalette.IndigoPill, RoundedCornerShape(22.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(AppPalette.IndigoShell, AppPalette.AccentRed.copy(alpha = 0.85f))
+                            )
+                        )
                 )
             }
             Row(modifier = Modifier.fillMaxWidth()) {
@@ -346,11 +289,13 @@ internal fun SpeedDial(
         val fabInteraction = remember { MutableInteractionSource() }
         Box(
             modifier = Modifier
-                .size(56.dp)
+                .size(58.dp)
                 .pressScale(fabInteraction)
                 .clip(CircleShape)
-                .background(AppPalette.IndigoShell)
-                .border(1.dp, AppPalette.IndigoPill, CircleShape)
+                .background(
+                    Brush.linearGradient(listOf(AppPalette.AccentRed, AppPalette.IndigoShell))
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
                 .clickable(interactionSource = fabInteraction, indication = null) { expanded = !expanded },
             contentAlignment = Alignment.Center
         ) {
@@ -366,18 +311,9 @@ internal fun SpeedDial(
     }
 }
 
-/** Shimmering placeholder block for skeleton loading states. Static grey when reduced motion is active. */
+/** Shimmering placeholder block for skeleton loading states. */
 @Composable
 internal fun SkeletonBox(modifier: Modifier = Modifier, cornerRadius: Dp = 10.dp) {
-    val reduced = rememberReducedMotion()
-    if (reduced) {
-        Box(
-            modifier = modifier
-                .clip(RoundedCornerShape(cornerRadius))
-                .background(Color.White.copy(alpha = 0.08f))
-        )
-        return
-    }
     val transition = rememberInfiniteTransition(label = "skeleton")
     val offset by transition.animateFloat(
         initialValue = -1f,
@@ -392,7 +328,7 @@ internal fun SkeletonBox(modifier: Modifier = Modifier, cornerRadius: Dp = 10.dp
                 Brush.linearGradient(
                     colors = listOf(
                         Color.White.copy(alpha = 0.05f),
-                        Color.White.copy(alpha = 0.13f),
+                        Color.White.copy(alpha = 0.14f),
                         Color.White.copy(alpha = 0.05f)
                     ),
                     start = androidx.compose.ui.geometry.Offset(offset * 300f, 0f),
@@ -402,444 +338,22 @@ internal fun SkeletonBox(modifier: Modifier = Modifier, cornerRadius: Dp = 10.dp
     )
 }
 
-/** Exact-height (62 dp) skeleton row matching a discovered Wi-Fi host card. */
+/** Skeleton row shaped like a discovered/saved host row. */
 @Composable
 internal fun HostSkeletonRow(modifier: Modifier = Modifier) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(10.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = modifier.fillMaxWidth().height(62.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.weight(1f)) {
-                SkeletonBox(modifier = Modifier.fillMaxWidth(0.52f).height(14.dp), cornerRadius = 5.dp)
-                SkeletonBox(modifier = Modifier.fillMaxWidth(0.36f).height(11.dp), cornerRadius = 4.dp)
-            }
-            SkeletonBox(modifier = Modifier.width(46.dp).height(16.dp), cornerRadius = 5.dp)
-        }
-    }
-}
-
-/**
- * 200 ms gated skeleton handoff for host discovery:
- * - No skeleton at all if hosts arrive within [Motion.SKELETON_GATE_MS].
- * - Exact-height placeholder rows crossfade into real host rows in ~200 ms,
- *   staggered 50 ms per row via opacity + graphicsLayer (zero layout shift).
- */
-@Composable
-internal fun DiscoveredHostsHandoff(
-    hosts: List<com.gamepad.remote.discovery.DiscoveredHost>,
-    isScanning: Boolean,
-    onSelectHost: (com.gamepad.remote.discovery.DiscoveredHost) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val reduced = rememberReducedMotion()
-    var showSkeleton by remember { mutableStateOf(false) }
-    LaunchedEffect(isScanning, hosts.isEmpty()) {
-        if (isScanning && hosts.isEmpty()) {
-            delay(Motion.SKELETON_GATE_MS)
-            if (hosts.isEmpty()) showSkeleton = true
-        } else {
-            showSkeleton = false
-        }
-    }
-    androidx.compose.animation.AnimatedContent(
-        targetState = when {
-            hosts.isNotEmpty() -> 1
-            showSkeleton -> 0
-            else -> -1
-        },
-        transitionSpec = {
-            androidx.compose.animation.ContentTransform(
-                targetContentEnter = fadeIn(tween(if (reduced) Motion.REDUCED_FADE_MS else Motion.FADE_MS)),
-                initialContentExit = fadeOut(tween(if (reduced) Motion.REDUCED_FADE_MS else Motion.FADE_MS)),
-                sizeTransform = null
-            )
-        },
-        label = "hostDiscoveryHandoff",
-        modifier = modifier.fillMaxWidth()
-    ) { phase ->
-        when (phase) {
-            0 -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HostSkeletonRow()
-                HostSkeletonRow()
-            }
-            1 -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                hosts.forEachIndexed { idx, host ->
-                    var shown by remember(host.id) { mutableStateOf(false) }
-                    LaunchedEffect(host.id) {
-                        delay(idx * Motion.STAGGER_MS.toLong())
-                        shown = true
-                    }
-                    val rowAlpha by animateFloatAsState(
-                        targetValue = if (shown) 1f else 0f,
-                        animationSpec = Motion.fade(reduced),
-                        label = "hostRowAlpha"
-                    )
-                    val interaction = remember { MutableInteractionSource() }
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = RoundedCornerShape(10.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(62.dp)
-                            .graphicsLayer { alpha = rowAlpha }
-                            .pressScale(interaction)
-                            .clickable(interactionSource = interaction, indication = null) { onSelectHost(host) }
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(host.name, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                Text(
-                                    "${host.address}:${host.port}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                            }
-                            Text(
-                                "Pair ›",
-                                color = AppPalette.IndigoBright,
-                                fontWeight = FontWeight.SemiBold,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                    }
-                }
-            }
-            else -> Spacer(Modifier.height(0.dp))
-        }
-    }
-}
-
-/**
- * Item #9 — Hold to confirm (1 s fill).
- * - Quick tap never confirms; releasing early springs the fill back to 0.
- * - Keyboard (Enter/Space) and TalkBack (`semantics { onClick }`) open a standard confirm dialog.
- * - Minimum 44x44 dp touch target.
- */
-@Composable
-internal fun HoldToConfirmButton(
-    label: String,
-    confirmTitle: String,
-    confirmBody: String,
-    onConfirmed: () -> Unit,
-    modifier: Modifier = Modifier,
-    compact: Boolean = false,
-    fillColor: Color = AppPalette.AccentRed,
-    holdDurationMs: Int = 1000
-) {
-    val reduced = rememberReducedMotion()
-    val haptic = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
-    val progress = remember { Animatable(0f) }
-    var holding by remember { mutableStateOf(false) }
-    var showAccessibleConfirm by remember { mutableStateOf(false) }
-
-    val scale by animateFloatAsState(
-        targetValue = if (holding && !reduced) Motion.PRESS_SCALE else 1f,
-        animationSpec = Motion.press(),
-        label = "holdScale"
-    )
-
-    if (showAccessibleConfirm) {
-        AlertDialog(
-            onDismissRequest = { showAccessibleConfirm = false },
-            title = { Text(confirmTitle) },
-            text = { Text(confirmBody) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showAccessibleConfirm = false
-                    onConfirmed()
-                }) {
-                    Text(label, color = fillColor, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAccessibleConfirm = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
-    }
-
-    Surface(
-        shape = RoundedCornerShape(if (compact) 9.dp else 12.dp),
-        color = Color.Transparent,
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            if (holding) fillColor else MaterialTheme.colorScheme.outline
-        ),
-        modifier = modifier
-            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(RoundedCornerShape(if (compact) 9.dp else 12.dp))
-            .semantics(mergeDescendants = true) {
-                role = Role.Button
-                onClick(label = confirmTitle) {
-                    showAccessibleConfirm = true
-                    true
-                }
-            }
-            .onKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyUp && (ev.key == Key.Enter || ev.key == Key.Spacebar)) {
-                    showAccessibleConfirm = true
-                    true
-                } else false
-            }
-            .pointerInput(onConfirmed, holdDurationMs) {
-                detectTapGestures(
-                    onPress = {
-                        holding = true
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        val job = scope.launch {
-                            progress.animateTo(
-                                targetValue = 1f,
-                                animationSpec = tween(durationMillis = holdDurationMs, easing = LinearEasing)
-                            )
-                        }
-                        val released = tryAwaitRelease()
-                        holding = false
-                        if (progress.value >= 0.99f && released) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            progress.snapTo(0f)
-                            onConfirmed()
-                        } else {
-                            job.cancel()
-                            scope.launch {
-                                progress.animateTo(0f, Motion.small())
-                            }
-                        }
-                    }
-                )
-            }
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .drawWithContent {
-                    val p = progress.value.coerceIn(0f, 1f)
-                    if (p > 0f) {
-                        drawRect(
-                            color = fillColor.copy(alpha = 0.28f),
-                            topLeft = Offset.Zero,
-                            size = Size(size.width * p, size.height)
-                        )
-                    }
-                    drawContent()
-                }
-                .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 8.dp else 10.dp)
-        ) {
-            Text(
-                text = if (holding) "Hold…" else label,
-                style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = if (holding) fillColor else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-internal enum class ProgressBtnPhase { Idle, Working, Done, Failed }
-
-/**
- * Item #10 — Button to progress → drawn checkmark.
- * - Ignores repeated taps while [ProgressBtnPhase.Working] or [ProgressBtnPhase.Done] (5 taps = 1 request).
- * - Shows animated progress ring inside the fixed-height button, draws a checkmark ONLY after
- *   server confirms [ProgressBtnPhase.Done], or reverts with message on [ProgressBtnPhase.Failed].
- */
-@Composable
-internal fun ProgressActionButton(
-    idleLabel: String,
-    workingLabel: String,
-    phase: ProgressBtnPhase,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    containerColor: Color = AppPalette.AccentRed,
-    doneLabel: String = "Done"
-) {
-    val reduced = rememberReducedMotion()
-    val interaction = remember { MutableInteractionSource() }
-    val busy = phase == ProgressBtnPhase.Working || phase == ProgressBtnPhase.Done
-    val effectiveColor = when (phase) {
-        ProgressBtnPhase.Done -> AppPalette.AppEmerald
-        else -> containerColor
-    }
-    val checkTrim = remember { Animatable(0f) }
-    LaunchedEffect(phase) {
-        if (phase == ProgressBtnPhase.Done) {
-            checkTrim.snapTo(if (reduced) 1f else 0f)
-            if (!reduced) checkTrim.animateTo(1f, tween(260))
-        } else {
-            checkTrim.snapTo(0f)
-        }
-    }
-
-    Button(
-        onClick = { if (!busy && enabled) onClick() },
-        enabled = enabled,
-        interactionSource = interaction,
-        shape = RoundedCornerShape(12.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = effectiveColor,
-            contentColor = Color.White,
-            disabledContainerColor = effectiveColor.copy(alpha = 0.45f),
-            disabledContentColor = Color.White.copy(alpha = 0.7f)
-        ),
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp)
-            .pressScale(interaction)
-    ) {
-        AnimatedContent(
-            targetState = phase,
-            transitionSpec = {
-                ContentTransform(
-                    targetContentEnter = fadeIn(tween(if (reduced) Motion.REDUCED_FADE_MS else Motion.FADE_MS)),
-                    initialContentExit = fadeOut(tween(if (reduced) Motion.REDUCED_FADE_MS else Motion.FADE_MS)),
-                    sizeTransform = null
-                )
-            },
-            label = "progressBtnContent"
-        ) { st ->
-            when (st) {
-                ProgressBtnPhase.Working -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        val spin = rememberInfiniteTransition(label = "btnArc")
-                        val angle by spin.animateFloat(
-                            initialValue = 0f,
-                            targetValue = 360f,
-                            animationSpec = infiniteRepeatable(tween(750, easing = LinearEasing)),
-                            label = "btnArcAngle"
-                        )
-                        Canvas(modifier = Modifier.size(18.dp)) {
-                            drawArc(
-                                color = Color.White.copy(alpha = 0.28f),
-                                startAngle = 0f,
-                                sweepAngle = 360f,
-                                useCenter = false,
-                                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
-                            )
-                            drawArc(
-                                color = Color.White,
-                                startAngle = if (reduced) -90f else angle,
-                                sweepAngle = 110f,
-                                useCenter = false,
-                                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
-                            )
-                        }
-                        Text(workingLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                ProgressBtnPhase.Done -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Canvas(modifier = Modifier.size(18.dp)) {
-                            val full = Path().apply {
-                                moveTo(size.width * 0.18f, size.height * 0.54f)
-                                lineTo(size.width * 0.43f, size.height * 0.78f)
-                                lineTo(size.width * 0.84f, size.height * 0.24f)
-                            }
-                            val pm = PathMeasure().apply { setPath(full, false) }
-                            val sub = Path()
-                            pm.getSegment(0f, pm.length * checkTrim.value, sub, true)
-                            drawPath(
-                                path = sub,
-                                color = Color.White,
-                                style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                            )
-                        }
-                        Text(doneLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    }
-                }
-                ProgressBtnPhase.Idle, ProgressBtnPhase.Failed -> {
-                    Text(idleLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
-}
-
-/**
- * Item #7 — Number roll with tabular digits (`tnum`).
- * - Rolls only the characters/digits that changed; unchanged digits stay completely still.
- * - Tabular figures keep every digit the exact same width so nothing beside it shifts.
- * - Single merged `contentDescription` so TalkBack reads the new value once, never per digit step.
- */
-@Composable
-internal fun RollingNumberText(
-    text: String,
-    modifier: Modifier = Modifier,
-    style: TextStyle = MaterialTheme.typography.labelMedium,
-    fontWeight: FontWeight = FontWeight.SemiBold,
-    color: Color = MaterialTheme.colorScheme.primary
-) {
-    val reduced = rememberReducedMotion()
-    val tabularStyle = remember(style) { style.copy(fontFeatureSettings = "tnum") }
-    Row(
+            .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.semantics(mergeDescendants = true) {
-            contentDescription = text
-        }
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        text.forEachIndexed { idx, ch ->
-            if (ch.isDigit()) {
-                val digitVal = ch.digitToInt()
-                AnimatedContent(
-                    targetState = digitVal,
-                    transitionSpec = {
-                        if (reduced) {
-                            ContentTransform(
-                                fadeIn(tween(Motion.REDUCED_FADE_MS)),
-                                fadeOut(tween(Motion.REDUCED_FADE_MS)),
-                                sizeTransform = null
-                            )
-                        } else {
-                            val up = targetState > initialState
-                            ContentTransform(
-                                targetContentEnter = slideInVertically(Motion.small()) { h -> if (up) h else -h } +
-                                    fadeIn(tween(150)),
-                                initialContentExit = slideOutVertically(Motion.small()) { h -> if (up) -h else h } +
-                                    fadeOut(tween(150)),
-                                sizeTransform = null
-                            )
-                        }
-                    },
-                    label = "digitRoll_$idx"
-                ) { d ->
-                    Text(
-                        text = d.toString(),
-                        style = tabularStyle,
-                        fontWeight = fontWeight,
-                        color = color,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            } else {
-                Text(
-                    text = ch.toString(),
-                    style = tabularStyle,
-                    fontWeight = fontWeight,
-                    color = color
-                )
-            }
+        SkeletonBox(modifier = Modifier.size(44.dp), cornerRadius = 14.dp)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+            SkeletonBox(modifier = Modifier.fillMaxWidth(0.55f).height(14.dp))
+            SkeletonBox(modifier = Modifier.fillMaxWidth(0.35f).height(11.dp))
         }
+        SkeletonBox(modifier = Modifier.width(52.dp).height(26.dp), cornerRadius = 13.dp)
     }
 }
 
@@ -1061,17 +575,9 @@ internal fun SwipeActionRow(
 }
 
 /**
- * Live 0..1 open progress of any active [AppBottomSheet], consumed by [MainActivity]
- * to recede the background screen (`scale = lerp(1f, 0.92f, p)`, rounded corners, dim).
- */
-internal val LocalSheetRecede = compositionLocalOf<MutableFloatState?> { null }
-
-/**
- * Item #8 — Stack-receding bottom sheet:
- * - Background screen recedes continuously to scale 0.92 with 18 dp rounded corners and dims.
- * - Dragging the sheet down brings the background back with the finger in real time via
- *   `sheetState.requireOffset()`; releasing halfway settles open or closed by fling velocity.
- * - System back button closes the sheet cleanly (`ModalBottomSheet` built-in back handler).
+ * First-class bottom sheet: glass-dark surface, rounded top corners, drag
+ * handle, dimmed scrim, smooth slide-up (Material3 sheet animation).
+ * Used for pair options, controller options, theme picker and settings.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1079,47 +585,24 @@ internal fun AppBottomSheet(
     onDismiss: () -> Unit,
     content: @Composable () -> Unit
 ) {
-    val reduced = rememberReducedMotion()
-    val recedeSlot = LocalSheetRecede.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val density = LocalDensity.current
-    val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx().coerceAtLeast(1f) }
-
-    LaunchedEffect(sheetState, screenHeightPx, reduced) {
-        if (reduced) {
-            recedeSlot?.floatValue = 0f
-            return@LaunchedEffect
-        }
-        snapshotFlow {
-            runCatching { sheetState.requireOffset() }.getOrNull()
-        }.collect { offsetPx ->
-            val progress = if (offsetPx == null) {
-                if (sheetState.isVisible) 1f else 0f
-            } else {
-                val range = (screenHeightPx * 0.55f).coerceAtLeast(1f)
-                (1f - ((offsetPx - screenHeightPx * 0.25f).coerceAtLeast(0f) / range)).coerceIn(0f, 1f)
-            }
-            recedeSlot?.floatValue = progress
-        }
-    }
-    DisposableEffect(Unit) {
-        onDispose { recedeSlot?.floatValue = 0f }
-    }
-
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        containerColor = AppPalette.CardSurface,
-        contentColor = AppPalette.TextPrimary,
-        scrimColor = Color.Black.copy(alpha = 0.58f),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = Color(0xF2111116),
+        contentColor = Color.White,
+        scrimColor = Color.Black.copy(alpha = 0.62f),
         dragHandle = {
             Box(
                 modifier = Modifier
                     .padding(top = 12.dp, bottom = 6.dp)
-                    .size(width = 40.dp, height = 4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(AppPalette.CardBorder)
+                    .size(width = 44.dp, height = 5.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(AppPalette.IndigoBright, AppPalette.AccentRed)
+                        )
+                    )
             )
         }
     ) {

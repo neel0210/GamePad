@@ -1,16 +1,11 @@
 package com.gamepad.remote.ui
 
-import android.os.Build
-import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -42,7 +36,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,12 +43,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -69,8 +59,6 @@ import com.gamepad.remote.input.GyroActivation
 import com.gamepad.remote.input.GyroTarget
 import com.gamepad.remote.security.LicenseResult
 import com.gamepad.remote.ui.theme.AppPalette
-import com.gamepad.remote.ui.theme.Motion
-import com.gamepad.remote.ui.theme.rememberReducedMotion
 import com.gamepad.remote.update.UpdateState
 import kotlin.math.roundToInt
 
@@ -180,8 +168,7 @@ fun SettingsBottomSheetContent(
                         valueText = "${(settings.hapticStrength * 100).roundToInt()}%",
                         value = settings.hapticStrength,
                         onValueChange = viewModel::setHapticStrength,
-                        range = 0.1f..1f,
-                        steps = 8
+                        range = 0.1f..1f
                     )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -193,8 +180,7 @@ fun SettingsBottomSheetContent(
                         viewModel.setStickDeadzone(it)
                         viewModel.setDeadZone(it)
                     },
-                    range = 0.05f..0.35f,
-                    steps = 29
+                    range = 0.05f..0.35f
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 SettingSliderRow(
@@ -202,8 +188,7 @@ fun SettingsBottomSheetContent(
                     valueText = "${"%.1f".format(settings.stickSensitivity)}×",
                     value = settings.stickSensitivity,
                     onValueChange = viewModel::setStickSensitivity,
-                    range = 0.5f..2.0f,
-                    steps = 14
+                    range = 0.5f..2.0f
                 )
             }
         }
@@ -312,8 +297,7 @@ fun SettingsBottomSheetContent(
                             valueText = "${"%.1f".format(settings.gyroSensitivity)}×",
                             value = settings.gyroSensitivity,
                             onValueChange = viewModel::setGyroSensitivity,
-                            range = 0.2f..3.0f,
-                            steps = 27
+                            range = 0.2f..3.0f
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         SettingSliderRow(
@@ -321,8 +305,7 @@ fun SettingsBottomSheetContent(
                             valueText = "${(settings.gyroDeadzone * 57.3f).roundToInt()}°/s",
                             value = settings.gyroDeadzone,
                             onValueChange = viewModel::setGyroDeadzone,
-                            range = 0f..0.15f,
-                            steps = 14
+                            range = 0f..0.15f
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         SettingSliderRow(
@@ -330,8 +313,7 @@ fun SettingsBottomSheetContent(
                             valueText = "${(settings.gyroSmoothing * 100).roundToInt()}%",
                             value = settings.gyroSmoothing,
                             onValueChange = viewModel::setGyroSmoothing,
-                            range = 0f..0.9f,
-                            steps = 17
+                            range = 0f..0.9f
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         SettingToggleRow(
@@ -462,7 +444,7 @@ fun SettingsBottomSheetContent(
                             val copiesText = if (licenseState.copiesUsed != null && licenseState.maxCopies != null) {
                                 " · ${licenseState.copiesUsed}/${licenseState.maxCopies} devices"
                             } else ""
-                            RollingNumberText(
+                            Text(
                                 text = "Activated · $planLabel$copiesText",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
@@ -474,12 +456,9 @@ fun SettingsBottomSheetContent(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        HoldToConfirmButton(
-                            label = "Deactivate",
-                            confirmTitle = "Deactivate license on this device?",
-                            confirmBody = "Frees this seat so you can activate on another device.",
-                            onConfirmed = { viewModel.deactivateLicense() }
-                        )
+                        OutlinedButton(onClick = { viewModel.deactivateLicense() }) {
+                            Text("Deactivate")
+                        }
                     }
                 } else {
                     Text(
@@ -783,17 +762,8 @@ private fun SettingSliderRow(
     valueText: String,
     value: Float,
     onValueChange: (Float) -> Unit,
-    range: ClosedFloatingPointRange<Float>,
-    steps: Int = 14
+    range: ClosedFloatingPointRange<Float>
 ) {
-    val view = LocalView.current
-    val intervals = (steps + 1).coerceAtLeast(1)
-    fun indexOf(v: Float): Int {
-        val span = (range.endInclusive - range.start).coerceAtLeast(1e-5f)
-        return (((v - range.start) / span) * intervals).roundToInt().coerceIn(0, intervals)
-    }
-    var lastDetent by remember { mutableIntStateOf(indexOf(value)) }
-
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -811,7 +781,7 @@ private fun SettingSliderRow(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
-                RollingNumberText(
+                Text(
                     text = valueText,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -822,30 +792,13 @@ private fun SettingSliderRow(
         }
         Slider(
             value = value,
-            onValueChange = { next ->
-                val idx = indexOf(next)
-                if (idx != lastDetent) {
-                    lastDetent = idx
-                    val code = if (Build.VERSION.SDK_INT >= 34) {
-                        HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
-                    } else {
-                        HapticFeedbackConstants.CLOCK_TICK
-                    }
-                    view.performHapticFeedback(code)
-                }
-                val snapped = range.start + (range.endInclusive - range.start) * (idx.toFloat() / intervals)
-                onValueChange(snapped)
-            },
-            valueRange = range,
-            steps = steps
+            onValueChange = onValueChange,
+            valueRange = range
         )
     }
 }
 
-/**
- * Item #2 — Sliding spring pill choice row (~300 ms `Motion.small()`).
- * Tapping options rapidly retargets `translationX` from the live position with zero jump.
- */
+/** Label plus a row of selectable chips, one per option (gyro target/activation). */
 @Composable
 private fun <T> SettingChoiceRow(
     label: String,
@@ -854,14 +807,6 @@ private fun <T> SettingChoiceRow(
     optionLabel: (T) -> String,
     onSelect: (T) -> Unit
 ) {
-    val reduced = rememberReducedMotion()
-    val view = LocalView.current
-    val selectedIdx = options.indexOf(selected).coerceAtLeast(0)
-    val indicatorIdx by animateFloatAsState(
-        targetValue = selectedIdx.toFloat(),
-        animationSpec = if (reduced) Motion.fade(true) else Motion.small(),
-        label = "choicePillIdx"
-    )
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Text(
             text = label,
@@ -870,50 +815,39 @@ private fun <T> SettingChoiceRow(
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(bottom = 8.dp)
         )
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            modifier = Modifier.fillMaxWidth()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            BoxWithConstraints(modifier = Modifier.padding(4.dp)) {
-                val segWidth = maxWidth / options.size.coerceAtLeast(1)
-                Box(
+            options.forEach { option ->
+                val isSelected = option == selected
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSelected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outline
+                    ),
                     modifier = Modifier
-                        .width(segWidth)
-                        .height(38.dp)
-                        .graphicsLayer { translationX = segWidth.toPx() * indicatorIdx }
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(AppPalette.IndigoShell)
-                        .border(1.dp, AppPalette.IndigoPill, RoundedCornerShape(9.dp))
-                )
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    options.forEach { option ->
-                        val isSelected = option == selected
-                        val interaction = remember { MutableInteractionSource() }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .width(segWidth)
-                                .defaultMinSize(minHeight = 44.dp)
-                                .pressScale(interaction)
-                                .clip(RoundedCornerShape(9.dp))
-                                .clickable(interactionSource = interaction, indication = null) {
-                                    if (!isSelected) {
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    }
-                                    onSelect(option)
-                                }
-                        ) {
-                            Text(
-                                text = optionLabel(option),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                    }
+                        .weight(1f)
+                        .clickable { onSelect(option) }
+                ) {
+                    Text(
+                        text = optionLabel(option),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp)
+                    )
                 }
             }
         }
