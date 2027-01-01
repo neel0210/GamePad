@@ -66,6 +66,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.gamepad.remote.ui.theme.AppPalette
+import com.gamepad.remote.ui.theme.Motion
+import com.gamepad.remote.ui.theme.rememberReducedMotion
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.delay
 
 /**
@@ -74,37 +77,47 @@ import kotlinx.coroutines.delay
  * Pure presentation: every action is wired by the caller to real state.
  */
 
-/** Staggered entrance: scale + fade, delayed by [index]. */
+/** Staggered entrance: fade (+ tiny scale), [Motion.STAGGER_MS] per index. Reduced motion: fade only. */
 @Composable
 internal fun Modifier.entrance(index: Int): Modifier {
+    val reduced = rememberReducedMotion()
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        delay(index * 70L)
+        delay(index * Motion.STAGGER_MS.toLong())
         visible = true
     }
     val alpha by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(420),
+        animationSpec = Motion.fade(reduced),
         label = "entranceAlpha"
     )
     val scale by animateFloatAsState(
-        targetValue = if (visible) 1f else 0.94f,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (visible || reduced) 1f else 0.98f,
+        animationSpec = Motion.large(),
         label = "entranceScale"
     )
-    return this.alpha(alpha).scale(scale)
+    return this.graphicsLayer { this.alpha = alpha; scaleX = scale; scaleY = scale }
 }
 
-/** Press feedback: shrinks slightly while pressed. */
+/**
+ * Press feedback: shrinks to [Motion.PRESS_SCALE] the moment the finger goes down
+ * (not on release) and springs back; interruptible from the current value.
+ */
 @Composable
 internal fun Modifier.pressScale(interactionSource: MutableInteractionSource): Modifier {
+    val reduced = rememberReducedMotion()
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.93f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+        targetValue = if (pressed && !reduced) Motion.PRESS_SCALE else 1f,
+        animationSpec = Motion.press(),
         label = "pressScale"
     )
-    return this.scale(scale)
+    val alpha by animateFloatAsState(
+        targetValue = if (pressed && reduced) 0.7f else 1f,
+        animationSpec = Motion.fade(true),
+        label = "pressAlpha"
+    )
+    return this.graphicsLayer { scaleX = scale; scaleY = scale; this.alpha = alpha }
 }
 
 /** Gradient glass icon tile used for pair actions and quick actions. */
