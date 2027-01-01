@@ -96,6 +96,7 @@ fun SettingsBottomSheetContent(
     var clipboardInput by remember { mutableStateOf("") }
     val licenseState by viewModel.licenseState.collectAsState()
     val proUnlocked = licenseState.isActivated && (licenseState.payload?.hasAccentThemesFlag == true)
+    val gyroProUnlocked = licenseState.isActivated && licenseState.payload != null
 
     Column(
         modifier = Modifier
@@ -191,8 +192,8 @@ fun SettingsBottomSheetContent(
             }
         }
 
-        // Gyro aiming
-        SettingsGroupHeader("Gyro Aiming")
+        // Gyro aiming (Pro)
+        SettingsGroupHeader(if (gyroProUnlocked) "Gyro Aiming" else "Gyro Aiming · PRO")
         SectionCard {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 if (!viewModel.gyroAvailable) {
@@ -209,6 +210,13 @@ fun SettingsBottomSheetContent(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                } else if (!gyroProUnlocked) {
+                    SettingToggleRow(
+                        title = "Gyro aiming (Pro)",
+                        subtitle = "Requires GamePad Pro — tap to activate and tilt to aim",
+                        checked = false,
+                        onCheckedChange = { showActivationDialog = true }
                     )
                 } else {
                     SettingToggleRow(
@@ -417,6 +425,7 @@ fun SettingsBottomSheetContent(
                     )
                     Spacer(Modifier.height(8.dp))
                     val proFeatures = listOf(
+                        "Gyro Aiming" to "Tilt and turn your phone for stick or mouse aiming",
                         "P1–P4 Local Multiplayer" to "Connect up to 4 phones or tablets to one host",
                         "10 Custom Accent Themes" to "Exclusive skins & artwork across phone and host",
                         "One Key, Every Device" to "Unlocks iOS, iPadOS, Android, Windows & macOS",

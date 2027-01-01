@@ -299,6 +299,10 @@ class MainViewModel @Inject constructor(
                 if (!accentOk && settings.value.remoteTheme.isAccent) {
                     settingsRepository.update { it.copy(remoteTheme = RemoteTheme.DEFAULT) }
                 }
+                if (!isGyroEntitled(st) && settings.value.gyroEnabled) {
+                    settingsRepository.update { it.copy(gyroEnabled = false) }
+                }
+                updateGyroRunning()
                 if (connectionState.value == ConnectionState.CONNECTED) {
                     sessionClient.sendVersionInfo()
                     sendEntitlementIfConnected()
@@ -979,11 +983,14 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    /** Starts gyro only while connected + enabled; stops and zeroes it otherwise. */
+    private fun isGyroEntitled(st: LicenseState = licenseState.value): Boolean =
+        st.isActivated && st.payload != null
+
+    /** Starts gyro only while connected + Pro-licensed + enabled; stops and zeroes it otherwise. */
     private fun updateGyroRunning() {
         val s = settings.value
         gyroController.updateConfig(s.toGyroConfig())
-        if (s.gyroEnabled && connectionState.value == ConnectionState.CONNECTED) {
+        if (s.gyroEnabled && isGyroEntitled() && connectionState.value == ConnectionState.CONNECTED) {
             if (!gyroController.isRunning && gyroController.start()) {
                 // Forget the dedupe baseline so the first gyro state of the
                 // session is sent even if it matches the pre-connect one.
@@ -1040,6 +1047,7 @@ class MainViewModel @Inject constructor(
 
     /** Zeroes gyro drift against the current rate; hold the phone still. */
     fun recenterGyro() {
+        if (!isGyroEntitled()) return
         gyroController.recenter()
         clearGyroOutput()
     }
@@ -1230,7 +1238,10 @@ class MainViewModel @Inject constructor(
     }
     fun setStickDeadzone(value: Float) = settingsRepository.update { it.copy(stickDeadzone = value.coerceIn(0f, 0.35f)) }
     fun setStickSensitivity(value: Float) = settingsRepository.update { it.copy(stickSensitivity = value.coerceIn(0.5f, 2.0f)) }
-    fun setGyroEnabled(value: Boolean) = settingsRepository.update { it.copy(gyroEnabled = value) }
+    fun setGyroEnabled(value: Boolean) {
+        if (value && !isGyroEntitled()) return
+        settingsRepository.update { it.copy(gyroEnabled = value) }
+    }
     fun setGyroSensitivity(value: Float) = settingsRepository.update { it.copy(gyroSensitivity = value.coerceIn(0.2f, 3.0f)) }
     fun setGyroDeadzone(value: Float) = settingsRepository.update { it.copy(gyroDeadzone = value.coerceIn(0f, 0.15f)) }
     fun setGyroSmoothing(value: Float) = settingsRepository.update { it.copy(gyroSmoothing = value.coerceIn(0f, 0.9f)) }
