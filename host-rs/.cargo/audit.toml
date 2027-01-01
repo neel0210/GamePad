@@ -1,0 +1,4 @@
+[advisories]
+# Transitive unmaintained advisory from egui 0.31.1 -> epaint -> ab_glyph -> ttf-parser 0.25.1.
+# Remove once egui is upgraded to a release that replaces ab_glyph/ttf-parser with skrifa.
+ignore = ["RUSTSEC-2026-0192"]
