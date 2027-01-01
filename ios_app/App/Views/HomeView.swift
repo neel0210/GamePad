@@ -208,7 +208,7 @@ struct HomeView: View {
     // MARK: - Paired Computer Card
 
     private var pairedComputerCard: some View {
-        SectionCard {
+        SectionCard(elevated: true) {
             VStack(alignment: .leading, spacing: 12) {
                 if let primary = appState.trustedHosts.first {
                     HStack {

@@ -384,7 +384,7 @@ fun HomeScreen(
                     ConnectionState.DISCONNECTED -> primarySaved?.let { "Saved · ${it.address}:${it.port}" } ?: "Standby"
                 }
 
-                SectionCard(modifier = Modifier.entrance(0)) {
+                SectionCard(modifier = Modifier.entrance(0), elevated = true) {
                     Column(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)

@@ -126,11 +126,14 @@ struct LogoBadge: View {
 
 /// Exact replica of Android `SectionCard` (`#15171C` surface, `18pt` radius, `1pt #2A2D36` border).
 struct SectionCard<Content: View>: View {
-    var borderColor: Color = AppPalette.cardBorder
+    var elevated: Bool = false
+    var borderColor: Color? = nil
     var padding: CGFloat = 18
     @ViewBuilder var content: () -> Content
 
     var body: some View {
+        let fill = elevated ? AppPalette.cardSurfaceElevated : AppPalette.cardSurface
+        let stroke = borderColor ?? (elevated ? AppPalette.indigoPill.opacity(0.65) : AppPalette.cardBorder)
         VStack(alignment: .leading, spacing: 0) {
             content()
         }
@@ -138,11 +141,11 @@ struct SectionCard<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(AppPalette.cardSurface)
+                .fill(fill)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(borderColor, lineWidth: 1)
+                .strokeBorder(stroke, lineWidth: 1)
         )
     }
 }

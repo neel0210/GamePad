@@ -199,13 +199,16 @@ internal fun GamePadHeader(
 @Composable
 internal fun SectionCard(
     modifier: Modifier = Modifier,
-    borderColor: Color = MaterialTheme.colorScheme.outline,
+    elevated: Boolean = false,
+    borderColor: Color = if (elevated) AppPalette.IndigoPill.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        colors = CardDefaults.cardColors(
+            containerColor = if (elevated) AppPalette.CardSurfaceElevated else MaterialTheme.colorScheme.surfaceContainerLow
+        ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, borderColor),
         content = content

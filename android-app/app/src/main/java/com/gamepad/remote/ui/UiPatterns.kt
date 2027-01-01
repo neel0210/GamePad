@@ -164,7 +164,7 @@ internal fun Modifier.pressScale(interactionSource: MutableInteractionSource): M
     return this.graphicsLayer { scaleX = scale; scaleY = scale; this.alpha = alpha }
 }
 
-/** Gradient glass icon tile used for pair actions and quick actions. */
+/** Flat brand icon tile (no AI-slop gradient): uses the first brand colour fill + clean 1 dp border. */
 @Composable
 internal fun GradientIconTile(
     icon: ImageVector,
@@ -174,12 +174,14 @@ internal fun GradientIconTile(
     tileSize: Dp = 44.dp,
     iconSize: Dp = 22.dp
 ) {
+    val fill = colors.firstOrNull() ?: AppPalette.IndigoShell
+    val border = if (fill == AppPalette.IndigoShell) AppPalette.IndigoPill else fill.copy(alpha = 0.55f)
     Box(
         modifier = modifier
             .size(tileSize)
-            .clip(RoundedCornerShape(tileSize * 0.32f))
-            .background(Brush.linearGradient(colors))
-            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(tileSize * 0.32f)),
+            .clip(RoundedCornerShape(tileSize * 0.30f))
+            .background(fill)
+            .border(1.dp, border, RoundedCornerShape(tileSize * 0.30f)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -344,13 +346,11 @@ internal fun SpeedDial(
         val fabInteraction = remember { MutableInteractionSource() }
         Box(
             modifier = Modifier
-                .size(58.dp)
+                .size(56.dp)
                 .pressScale(fabInteraction)
                 .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(listOf(AppPalette.AccentRed, AppPalette.IndigoShell))
-                )
-                .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                .background(AppPalette.IndigoShell)
+                .border(1.dp, AppPalette.IndigoPill, CircleShape)
                 .clickable(interactionSource = fabInteraction, indication = null) { expanded = !expanded },
             contentAlignment = Alignment.Center
         ) {
