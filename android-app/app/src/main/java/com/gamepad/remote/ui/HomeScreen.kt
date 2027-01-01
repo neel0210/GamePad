@@ -1,6 +1,5 @@
 package com.gamepad.remote.ui
 
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,21 +23,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Dialpad
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SportsEsports
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,13 +36,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -67,7 +55,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -82,8 +69,6 @@ import com.gamepad.remote.discovery.UsbStatus
 import com.gamepad.remote.gamepad.ConsoleLayoutType
 import com.gamepad.remote.gamepad.ControlElementId
 import com.gamepad.remote.gamepad.GamepadOverlay
-import com.gamepad.remote.gamepad.paletteForTheme
-import com.gamepad.remote.ui.theme.LogoBadge
 import com.gamepad.remote.protocol.ProtocolConstants
 import com.gamepad.remote.service.ConnectionState
 import com.gamepad.remote.ui.theme.AppPalette
@@ -123,19 +108,6 @@ fun HomeScreen(
     var showLayoutEditor by remember { mutableStateOf(false) }
     var manualIp by remember { mutableStateOf("") }
     var manualPort by remember { mutableStateOf(ProtocolConstants.DEFAULT_HOST_PORT.toString()) }
-    var showThemeSheet by remember { mutableStateOf(false) }
-    var showPairOptionsSheet by remember { mutableStateOf(false) }
-    var toastMessage by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(toastMessage) {
-        if (toastMessage != null) {
-            kotlinx.coroutines.delay(2600)
-            toastMessage = null
-        }
-    }
-    LaunchedEffect(presetMessage) {
-        if (!presetMessage.isNullOrBlank()) toastMessage = presetMessage
-    }
 
     LaunchedEffect(hosts, settings.autoReconnect) {
         viewModel.attemptAutoReconnect()
@@ -155,19 +127,12 @@ fun HomeScreen(
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter
     ) {
-        PullToRefreshBox(
-            isRefreshing = isScanningHosts,
-            onRefresh = { viewModel.refreshWifiDevices() },
-            modifier = Modifier.fillMaxSize()
-        ) {
         Column(
             modifier = Modifier
-                .align(Alignment.TopCenter)
                 .widthIn(max = 540.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 18.dp)
-                .padding(bottom = 120.dp),
+                .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Top bar: Title + Gear button
@@ -178,9 +143,8 @@ fun HomeScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    LogoBadge(size = 34.dp)
                     Text(
                         text = "GamePad",
                         style = MaterialTheme.typography.titleLarge,
@@ -188,17 +152,17 @@ fun HomeScreen(
                     )
                     if (licenseState.isActivated) {
                         Surface(
-                            shape = RoundedCornerShape(7.dp),
+                            shape = RoundedCornerShape(6.dp),
                             color = AppPalette.IndigoShell,
                             border = BorderStroke(1.dp, AppPalette.IndigoPill)
                         ) {
                             Text(
                                 text = "PRO",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.6.sp,
                                 color = Color.White,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
                     }
@@ -272,7 +236,16 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (notice.localIsOlder) {
+                            if (notice.localIsOlder && licenseState.isActivated) {
+                                // Pro updates come from Google Play, not the
+                                // free flavor's GitHub self-updater.
+                                Text(
+                                    text = "Update GamePad Pro in Google Play to match.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else if (notice.localIsOlder) {
                                 val avail = updateState as? UpdateState.Available
                                 Button(
                                     onClick = {
@@ -384,7 +357,7 @@ fun HomeScreen(
                     ConnectionState.DISCONNECTED -> primarySaved?.let { "Saved · ${it.address}:${it.port}" } ?: "Standby"
                 }
 
-                SectionCard(modifier = Modifier.entrance(0)) {
+                SectionCard {
                     Column(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -399,26 +372,9 @@ fun HomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                val pulseTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "connPulse")
-                                val pulseScale by pulseTransition.animateFloat(
-                                    initialValue = 1f,
-                                    targetValue = if (connState == ConnectionState.CONNECTED) 1.45f else 1f,
-                                    animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-                                        animation = androidx.compose.animation.core.tween(750),
-                                        repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-                                    ),
-                                    label = "connPulseScale"
-                                )
                                 Box(
                                     modifier = Modifier
                                         .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(dotColor.copy(alpha = 0.35f))
-                                        .padding(2.dp)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size((10 * pulseScale).dp)
                                         .clip(CircleShape)
                                         .background(dotColor)
                                 )
@@ -477,25 +433,16 @@ fun HomeScreen(
             }
 
             // Pair a computer card
-            SectionCard(modifier = Modifier.entrance(1)) {
+            SectionCard {
                 Column(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Pair a computer",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        TextButton(onClick = { showPairOptionsSheet = true }) {
-                            Text("Options", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
+                    Text(
+                        text = "Pair a computer",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
 
                     Button(
                         onClick = onOpenQrScanner,
@@ -508,13 +455,6 @@ fun HomeScreen(
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
                     ) {
-                        GradientIconTile(
-                            icon = Icons.Rounded.QrCodeScanner,
-                            colors = listOf(AppPalette.AccentRed, AppPalette.AppGold),
-                            contentDescription = null,
-                            tileSize = 34.dp, iconSize = 18.dp
-                        )
-                        Spacer(Modifier.width(10.dp))
                         Text("Scan QR code", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     }
 
@@ -529,13 +469,6 @@ fun HomeScreen(
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
                     ) {
-                        GradientIconTile(
-                            icon = Icons.Rounded.Dialpad,
-                            colors = listOf(AppPalette.IndigoShell, AppPalette.IndigoBright),
-                            contentDescription = null,
-                            tileSize = 34.dp, iconSize = 18.dp
-                        )
-                        Spacer(Modifier.width(10.dp))
                         Text("Enter 6-digit PIN", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     }
 
@@ -551,13 +484,6 @@ fun HomeScreen(
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 44.dp)
                     ) {
-                        GradientIconTile(
-                            icon = Icons.Rounded.Usb,
-                            colors = listOf(AppPalette.AppEmerald, AppPalette.AppBlue),
-                            contentDescription = null,
-                            tileSize = 34.dp, iconSize = 18.dp
-                        )
-                        Spacer(Modifier.width(10.dp))
                         Text("Connect via USB", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
                     }
 
@@ -613,211 +539,8 @@ fun HomeScreen(
                             Text("Rescan", style = MaterialTheme.typography.labelMedium)
                         }
                     }
-                    if (isScanningHosts && hosts.isEmpty()) {
-                        HostSkeletonRow()
-                        HostSkeletonRow()
-                    } else if (isScanningHosts) {
+                    if (isScanningHosts) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                }
-            }
-
-            // Saved computers: swipe right to connect, left to forget
-            if (savedHosts.isNotEmpty()) {
-                SectionCard(modifier = Modifier.entrance(2)) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Saved computers",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Swipe right to connect · swipe left to forget",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        savedHosts.forEach { saved ->
-                            SwipeActionRow(
-                                rightLabel = "Connect",
-                                rightIcon = Icons.Rounded.PlayArrow,
-                                rightColor = AppPalette.AppEmerald,
-                                onSwipeRight = {
-                                    viewModel.connectToHost(
-                                        DiscoveredHost(
-                                            id = saved.id,
-                                            name = saved.name,
-                                            address = saved.address,
-                                            port = saved.port,
-                                            transport = TransportType.WIFI
-                                        )
-                                    )
-                                    onOpenRemote()
-                                },
-                                leftLabel = "Forget",
-                                leftIcon = Icons.Rounded.Delete,
-                                leftColor = AppPalette.AccentRed,
-                                onSwipeLeft = {
-                                    viewModel.forgetTrustedHost(saved.id)
-                                    toastMessage = "Forgot ${saved.name}"
-                                }
-                            ) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    shape = RoundedCornerShape(16.dp),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        GradientIconTile(
-                                            icon = Icons.Rounded.SportsEsports,
-                                            colors = listOf(AppPalette.IndigoShell, AppPalette.AccentRed),
-                                            contentDescription = null
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(saved.name, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                            Text(
-                                                "${saved.address}:${saved.port}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Text("›", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Quick actions
-            SectionCard(modifier = Modifier.entrance(3)) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Text(
-                        text = "Quick actions",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        val quickActions = listOf(
-                            Triple("Gyro", Icons.Rounded.Tune, listOf(AppPalette.IndigoShell, AppPalette.AppBlue)),
-                            Triple("Macros", Icons.Rounded.Bolt, listOf(AppPalette.AppGold, AppPalette.AccentRed)),
-                            Triple("Themes", Icons.Rounded.Palette, listOf(AppPalette.AccentRed, AppPalette.IndigoBright)),
-                            Triple("Layouts", Icons.Rounded.GridView, listOf(AppPalette.AppEmerald, AppPalette.AppBlue))
-                        )
-                        quickActions.forEach { (label, icon, colors) ->
-                            val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(7.dp),
-                                modifier = Modifier
-                                    .pressScale(interaction)
-                                    .clickable(interactionSource = interaction, indication = null) {
-                                        when (label) {
-                                            "Gyro", "Macros" -> showSettingsSheet = true
-                                            "Themes" -> showThemeSheet = true
-                                            else -> showLayoutEditor = true
-                                        }
-                                    }
-                            ) {
-                                GradientIconTile(
-                                    icon = icon,
-                                    colors = colors,
-                                    contentDescription = label,
-                                    tileSize = 56.dp,
-                                    iconSize = 26.dp
-                                )
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Theme carousel
-            SectionCard(modifier = Modifier.entrance(4)) {
-                Column(
-                    modifier = Modifier.padding(vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "Themes",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 18.dp)
-                    )
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp)
-                    ) {
-                        items(RemoteTheme.entries) { theme ->
-                            val palette = paletteForTheme(theme)
-                            val selected = settings.remoteTheme == theme
-                            val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(7.dp),
-                                modifier = Modifier
-                                    .pressScale(interaction)
-                                    .clickable(interactionSource = interaction, indication = null) {
-                                        if (theme.isAccent && licenseState.payload?.hasAccentThemesFlag != true) {
-                                            toastMessage = "${theme.label} is a Pro theme"
-                                        } else {
-                                            viewModel.setRemoteTheme(theme)
-                                            toastMessage = "${theme.label} theme applied"
-                                        }
-                                    }
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 92.dp, height = 64.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(Color(palette.bgGlow), Color(palette.accent), Color(palette.highlight))
-                                            )
-                                        )
-                                        .border(
-                                            if (selected) 2.dp else 1.dp,
-                                            if (selected) Color.White else Color.White.copy(alpha = 0.18f),
-                                            RoundedCornerShape(16.dp)
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.SportsEsports,
-                                        contentDescription = theme.label,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                }
-                                Text(
-                                    text = theme.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -878,182 +601,14 @@ fun HomeScreen(
                 }
             }
         }
-        }
-        SpeedDial(
-            actions = listOf(
-                SpeedDialAction(
-                    label = "Scan QR",
-                    icon = Icons.Rounded.QrCodeScanner,
-                    colors = listOf(AppPalette.AccentRed, AppPalette.AppGold),
-                    onClick = onOpenQrScanner
-                ),
-                SpeedDialAction(
-                    label = "Enter PIN",
-                    icon = Icons.Rounded.Dialpad,
-                    colors = listOf(AppPalette.IndigoShell, AppPalette.IndigoBright),
-                    onClick = { showPinChooser = true }
-                ),
-                SpeedDialAction(
-                    label = "Connect USB",
-                    icon = Icons.Rounded.Usb,
-                    colors = listOf(AppPalette.AppEmerald, AppPalette.AppBlue),
-                    onClick = {
-                        viewModel.connectViaUsb(
-                            onConnected = onOpenRemote,
-                            onNeedPairing = onPairHost
-                        )
-                    }
-                )
-            ),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = 96.dp)
-        )
-        AppToast(
-            message = toastMessage,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 96.dp)
-        )
-    }
-
-    if (showPairOptionsSheet) {
-        AppBottomSheet(onDismiss = { showPairOptionsSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = "Pair a computer",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                val pairOptions = listOf(
-                    Triple("Scan QR code", "Fastest — point at the host QR", Icons.Rounded.QrCodeScanner),
-                    Triple("Enter 6-digit PIN", "Type the PIN shown on the host", Icons.Rounded.Dialpad),
-                    Triple("Connect via USB", "Cable connection, lowest latency", Icons.Rounded.Usb)
-                )
-                pairOptions.forEachIndexed { index, (label, subtitle, icon) ->
-                    val colors = when (index) {
-                        0 -> listOf(AppPalette.AccentRed, AppPalette.AppGold)
-                        1 -> listOf(AppPalette.IndigoShell, AppPalette.IndigoBright)
-                        else -> listOf(AppPalette.AppEmerald, AppPalette.AppBlue)
-                    }
-                    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .entrance(index)
-                            .pressScale(interaction)
-                            .clickable(interactionSource = interaction, indication = null) {
-                                showPairOptionsSheet = false
-                                when (index) {
-                                    0 -> onOpenQrScanner()
-                                    1 -> showPinChooser = true
-                                    else -> viewModel.connectViaUsb(
-                                        onConnected = onOpenRemote,
-                                        onNeedPairing = onPairHost
-                                    )
-                                }
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            GradientIconTile(icon = icon, colors = colors, contentDescription = label, tileSize = 50.dp, iconSize = 25.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(label, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Text("›", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (showThemeSheet) {
-        AppBottomSheet(onDismiss = { showThemeSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text(
-                    text = "Themes",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(RemoteTheme.entries) { theme ->
-                        val palette = paletteForTheme(theme)
-                        val selected = settings.remoteTheme == theme
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(7.dp),
-                            modifier = Modifier.clickable {
-                                if (theme.isAccent && licenseState.payload?.hasAccentThemesFlag != true) {
-                                    toastMessage = "${theme.label} is a Pro theme"
-                                } else {
-                                    viewModel.setRemoteTheme(theme)
-                                    toastMessage = "${theme.label} theme applied"
-                                    showThemeSheet = false
-                                }
-                            }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 92.dp, height = 64.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(Color(palette.bgGlow), Color(palette.accent), Color(palette.highlight))
-                                        )
-                                    )
-                                    .border(
-                                        if (selected) 2.dp else 1.dp,
-                                        if (selected) Color.White else Color.White.copy(alpha = 0.18f),
-                                        RoundedCornerShape(16.dp)
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SportsEsports,
-                                    contentDescription = theme.label,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
-                            Text(
-                                text = theme.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 
     if (showSettingsSheet) {
-        AppBottomSheet(onDismiss = { showSettingsSheet = false }) {
+        ModalBottomSheet(
+            onDismissRequest = { showSettingsSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
             SettingsBottomSheetContent(
                 viewModel = viewModel,
                 onDone = { showSettingsSheet = false },
@@ -1066,15 +621,10 @@ fun HomeScreen(
     }
 
     if (showPinChooser) {
-        AppBottomSheet(onDismiss = { showPinChooser = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text("Enter 6-digit PIN", style = MaterialTheme.typography.titleMedium)
+        AlertDialog(
+            onDismissRequest = { showPinChooser = false },
+            title = { Text("Enter 6-digit PIN") },
+            text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1133,12 +683,8 @@ fun HomeScreen(
                         )
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                TextButton(onClick = { showPinChooser = false }) { Text("Cancel") }
+            },
+            confirmButton = {
                 Button(
                     enabled = QrPairingParser.isValidIpOrHost(manualIp),
                     onClick = {
@@ -1155,21 +701,18 @@ fun HomeScreen(
                         )
                     }
                 ) { Text("Continue") }
-                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPinChooser = false }) { Text("Cancel") }
             }
-        }
+        )
     }
 
     if (showConsoleDialog) {
-        AppBottomSheet(onDismiss = { showConsoleDialog = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text("Console layout", style = MaterialTheme.typography.titleMedium)
+        AlertDialog(
+            onDismissRequest = { showConsoleDialog = false },
+            title = { Text("Console layout") },
+            text = {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1193,8 +736,11 @@ fun HomeScreen(
                         )
                     }
                 }
+            },
+            confirmButton = {
+                TextButton(onClick = { showConsoleDialog = false }) { Text("Close") }
             }
-        }
+        )
     }
 
     if (showLayoutEditor) {

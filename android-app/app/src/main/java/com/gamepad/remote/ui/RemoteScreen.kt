@@ -143,11 +143,6 @@ fun RemoteViewScreen(
             .displayCutoutPadding()
     ) {
         val controllerProfile by viewModel.controllerProfile.collectAsState()
-        val licenseState by viewModel.licenseState.collectAsState()
-        val accentAllowed = licenseState.isActivated && licenseState.payload?.hasAccentThemesFlag == true
-        val effectiveRemoteTheme =
-            if (settings.remoteTheme.isAccent && !accentAllowed) com.gamepad.remote.data.RemoteTheme.DEFAULT
-            else settings.remoteTheme
         val gameProfile by viewModel.activeGameProfile.collectAsState()
         val savedPresets by viewModel.savedPresets.collectAsState()
         val presetMessage by viewModel.presetMessage.collectAsState()
@@ -173,7 +168,7 @@ fun RemoteViewScreen(
             profile = controllerProfile,
             macroEngine = viewModel.macroEngine,
             activeGameProfile = gameProfile,
-            remoteTheme = effectiveRemoteTheme,
+            remoteTheme = settings.remoteTheme,
             editMode = editLayoutMode,
             linkLost = linkLost,
             showAssistBar = showAssistBar,

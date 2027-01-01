@@ -53,15 +53,6 @@ fun PairingScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             GamePadHeader(title = "Pair with $hostName", statusText = "$address:$port")
-            StepperIndicator(
-                steps = listOf("Enter PIN", "Verify", "Done"),
-                currentStep = when {
-                    isPairing -> 1
-                    pin.length == 6 -> 1
-                    else -> 0
-                },
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
             SectionCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val submitPin: () -> Unit = {

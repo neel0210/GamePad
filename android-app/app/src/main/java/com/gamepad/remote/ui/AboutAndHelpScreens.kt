@@ -59,10 +59,18 @@ fun AboutScreen(
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(
-"GamePad Remote is open-source (MIT). Some capabilities unlock " +
-                            "with a license key entered in the app. Encrypted with " +
-                            "SPAKE2-P256 and ChaCha20-Poly1305. Zero ads, telemetry, " +
-                            "or accounts.",
+                        if (viewModel.licenseState.value.isActivated) {
+                            "GamePad Pro is the paid, proprietary edition of GamePad Remote: " +
+                                "layout editor and per-game profiles, gyro aiming, haptics, macros " +
+                                "and themes, encrypted with SPAKE2-P256 and ChaCha20-Poly1305. " +
+                                "Zero ads, telemetry, or accounts. The desktop receiver stays free."
+                        } else {
+                            "GamePad Remote is the free, open-source (MIT) edition, in " +
+                                "maintenance mode: bug fixes and compatibility updates only. " +
+                                "New features are developed in the paid GamePad Pro edition. " +
+                                "Encrypted with SPAKE2-P256 and ChaCha20-Poly1305. " +
+                                "Zero ads, telemetry, or accounts."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -71,14 +79,23 @@ fun AboutScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    OutlinedButton(onClick = { uriHandler.openUri(GAMEPAD_REPO_URL) }) {
-                        Text("GitHub: github.com/neel0210/GamePad", maxLines = 1)
+                    if (!viewModel.licenseState.value.isActivated) {
+                        OutlinedButton(onClick = { uriHandler.openUri(GAMEPAD_REPO_URL) }) {
+                            Text("GitHub: github.com/neel0210/GamePad", maxLines = 1)
+                        }
                     }
                 }
             }
             SectionCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Updates", style = MaterialTheme.typography.titleSmall)
+                    if (viewModel.licenseState.value.isActivated) {
+                        Text(
+                            "Updates are delivered by Google Play.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     when (val st = updateState) {
                         is UpdateState.Idle -> {
                             Text(
@@ -135,7 +152,7 @@ fun AboutScreen(
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!viewModel.licenseState.value.isActivated) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val busy = updateState is UpdateState.Checking || updateState is UpdateState.Downloading
                         OutlinedButton(
                             onClick = { viewModel.checkForUpdates() },
@@ -156,8 +173,14 @@ fun AboutScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Open-source licenses", style = MaterialTheme.typography.titleSmall)
                     Text(
-"GamePad Remote is MIT-licensed. It includes third-party " +
-                            "software under these licenses:",
+                        if (viewModel.licenseState.value.isActivated) {
+                            "GamePad Pro itself is proprietary (all rights reserved; portions " +
+                                "derived from the MIT-licensed GamePad Remote). It includes " +
+                                "third-party software under these licenses:"
+                        } else {
+                            "GamePad Remote is MIT-licensed. It includes third-party " +
+                                "software under these licenses:"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

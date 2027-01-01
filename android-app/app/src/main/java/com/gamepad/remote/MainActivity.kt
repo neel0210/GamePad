@@ -9,13 +9,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -25,9 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -39,9 +31,7 @@ import com.gamepad.remote.discovery.QrScannerScreen
 import com.gamepad.remote.protocol.ProtocolConstants
 import com.gamepad.remote.service.ConnectionState
 import com.gamepad.remote.ui.AboutScreen
-import com.gamepad.remote.ui.AppToast
-import com.gamepad.remote.ui.GlassTabBar
-import com.gamepad.remote.ui.TabItem
+import com.gamepad.remote.ui.ActivationScreen
 import com.gamepad.remote.ui.HomeScreen
 import com.gamepad.remote.ui.MainViewModel
 import com.gamepad.remote.ui.NavRoute
@@ -94,21 +84,6 @@ fun GamePadApp(viewModel: MainViewModel = hiltViewModel()) {
     val currentRoute = backStack?.destination?.route
     val connState by viewModel.connectionState.collectAsState()
     var pendingOpenRemote by remember { mutableStateOf(false) }
-    var toastMessage by remember { mutableStateOf<String?>(null) }
-    var wasConnected by remember { mutableStateOf(false) }
-
-    LaunchedEffect(connState) {
-        if (connState == ConnectionState.CONNECTED && !wasConnected) {
-            toastMessage = "Connected"
-        }
-        wasConnected = connState == ConnectionState.CONNECTED
-    }
-    LaunchedEffect(toastMessage) {
-        if (toastMessage != null) {
-            kotlinx.coroutines.delay(2600)
-            toastMessage = null
-        }
-    }
     var sawConnecting by remember { mutableStateOf(false) }
 
     LaunchedEffect(connState, currentRoute, pendingOpenRemote) {
@@ -137,48 +112,9 @@ fun GamePadApp(viewModel: MainViewModel = hiltViewModel()) {
     }
 
     val isImmersiveRoute = currentRoute == NavRoute.Remote.route || currentRoute == NavRoute.QrScanner.route
-    val showTabBar = currentRoute in listOf(
-        NavRoute.Home.route, NavRoute.Settings.route, NavRoute.About.route
-    )
-    val selectedTab = when (currentRoute) {
-        NavRoute.Home.route -> 0
-        NavRoute.Remote.route -> 1
-        NavRoute.Settings.route, NavRoute.About.route -> 2
-        else -> -1
-    }
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            if (showTabBar) {
-                GlassTabBar(
-                    tabs = listOf(
-                        TabItem("Home", Icons.Rounded.Home),
-                        TabItem("Remote", Icons.Rounded.SportsEsports),
-                        TabItem("Settings", Icons.Rounded.Settings)
-                    ),
-                    selectedIndex = selectedTab,
-                    onSelect = { index ->
-                        when (index) {
-                            0 -> navController.navigate(NavRoute.Home.route) {
-                                launchSingleTop = true
-                                popUpTo(NavRoute.Home.route) { inclusive = false }
-                            }
-                            1 -> {
-                                if (connState == ConnectionState.CONNECTED) {
-                                    navController.navigate(NavRoute.Remote.route) { launchSingleTop = true }
-                                } else {
-                                    toastMessage = "Pair a computer first"
-                                    navController.navigate(NavRoute.Home.route) { launchSingleTop = true }
-                                }
-                            }
-                            2 -> navController.navigate(NavRoute.Settings.route) { launchSingleTop = true }
-                        }
-                    }
-                )
-            }
-        }
+        containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
             startDestination = NavRoute.Home.route,
@@ -250,13 +186,6 @@ fun GamePadApp(viewModel: MainViewModel = hiltViewModel()) {
             composable(NavRoute.Troubleshooting.route) {
                 TroubleshootingScreen(onBack = { navController.popBackStack() })
             }
-        }
-        AppToast(
-            message = toastMessage,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = if (showTabBar) 96.dp else 28.dp)
-        )
         }
     }
 }

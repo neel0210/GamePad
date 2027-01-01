@@ -49,7 +49,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.gamepad.remote.data.RemoteTheme
@@ -89,7 +88,7 @@ fun SettingsBottomSheetContent(
     val buildSha = remember { viewModel.currentBuildSha() }
     val ctx = LocalContext.current
     val versionName = remember(ctx) {
-        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "0.91"
+        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "0.10"
     }
 
     var showClipboardDialog by remember { mutableStateOf(false) }
@@ -97,7 +96,6 @@ fun SettingsBottomSheetContent(
     var clipboardInput by remember { mutableStateOf("") }
     val licenseState by viewModel.licenseState.collectAsState()
     val proUnlocked = licenseState.isActivated && (licenseState.payload?.hasAccentThemesFlag == true)
-    val gyroProUnlocked = licenseState.isActivated && licenseState.payload != null
 
     Column(
         modifier = Modifier
@@ -193,8 +191,8 @@ fun SettingsBottomSheetContent(
             }
         }
 
-        // Gyro aiming (Pro)
-        SettingsGroupHeader(if (gyroProUnlocked) "Gyro Aiming" else "Gyro Aiming · PRO")
+        // Gyro aiming
+        SettingsGroupHeader("Gyro Aiming")
         SectionCard {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 if (!viewModel.gyroAvailable) {
@@ -212,56 +210,6 @@ fun SettingsBottomSheetContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
-                } else if (!gyroProUnlocked) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 56.dp)
-                            .clickable { showActivationDialog = true }
-                            .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Gyro aiming",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = AppPalette.IndigoShell,
-                                    border = BorderStroke(1.dp, AppPalette.IndigoPill)
-                                ) {
-                                    Text(
-                                        text = "PRO",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.6.sp,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "Tilt and turn the phone for stick or mouse aiming",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 2.dp)
-                            )
-                        }
-                        Text(
-                            text = "Unlock ›",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = AppPalette.IndigoBright
-                        )
-                    }
                 } else {
                     SettingToggleRow(
                         title = "Gyro aiming",
@@ -364,7 +312,7 @@ fun SettingsBottomSheetContent(
             }
         }
 
-        // Controller skin (Phase 5 + 10 Accent Editions): palette applies to
+        // Controller skin (Phase 5 + 10 Pokémon Editions): palette applies to
         // the remote overlay and is captured into layout presets.
         SettingsGroupHeader("Controller Skin")
         SectionCard {
@@ -392,7 +340,7 @@ fun SettingsBottomSheetContent(
                 if (proUnlocked) {
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        text = "Accent Editions (10)",
+                        text = "Pokémon Editions (10)",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 8.dp)
@@ -469,9 +417,8 @@ fun SettingsBottomSheetContent(
                     )
                     Spacer(Modifier.height(8.dp))
                     val proFeatures = listOf(
-                        "Gyro Aiming" to "Tilt and turn your phone for stick or mouse aiming",
                         "P1–P4 Local Multiplayer" to "Connect up to 4 phones or tablets to one host",
-                        "10 Custom Accent Themes" to "Exclusive skins & artwork across phone and host",
+                        "10 Custom Pokémon Themes" to "Exclusive skins & artwork across phone and host",
                         "One Key, Every Device" to "Unlocks iOS, iPadOS, Android, Windows & macOS",
                         "Seamless Updates" to "Keep your license and paired hosts across updates"
                     )
