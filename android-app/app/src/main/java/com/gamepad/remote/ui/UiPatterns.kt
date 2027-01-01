@@ -51,11 +51,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -1053,9 +1061,17 @@ internal fun SwipeActionRow(
 }
 
 /**
- * First-class bottom sheet: glass-dark surface, rounded top corners, drag
- * handle, dimmed scrim, smooth slide-up (Material3 sheet animation).
- * Used for pair options, controller options, theme picker and settings.
+ * Live 0..1 open progress of any active [AppBottomSheet], consumed by [MainActivity]
+ * to recede the background screen (`scale = lerp(1f, 0.92f, p)`, rounded corners, dim).
+ */
+internal val LocalSheetRecede = compositionLocalOf<MutableFloatState?> { null }
+
+/**
+ * Item #8 — Stack-receding bottom sheet:
+ * - Background screen recedes continuously to scale 0.92 with 18 dp rounded corners and dims.
+ * - Dragging the sheet down brings the background back with the finger in real time via
+ *   `sheetState.requireOffset()`; releasing halfway settles open or closed by fling velocity.
+ * - System back button closes the sheet cleanly (`ModalBottomSheet` built-in back handler).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1063,24 +1079,47 @@ internal fun AppBottomSheet(
     onDismiss: () -> Unit,
     content: @Composable () -> Unit
 ) {
+    val reduced = rememberReducedMotion()
+    val recedeSlot = LocalSheetRecede.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val density = LocalDensity.current
+    val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx().coerceAtLeast(1f) }
+
+    LaunchedEffect(sheetState, screenHeightPx, reduced) {
+        if (reduced) {
+            recedeSlot?.floatValue = 0f
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            runCatching { sheetState.requireOffset() }.getOrNull()
+        }.collect { offsetPx ->
+            val progress = if (offsetPx == null) {
+                if (sheetState.isVisible) 1f else 0f
+            } else {
+                val range = (screenHeightPx * 0.55f).coerceAtLeast(1f)
+                (1f - ((offsetPx - screenHeightPx * 0.25f).coerceAtLeast(0f) / range)).coerceIn(0f, 1f)
+            }
+            recedeSlot?.floatValue = progress
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { recedeSlot?.floatValue = 0f }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = Color(0xF2111116),
-        contentColor = Color.White,
-        scrimColor = Color.Black.copy(alpha = 0.62f),
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = AppPalette.CardSurface,
+        contentColor = AppPalette.TextPrimary,
+        scrimColor = Color.Black.copy(alpha = 0.58f),
         dragHandle = {
             Box(
                 modifier = Modifier
                     .padding(top = 12.dp, bottom = 6.dp)
-                    .size(width = 44.dp, height = 5.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(AppPalette.IndigoBright, AppPalette.AccentRed)
-                        )
-                    )
+                    .size(width = 40.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(AppPalette.CardBorder)
             )
         }
     ) {

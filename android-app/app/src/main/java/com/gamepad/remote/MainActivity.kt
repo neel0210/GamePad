@@ -9,12 +9,19 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -48,6 +55,7 @@ import com.gamepad.remote.ui.theme.rememberReducedMotion
 import com.gamepad.remote.ui.AboutScreen
 import com.gamepad.remote.ui.AppToast
 import com.gamepad.remote.ui.GlassTabBar
+import com.gamepad.remote.ui.LocalSheetRecede
 import com.gamepad.remote.ui.TabItem
 import com.gamepad.remote.ui.HomeScreen
 import com.gamepad.remote.ui.MainViewModel
@@ -153,7 +161,24 @@ fun GamePadApp(viewModel: MainViewModel = hiltViewModel()) {
         NavRoute.Settings.route, NavRoute.About.route -> 2
         else -> -1
     }
+    val sheetRecede = remember { mutableFloatStateOf(0f) }
+    val reducedMotionRoot = rememberReducedMotion()
+    val smoothRecede by animateFloatAsState(
+        targetValue = if (reducedMotionRoot) 0f else sheetRecede.floatValue,
+        animationSpec = Motion.small(),
+        label = "stackRecede"
+    )
+    CompositionLocalProvider(LocalSheetRecede provides sheetRecede) {
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
     Scaffold(
+        modifier = Modifier.graphicsLayer {
+            val s = 1f - (0.08f * smoothRecede)
+            scaleX = s
+            scaleY = s
+            shape = RoundedCornerShape((18f * smoothRecede).dp)
+            clip = smoothRecede > 0.01f
+            alpha = 1f - (0.14f * smoothRecede)
+        },
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             if (showTabBar) {
@@ -290,5 +315,7 @@ fun GamePadApp(viewModel: MainViewModel = hiltViewModel()) {
                 .padding(bottom = if (showTabBar) 96.dp else 28.dp)
         )
         }
+    }
+    }
     }
 }
