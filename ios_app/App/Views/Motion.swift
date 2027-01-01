@@ -179,7 +179,7 @@ struct HoldToConfirmButtonView: View {
             .font(.system(size: compact ? 12.5 : 14, weight: .semibold))
             .foregroundColor(holding ? fillColor : (compact ? AppPalette.textSecondary : fillColor))
             .padding(.horizontal, compact ? 12 : 16)
-            .frame(maxWidth: compact ? nil : .infinity, minWidth: 44, minHeight: 44)
+            .frame(minWidth: 44, maxWidth: compact ? nil : .infinity, minHeight: 44)
             .background(
                 GeometryReader { geo in
                     Rectangle()
