@@ -186,8 +186,8 @@ internal fun GradientIconTile(
 internal data class TabItem(val label: String, val icon: ImageVector)
 
 /**
- * Floating glass tab bar with a spring-sliding gradient indicator.
- * [selectedIndex] of -1 means no tab is active (indicator hidden).
+ * Floating tab bar with a ~300 ms spring-gliding brand pill indicator.
+ * Interruptible: rapid taps retarget the spring from its live position with zero jump.
  */
 @Composable
 internal fun GlassTabBar(
@@ -196,34 +196,32 @@ internal fun GlassTabBar(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val reduced = rememberReducedMotion()
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 12.dp),
         shape = RoundedCornerShape(28.dp),
-        color = Color(0xE614161C),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+        color = AppPalette.CardSurface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, AppPalette.CardBorder),
         shadowElevation = 12.dp
     ) {
         BoxWithConstraints(modifier = Modifier.padding(6.dp)) {
             val tabWidth = maxWidth / tabs.size
-            val indicatorOffset by animateDpAsState(
-                targetValue = tabWidth * selectedIndex.coerceAtLeast(0),
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-                label = "tabIndicator"
+            val indicatorFraction by animateFloatAsState(
+                targetValue = selectedIndex.coerceAtLeast(0).toFloat(),
+                animationSpec = if (reduced) Motion.fade(true) else Motion.small(),
+                label = "tabIndicatorFraction"
             )
             if (selectedIndex >= 0) {
                 Box(
                     modifier = Modifier
-                        .offset(x = indicatorOffset)
                         .width(tabWidth)
                         .height(52.dp)
+                        .graphicsLayer { translationX = tabWidth.toPx() * indicatorFraction }
                         .clip(RoundedCornerShape(22.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(AppPalette.IndigoShell, AppPalette.AccentRed.copy(alpha = 0.85f))
-                            )
-                        )
+                        .background(AppPalette.IndigoShell)
+                        .border(1.dp, AppPalette.IndigoPill, RoundedCornerShape(22.dp))
                 )
             }
             Row(modifier = Modifier.fillMaxWidth()) {

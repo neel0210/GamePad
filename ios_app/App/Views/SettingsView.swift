@@ -126,7 +126,7 @@ struct SettingsView: View {
     private var controllerCard: some View {
         SectionCard(padding: 16) {
             VStack(spacing: 0) {
-                HStack {
+                VStack(alignment: .leading, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Console layout")
                             .font(.system(size: 14, weight: .semibold))
@@ -135,14 +135,11 @@ struct SettingsView: View {
                             .font(.system(size: 12))
                             .foregroundColor(AppPalette.textSecondary)
                     }
-                    Spacer()
-                    Picker("Console", selection: $appState.consoleLayout) {
-                        ForEach(ConsoleLayoutType.allCases) { layout in
-                            Text(layout.shortLabel).tag(layout)
-                        }
-                    }
-                    .labelsHidden()
-                    .tint(AppPalette.indigoBright)
+                    SlidingPillPicker(
+                        options: ConsoleLayoutType.allCases,
+                        selection: $appState.consoleLayout,
+                        label: { $0.shortLabel }
+                    )
                 }
                 .padding(.vertical, 6)
 

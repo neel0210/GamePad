@@ -9,6 +9,11 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -38,6 +43,8 @@ import androidx.navigation.navArgument
 import com.gamepad.remote.discovery.QrScannerScreen
 import com.gamepad.remote.protocol.ProtocolConstants
 import com.gamepad.remote.service.ConnectionState
+import com.gamepad.remote.ui.theme.Motion
+import com.gamepad.remote.ui.theme.rememberReducedMotion
 import com.gamepad.remote.ui.AboutScreen
 import com.gamepad.remote.ui.AppToast
 import com.gamepad.remote.ui.GlassTabBar
@@ -179,9 +186,34 @@ fun GamePadApp(viewModel: MainViewModel = hiltViewModel()) {
         }
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize()) {
+        val reducedMotion = rememberReducedMotion()
+        fun tabOrder(route: String?): Int = when (route) {
+            NavRoute.Home.route -> 0
+            NavRoute.Remote.route -> 1
+            NavRoute.Settings.route, NavRoute.About.route, NavRoute.Troubleshooting.route -> 2
+            else -> 0
+        }
         NavHost(
             navController = navController,
             startDestination = NavRoute.Home.route,
+            enterTransition = {
+                val dir = if (tabOrder(targetState.destination.route) >= tabOrder(initialState.destination.route)) 1 else -1
+                if (reducedMotion) fadeIn(tween(Motion.REDUCED_FADE_MS))
+                else slideInHorizontally(Motion.small()) { w -> (w * 0.14f * dir).toInt() } + fadeIn(tween(Motion.FADE_MS))
+            },
+            exitTransition = {
+                val dir = if (tabOrder(targetState.destination.route) >= tabOrder(initialState.destination.route)) 1 else -1
+                if (reducedMotion) fadeOut(tween(Motion.REDUCED_FADE_MS))
+                else slideOutHorizontally(Motion.small()) { w -> (-w * 0.10f * dir).toInt() } + fadeOut(tween(Motion.FADE_MS))
+            },
+            popEnterTransition = {
+                if (reducedMotion) fadeIn(tween(Motion.REDUCED_FADE_MS))
+                else slideInHorizontally(Motion.small()) { w -> (-w * 0.14f).toInt() } + fadeIn(tween(Motion.FADE_MS))
+            },
+            popExitTransition = {
+                if (reducedMotion) fadeOut(tween(Motion.REDUCED_FADE_MS))
+                else slideOutHorizontally(Motion.small()) { w -> (w * 0.14f).toInt() } + fadeOut(tween(Motion.FADE_MS))
+            },
             modifier = if (isImmersiveRoute) Modifier else Modifier.padding(innerPadding)
         ) {
             composable(NavRoute.Home.route) {

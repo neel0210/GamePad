@@ -364,4 +364,60 @@ struct RollingNumberTextView: View {
         .accessibilityLabel(text)
     }
 }
+// MARK: - Item #2: Sliding Pill Picker (~300ms spring, interruptible, zero jump)
+
+struct SlidingPillPicker<T: Hashable & Identifiable>: View {
+    let options: [T]
+    @Binding var selection: T
+    let label: (T) -> String
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var pillNs
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(options) { item in
+                    let selected = item == selection
+                    Button {
+                        guard item != selection else { return }
+                        Motion.selectionTick()
+                        withAnimation(reduceMotion ? Motion.reducedFade : Motion.small) {
+                            selection = item
+                        }
+                    } label: {
+                        Text(label(item))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(selected ? .white : AppPalette.textSecondary)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 38)
+                            .background {
+                                if selected {
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(AppPalette.indigoShell)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                .strokeBorder(AppPalette.indigoPill, lineWidth: 1)
+                                        )
+                                        .matchedGeometryEffect(id: "activeConsolePill", in: pillNs)
+                                }
+                            }
+                    }
+                    .buttonStyle(PressableStyle())
+                    .frame(minHeight: 44)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .padding(4)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(AppPalette.cardSurfaceElevated)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(AppPalette.cardBorder, lineWidth: 1)
+            )
+        }
+    }
+}
 #endif

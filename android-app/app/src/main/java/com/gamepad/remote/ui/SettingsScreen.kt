@@ -5,9 +5,12 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -46,7 +50,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -63,6 +69,8 @@ import com.gamepad.remote.input.GyroActivation
 import com.gamepad.remote.input.GyroTarget
 import com.gamepad.remote.security.LicenseResult
 import com.gamepad.remote.ui.theme.AppPalette
+import com.gamepad.remote.ui.theme.Motion
+import com.gamepad.remote.ui.theme.rememberReducedMotion
 import com.gamepad.remote.update.UpdateState
 import kotlin.math.roundToInt
 
@@ -834,7 +842,10 @@ private fun SettingSliderRow(
     }
 }
 
-/** Label plus a row of selectable chips, one per option (gyro target/activation). */
+/**
+ * Item #2 — Sliding spring pill choice row (~300 ms `Motion.small()`).
+ * Tapping options rapidly retargets `translationX` from the live position with zero jump.
+ */
 @Composable
 private fun <T> SettingChoiceRow(
     label: String,
@@ -843,6 +854,14 @@ private fun <T> SettingChoiceRow(
     optionLabel: (T) -> String,
     onSelect: (T) -> Unit
 ) {
+    val reduced = rememberReducedMotion()
+    val view = LocalView.current
+    val selectedIdx = options.indexOf(selected).coerceAtLeast(0)
+    val indicatorIdx by animateFloatAsState(
+        targetValue = selectedIdx.toFloat(),
+        animationSpec = if (reduced) Motion.fade(true) else Motion.small(),
+        label = "choicePillIdx"
+    )
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Text(
             text = label,
@@ -851,39 +870,50 @@ private fun <T> SettingChoiceRow(
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(bottom = 8.dp)
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            options.forEach { option ->
-                val isSelected = option == selected
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        if (isSelected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outline
-                    ),
+            BoxWithConstraints(modifier = Modifier.padding(4.dp)) {
+                val segWidth = maxWidth / options.size.coerceAtLeast(1)
+                Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .clickable { onSelect(option) }
-                ) {
-                    Text(
-                        text = optionLabel(option),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp)
-                    )
+                        .width(segWidth)
+                        .height(38.dp)
+                        .graphicsLayer { translationX = segWidth.toPx() * indicatorIdx }
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(AppPalette.IndigoShell)
+                        .border(1.dp, AppPalette.IndigoPill, RoundedCornerShape(9.dp))
+                )
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    options.forEach { option ->
+                        val isSelected = option == selected
+                        val interaction = remember { MutableInteractionSource() }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .width(segWidth)
+                                .defaultMinSize(minHeight = 44.dp)
+                                .pressScale(interaction)
+                                .clip(RoundedCornerShape(9.dp))
+                                .clickable(interactionSource = interaction, indication = null) {
+                                    if (!isSelected) {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    }
+                                    onSelect(option)
+                                }
+                        ) {
+                            Text(
+                                text = optionLabel(option),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
         }
