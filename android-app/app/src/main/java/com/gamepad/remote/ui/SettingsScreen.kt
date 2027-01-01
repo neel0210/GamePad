@@ -1,5 +1,13 @@
 package com.gamepad.remote.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -105,6 +113,7 @@ fun SettingsBottomSheetContent(
     var showActivationDialog by remember { mutableStateOf(false) }
     var clipboardInput by remember { mutableStateOf("") }
     var activeCategory by remember { mutableStateOf<SettingsCategory?>(null) }
+    BackHandler(enabled = activeCategory != null) { activeCategory = null }
     val licenseState by viewModel.licenseState.collectAsState()
     val proUnlocked = licenseState.isActivated && (licenseState.payload?.hasAccentThemesFlag == true)
     val gyroProUnlocked = licenseState.isActivated && licenseState.payload != null
