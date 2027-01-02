@@ -1021,6 +1021,11 @@ class MainViewModel @Inject constructor(
      * cap. Sends are capped at ~125 Hz and deduped — sensor rate at
      * SENSOR_DELAY_FASTEST can be several hundred Hz.
      */
+    private fun adaptiveGyroFlushIntervalMs(): Long {
+        val rtt = stats.value.wifiRttMs
+        return if (rtt in 0.1f..12f) 8L else GYRO_FLUSH_INTERVAL_MS
+    }
+
     private fun onGyroOutput(output: GyroOutput) {
         if (connectionState.value != ConnectionState.CONNECTED) return
         gyroStickX = output.stickX
@@ -1029,7 +1034,7 @@ class MainViewModel @Inject constructor(
         synchronized(gyroSendLock) {
             pendingMouseDx += output.mouseDx
             pendingMouseDy += output.mouseDy
-            if (nowMs - lastGyroFlushMs < GYRO_FLUSH_INTERVAL_MS) return
+            if (nowMs - lastGyroFlushMs < adaptiveGyroFlushIntervalMs()) return
             lastGyroFlushMs = nowMs
             val dx = pendingMouseDx
             val dy = pendingMouseDy
