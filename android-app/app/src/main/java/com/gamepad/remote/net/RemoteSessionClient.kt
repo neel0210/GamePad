@@ -79,7 +79,7 @@ class RemoteSessionClient @Inject constructor(
     var onHostVersionReceived: ((String) -> Unit)? = null
 
     @Volatile
-    var localAppVersion: String = "0.91"
+    var localAppVersion: String = "0.97.4"
 
     /**
      * Supplies the current lease body and signature for ENTITLEMENT, or null

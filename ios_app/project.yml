@@ -64,8 +64,8 @@ targets:
         "PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]": com.gamepad.host
         "PRODUCT_NAME[sdk=iphone*]": GamePad
         "PRODUCT_NAME[sdk=macosx*]": GamePadHost
-        MARKETING_VERSION: "0.91"
-        CURRENT_PROJECT_VERSION: "91"
+        MARKETING_VERSION: "0.97.4"
+        CURRENT_PROJECT_VERSION: "9704"
         GAMEPAD_BUILD_SHA: dev
         GAMEPAD_LICENSE_URL: ""
         TARGETED_DEVICE_FAMILY: "1,2"

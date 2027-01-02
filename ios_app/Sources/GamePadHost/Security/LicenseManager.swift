@@ -946,7 +946,7 @@ public final class LicenseStore: ObservableObject {
             "device_model": Self.hardwareModel(),
             "os_version": "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
             "arch": Self.cpuArch(),
-            "app_version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.91"
+            "app_version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.97.4"
         ]
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         guard let (data, _) = try? await URLSession.shared.data(for: req) else { return nil }
@@ -1075,8 +1075,6 @@ public final class LicenseStore: ObservableObject {
     private func persist(_ rec: StoredLicenseRecord) throws {
         let rawJson = try JSONEncoder().encode(rec)
         let sealed = try Self.sealRecordData(rawJson)
-        var savedSomewhere = false
-        var lastFileError: Error?
 
         if let url = storageFileURL {
             do {
@@ -1084,9 +1082,8 @@ public final class LicenseStore: ObservableObject {
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 try sealed.write(to: url, options: .atomic)
                 try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-                savedSomewhere = true
             } catch {
-                lastFileError = error
+                // Fall back to UserDefaults + Keychain below
             }
         }
 
@@ -1094,14 +1091,9 @@ public final class LicenseStore: ObservableObject {
         if defaultsSuite !== UserDefaults.standard {
             UserDefaults.standard.set(sealed, forKey: encryptedDefaultsKey)
         }
-        savedSomewhere = true
 
         persistToKeychain(sealed)
         scrubLegacyPlaintextArtifacts()
-
-        if !savedSomewhere, let lastFileError {
-            throw lastFileError
-        }
     }
 }
 #endif

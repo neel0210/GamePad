@@ -188,7 +188,7 @@ jobs:
         run: |
           SHA_SHORT="${GITHUB_SHA:0:7}"
           APP_VERSION="${GAMEPAD_APP_VERSION:?release version not resolved}"
-          BUILD_NUM="$(echo "$APP_VERSION" | awk -F. '{printf "%d", ($1*100)+$2}')"
+          BUILD_NUM="$(echo "$APP_VERSION" | awk -F. '{printf "%d", ($1*10000)+($2*100)+$3}')"
           export GAMEPAD_APP_VERSION="$APP_VERSION"
           cargo test --locked
           cargo build --locked --release --target aarch64-apple-darwin

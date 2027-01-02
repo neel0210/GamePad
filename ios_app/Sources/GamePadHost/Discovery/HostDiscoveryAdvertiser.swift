@@ -42,7 +42,7 @@ public final class HostDiscoveryAdvertiser: NSObject, ObservableObject {
     public var onPeerEntitlement: ((String, LeaseClaims?) -> Void)?
     public var onUsbTunnelClosed: ((String) -> Void)?
     public var onNetworkHealthChanged: ((_ bonjourReady: Bool, _ udpBound: Bool, _ issue: String?) -> Void)?
-    public var localAppVersion: String = "0.91"
+    public var localAppVersion: String = "0.97.4"
 
     public override init() {
         super.init()

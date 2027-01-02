@@ -6,17 +6,25 @@ import GamePadCore
 struct GamepadView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
 
     @State private var editMode = false
     @State private var selectedControlId: ControlElementId?
-    @State private var showSettings = false
+    @State private var showRemoteSettings = false
+    @State private var showFullSettings = false
+    @State private var showSavePreset = false
     @State private var showResetConfirm = false
+    @State private var showAssistBar = false
+    @State private var showActivation = false
     @State private var dragOrigins: [ControlElementId: CGPoint] = [:]
     @State private var rotateHintDismissed = false
+    @State private var lastTouchAt = Date()
+    @State private var isIdleDimmed = false
 
     private var pal: ThemePaletteHex { appState.palette }
     private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    private let gridStep: Double = 1.0 / 40.0
 
     var body: some View {
         GeometryReader { geo in
@@ -26,6 +34,7 @@ struct GamepadView: View {
             let compactHud = size.width < 600
             let compactEdit = size.width < 680
             let hideTouch = appState.touchOverlayHidden && !editMode && appState.connectedPhysicalControllerName != nil
+            let shownPlacements = appState.displayPlacements
 
             ZStack {
                 ControllerThemeBackdrop(theme: appState.effectiveTheme, palette: pal)
@@ -43,19 +52,21 @@ struct GamepadView: View {
                     physicalControllerStandby
                         .transition(.opacity)
                 } else {
-                    ForEach($appState.placements) { $placement in
+                    ForEach(shownPlacements) { placement in
                         let pos = clampedPosition(for: placement, in: size, viewportScale: vScale)
-                        controlView(for: $placement, in: size, viewportScale: vScale)
+                        controlView(for: placement, in: size, viewportScale: vScale)
                             .position(pos)
                     }
                     .transition(.opacity)
                 }
 
-                // Exact Android HUD: Top-left Edit actions, Top-right Latency + Layout + Settings + Exit
-                VStack(spacing: 8) {
-                    HStack(spacing: compactHud ? 6 : 10) {
+                // Exact Android HUD: Top-left Edit actions or Assist bar, Top-right Latency + Layout + Settings + Exit
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: compactHud ? 6 : 10) {
                         if editMode {
                             editActionsBar
+                        } else if showAssistBar {
+                            GameAssistBar(macroEngine: appState.macroEngine)
                         }
                         Spacer(minLength: 4)
                         topRightHud(compact: compactHud)
@@ -63,6 +74,7 @@ struct GamepadView: View {
 
                     if editMode, selectedControlId != nil {
                         selectedControlSliders(compact: compactEdit)
+                            .frame(maxWidth: .infinity)
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
@@ -79,6 +91,7 @@ struct GamepadView: View {
             .animation(.easeInOut(duration: 0.2), value: hideTouch)
             .onAppear {
                 appState.setLayoutOrientation(isPortrait: isPortrait)
+                markTouched()
             }
             .onChange(of: isPortrait) { portrait in
                 dragOrigins = [:]
@@ -88,15 +101,88 @@ struct GamepadView: View {
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .defersSystemGestures(on: .all)
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if !editMode && !isIdleDimmed && Date().timeIntervalSince(lastTouchAt) >= 6.0 {
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        isIdleDimmed = true
+                    }
+                }
+            }
+        }
         .onChange(of: scenePhase) { phase in
             if phase != .active {
                 appState.releaseTouchInputs()
             }
         }
-        .sheet(isPresented: $showSettings) {
+        .sheet(isPresented: $showRemoteSettings) {
+            RemoteSettingsDialog(
+                showAssistBar: $showAssistBar,
+                onStartEditLayout: {
+                    showRemoteSettings = false
+                    if !editMode { toggleEditMode() }
+                },
+                onOpenFullSettings: {
+                    showRemoteSettings = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+                        showFullSettings = true
+                    }
+                },
+                onOpenActivation: {
+                    showRemoteSettings = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+                        showActivation = true
+                    }
+                }
+            )
+            .environmentObject(appState)
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showFullSettings) {
             SettingsView()
                 .environmentObject(appState)
                 .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showActivation) {
+            ActivationView()
+                .environmentObject(appState)
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showSavePreset) {
+            SavePresetSheet { name, game in
+                appState.savePreset(name: name, gameTitle: game)
+            }
+            .presentationDetents([.height(340)])
+            .presentationDragIndicator(.visible)
+        }
+        .alert(
+            appState.peerVersionNotice?.localIsOlder == true ? "Remote update recommended" : "Host version mismatch",
+            isPresented: Binding(
+                get: { appState.peerVersionNotice != nil },
+                set: { if !$0 { appState.dismissPeerVersionNotice() } }
+            )
+        ) {
+            if appState.peerVersionNotice?.localIsOlder == true {
+                if case let .available(_, releaseUrl, ipaUrl) = appState.updater.status {
+                    Button("Update Remote") {
+                        openURL(ipaUrl ?? releaseUrl)
+                        appState.dismissPeerVersionNotice()
+                    }
+                } else {
+                    Button("Check Update") {
+                        appState.updater.checkForUpdates()
+                        appState.dismissPeerVersionNotice()
+                    }
+                }
+            }
+            Button("Later", role: .cancel) {
+                appState.dismissPeerVersionNotice()
+            }
+        } message: {
+            if let notice = appState.peerVersionNotice {
+                Text("Remote is v\(notice.localVersion), Host is v\(notice.peerVersion). Update for best compatibility.")
+            }
         }
         .confirmationDialog(
             "Reset Button Layout?",
@@ -113,6 +199,15 @@ struct GamepadView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Restore default control positions for the active console layout.")
+        }
+    }
+
+    private func markTouched() {
+        lastTouchAt = Date()
+        if isIdleDimmed {
+            withAnimation(.easeOut(duration: 0.12)) {
+                isIdleDimmed = false
+            }
         }
     }
 
@@ -169,6 +264,17 @@ struct GamepadView: View {
             .frame(minHeight: 34)
             .background(AppPalette.accentRed, in: Capsule())
 
+            Button("Save preset") {
+                appState.savePlacements()
+                showSavePreset = true
+            }
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundColor(.white)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 34)
+            .background(AppPalette.cardSurfaceElevated.opacity(0.9), in: Capsule())
+            .overlay(Capsule().strokeBorder(AppPalette.cardBorder, lineWidth: 1))
+
             Button("Reset") {
                 showResetConfirm = true
             }
@@ -182,13 +288,13 @@ struct GamepadView: View {
     }
 
     private func topRightHud(compact: Bool) -> some View {
-        HStack(spacing: compact ? 6 : 10) {
-            // Latency pill (exact Android: #1C1F26 90%, #2A2D36 border, #4CC38A dot)
+        HStack(spacing: compact ? 6 : 8) {
+            // Latency + optional FPS pill (exact Android RemoteScreen)
             HStack(spacing: 6) {
                 Circle()
-                    .fill(AppPalette.appEmeraldBright)
+                    .fill(appState.hostAlive ? AppPalette.appEmeraldBright : AppPalette.accentRed)
                     .frame(width: 8, height: 8)
-                Text(appState.rttMs.map { "\($0) ms" } ?? appState.connectedHostName)
+                Text(hudStatusText)
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
                     .foregroundColor(.white)
                     .lineLimit(1)
@@ -233,9 +339,10 @@ struct GamepadView: View {
             }
             .buttonStyle(.plain)
 
-            // Remote Settings gear circle
+            // Remote Settings gear circle (opens 3-tab RemoteSettingsDialog)
             Button {
-                showSettings = true
+                markTouched()
+                showRemoteSettings = true
             } label: {
                 Image(systemName: "gearshape.fill")
                     .font(.system(size: 15, weight: .medium))
@@ -261,6 +368,17 @@ struct GamepadView: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    private var hudStatusText: String {
+        if !appState.hostAlive {
+            return "Reconnecting…"
+        }
+        let base = appState.rttMs.map { "\($0) ms" } ?? appState.connectedHostName
+        if appState.showFpsBadge {
+            return "\(base) · \(appState.liveFps) fps"
+        }
+        return base
     }
 
     @ViewBuilder
@@ -321,31 +439,35 @@ struct GamepadView: View {
         withAnimation(.easeInOut(duration: 0.18)) {
             editMode.toggle()
             if editMode {
+                isIdleDimmed = false
                 appState.touchOverlayHidden = false
                 appState.releaseTouchInputs()
             } else {
                 selectedControlId = nil
                 dragOrigins = [:]
                 appState.savePlacements()
+                markTouched()
             }
         }
-        if appState.hapticsEnabled { appState.haptics.tap(.light) }
+        appState.tapHaptic(.light)
     }
 
     // MARK: - Controls
 
     @ViewBuilder
     private func controlView(
-        for placement: Binding<ControlPlacement>,
+        for placement: ControlPlacement,
         in size: CGSize,
         viewportScale: CGFloat
     ) -> some View {
-        let p = placement.wrappedValue
-        let isSelected = editMode && selectedControlId == p.id
+        let isSelected = editMode && selectedControlId == placement.id
+        let effectiveOpacity = editMode
+            ? 0.95
+            : (isIdleDimmed ? placement.opacity * 0.45 : placement.opacity)
 
-        controlBody(for: p, viewportScale: viewportScale)
+        controlBody(for: placement, viewportScale: viewportScale)
             .allowsHitTesting(!editMode)
-            .opacity(editMode ? 0.95 : p.opacity)
+            .opacity(effectiveOpacity)
             .overlay {
                 if editMode {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -372,45 +494,67 @@ struct GamepadView: View {
         switch p.id {
         case .leftStick:
             AndroidThumbStick(scale: effectiveScale, palette: pal) { x, y in
+                markTouched()
                 if !editMode || (x == 0 && y == 0) { appState.setLeftStick(x: x, y: y) }
             }
         case .rightStick:
             AndroidThumbStick(scale: effectiveScale, palette: pal) { x, y in
+                markTouched()
                 if !editMode || (x == 0 && y == 0) { appState.setRightStick(x: x, y: y) }
             }
         case .dpad:
             AndroidDPad(scale: effectiveScale, palette: pal) { dx, dy in
+                markTouched()
                 if !editMode || (dx == 0 && dy == 0) { appState.setDpad(dx: dx, dy: dy) }
+            }
+        case .ndsTouch:
+            AndroidNdsTouchPad(scale: effectiveScale, palette: pal) { payload in
+                markTouched()
+                if !editMode { appState.sendNdsTouch(payload) }
+            }
+        case .fastForward:
+            AndroidFastForwardButton(
+                macroEngine: appState.macroEngine,
+                scale: effectiveScale,
+                palette: pal
+            ) {
+                markTouched()
+                if !editMode { appState.toggleFastForward() }
             }
         default:
             AndroidActionButton(id: p.id, scale: effectiveScale, palette: pal) { pressed in
+                markTouched()
                 if !editMode || !pressed { appState.setButton(p.id.buttonMask, pressed: pressed) }
             }
         }
     }
 
-    private func editDrag(for placement: Binding<ControlPlacement>, in size: CGSize) -> some Gesture {
+    private func editDrag(for displayPlacement: ControlPlacement, in size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { value in
-                guard size.width > 0, size.height > 0 else { return }
-                let id = placement.wrappedValue.id
+                guard size.width > 0, size.height > 0,
+                      let idx = appState.placements.firstIndex(where: { $0.id == displayPlacement.id }) else { return }
+                let id = displayPlacement.id
                 if selectedControlId != id { selectedControlId = id }
 
                 let origin: CGPoint
                 if value.translation == .zero || dragOrigins[id] == nil {
-                    origin = CGPoint(x: placement.wrappedValue.xNorm, y: placement.wrappedValue.yNorm)
+                    origin = CGPoint(x: displayPlacement.xNorm, y: displayPlacement.yNorm)
                     dragOrigins[id] = origin
                 } else {
                     origin = dragOrigins[id] ?? .zero
                 }
 
-                let nx = origin.x + value.translation.width / size.width
-                let ny = origin.y + value.translation.height / size.height
-                placement.wrappedValue.xNorm = min(0.96, max(0.04, nx))
-                placement.wrappedValue.yNorm = min(0.95, max(0.08, ny))
+                let rawVisX = min(0.96, max(0.04, origin.x + value.translation.width / size.width))
+                let rawVisY = min(0.95, max(0.08, origin.y + value.translation.height / size.height))
+                let snappedX = (rawVisX / gridStep).rounded() * gridStep
+                let snappedY = (rawVisY / gridStep).rounded() * gridStep
+                let storedX = appState.leftHanded ? (1.0 - snappedX) : snappedX
+                appState.placements[idx].xNorm = min(0.96, max(0.04, storedX))
+                appState.placements[idx].yNorm = min(0.95, max(0.08, snappedY))
             }
             .onEnded { _ in
-                dragOrigins[placement.wrappedValue.id] = nil
+                dragOrigins[displayPlacement.id] = nil
             }
     }
 
@@ -466,6 +610,522 @@ struct GamepadView: View {
     }
 }
 
+// MARK: - Exact Android GameAssistBar (Turbo, Hold, Macro Rec/Play/Loop, Shortcuts)
+
+private struct GameAssistBar: View {
+    @EnvironmentObject var appState: AppState
+    @ObservedObject var macroEngine: MacroEngine
+    @State private var showConfig = false
+    @State private var showShortcuts = false
+
+    private let configurableButtons: [(String, UInt32)] = [
+        ("A", ButtonMask.a), ("B", ButtonMask.b), ("X", ButtonMask.x), ("Y", ButtonMask.y),
+        ("L", ButtonMask.l), ("R", ButtonMask.r), ("ZL", ButtonMask.zl), ("ZR", ButtonMask.zr)
+    ]
+
+    private let holdButtons: [(String, UInt32)] = [
+        ("A", ButtonMask.a), ("B", ButtonMask.b), ("X", ButtonMask.x), ("Y", ButtonMask.y),
+        ("L", ButtonMask.l), ("R", ButtonMask.r), ("ZL", ButtonMask.zl), ("ZR", ButtonMask.zr),
+        ("L3", ButtonMask.l3), ("R3", ButtonMask.r3)
+    ]
+
+    private let bindOptions: [(String, UInt32)] = [
+        ("None", 0), ("L3", ButtonMask.l3), ("R3", ButtonMask.r3),
+        ("HOME", ButtonMask.home), ("ZL", ButtonMask.zl), ("ZR", ButtonMask.zr)
+    ]
+
+    var body: some View {
+        let st = macroEngine.assistState
+        VStack(alignment: .leading, spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    assistChip("Dash(L3)", active: st.autoDashHoldL3) {
+                        macroEngine.toggleDashL3()
+                        appState.tapHaptic(.light)
+                    }
+                    assistChip("Run(B)", active: st.autoRunHoldB) {
+                        macroEngine.toggleAutoRun()
+                        appState.tapHaptic(.light)
+                    }
+                    assistChip(st.turboEnabled ? "Turbo \(st.turboRateHz)Hz" : "Turbo", active: st.turboEnabled) {
+                        macroEngine.toggleTurbo()
+                        appState.tapHaptic(.light)
+                    }
+                    assistChip("Config", active: showConfig) {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            showConfig.toggle()
+                            if showConfig { showShortcuts = false }
+                        }
+                    }
+                    assistChip("Shortcuts", active: showShortcuts) {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            showShortcuts.toggle()
+                            if showShortcuts { showConfig = false }
+                        }
+                    }
+                    assistChip(st.isRecordingMacro ? "Stop Rec" : "Rec", active: st.isRecordingMacro, tint: AppPalette.accentRed) {
+                        if st.isRecordingMacro {
+                            macroEngine.stopRecording()
+                        } else {
+                            macroEngine.startRecording()
+                        }
+                        appState.tapHaptic(.light)
+                    }
+                    if st.recordedStepCount > 0 {
+                        assistChip(st.isPlayingMacro ? "Stop Macro" : "Play (\(st.recordedStepCount))", active: st.isPlayingMacro, tint: AppPalette.appEmerald) {
+                            if st.isPlayingMacro {
+                                macroEngine.stopPlayback()
+                            } else {
+                                macroEngine.playRecorded()
+                            }
+                            appState.tapHaptic(.light)
+                        }
+                        assistChip("Loop", active: st.macroLoop) {
+                            macroEngine.toggleMacroLoop()
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: 460)
+
+            if showConfig {
+                assistConfigPanel(st)
+                    .transition(.opacity)
+            }
+
+            if showShortcuts {
+                shortcutsPanel
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    private func assistChip(_ title: String, active: Bool, tint: Color = AppPalette.indigoPill, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(.white)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 30)
+                .background(
+                    Capsule().fill(active ? tint : AppPalette.cardSurfaceElevated.opacity(0.9))
+                )
+                .overlay(
+                    Capsule().strokeBorder(active ? tint.opacity(0.9) : AppPalette.cardBorder, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func assistConfigPanel(_ st: AssistState) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Turbo buttons")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(AppPalette.textSecondary)
+                Spacer()
+                Button("\(st.turboRateHz) Hz ↻") {
+                    macroEngine.cycleTurboRate()
+                }
+                .font(.system(size: 11.5, weight: .bold))
+                .foregroundColor(AppPalette.indigoBright)
+                .buttonStyle(.plain)
+            }
+            FlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
+                ForEach(configurableButtons, id: \.0) { name, mask in
+                    let on = st.turboButtons.contains(mask)
+                    Button(name) { macroEngine.toggleTurboButton(mask) }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(on ? .white : AppPalette.textSecondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(on ? AppPalette.indigoShell : AppPalette.cardInset))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? AppPalette.indigoBright : AppPalette.cardBorder, lineWidth: 1))
+                        .buttonStyle(.plain)
+                }
+            }
+
+            Text("Hold buttons")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(AppPalette.textSecondary)
+            FlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
+                ForEach(holdButtons, id: \.0) { name, mask in
+                    let on = st.heldButtons.contains(mask)
+                    Button(name) { macroEngine.toggleHeldButton(mask) }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(on ? .white : AppPalette.textSecondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(on ? AppPalette.appEmerald : AppPalette.cardInset))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? AppPalette.appEmeraldBright : AppPalette.cardBorder, lineWidth: 1))
+                        .buttonStyle(.plain)
+                }
+            }
+
+            Text("Macro key bind")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(AppPalette.textSecondary)
+            FlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
+                ForEach(bindOptions, id: \.0) { name, mask in
+                    let on = st.macroBindMask == mask
+                    Button(name) { macroEngine.setMacroBind(mask) }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(on ? .white : AppPalette.textSecondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(on ? AppPalette.indigoShell : AppPalette.cardInset))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? AppPalette.indigoBright : AppPalette.cardBorder, lineWidth: 1))
+                        .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: 320, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AppPalette.cardSurface.opacity(0.95)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(AppPalette.cardBorder, lineWidth: 1))
+    }
+
+    private var shortcutsPanel: some View {
+        HStack(spacing: 6) {
+            ForEach(GameShortcut.allCases) { sc in
+                Button(sc.label) {
+                    appState.triggerGameShortcut(sc)
+                }
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8).fill(AppPalette.indigoShell))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(AppPalette.indigoBright, lineWidth: 1))
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AppPalette.cardSurface.opacity(0.95)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(AppPalette.cardBorder, lineWidth: 1))
+    }
+}
+
+// MARK: - Exact Android 3-Tab RemoteSettingsDialog (Controls | Layout | Profile)
+
+private enum RemoteSettingsTab: String, CaseIterable, Identifiable {
+    case controls = "Controls"
+    case layout = "Layout"
+    case profile = "Profile"
+    var id: String { rawValue }
+}
+
+private struct RemoteSettingsDialog: View {
+    @EnvironmentObject var appState: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    @Binding var showAssistBar: Bool
+    let onStartEditLayout: () -> Void
+    let onOpenFullSettings: () -> Void
+    let onOpenActivation: () -> Void
+
+    @State private var tab: RemoteSettingsTab = .controls
+    @State private var showSavePreset = false
+    @State private var showClipboardAlert = false
+    @State private var clipboardInput = ""
+
+    var body: some View {
+        ZStack {
+            AppPalette.bgDeep.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                // Header
+                HStack {
+                    Text("Controller Settings")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(AppPalette.textPrimary)
+                    Spacer()
+                    Button("Done") { dismiss() }
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(AppPalette.indigoBright)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(AppPalette.cardSurfaceElevated))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(AppPalette.cardBorder, lineWidth: 1))
+                        .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 16)
+                .padding(.bottom, 10)
+
+                // 3-tab selector (Controls | Layout | Profile)
+                HStack(spacing: 6) {
+                    ForEach(RemoteSettingsTab.allCases) { t in
+                        let selected = tab == t
+                        Button(t.rawValue) {
+                            withAnimation(.easeInOut(duration: 0.15)) { tab = t }
+                        }
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(selected ? .white : AppPalette.textSecondary)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(selected ? AppPalette.indigoShell : AppPalette.cardSurfaceElevated)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(selected ? AppPalette.indigoBright : AppPalette.cardBorder, lineWidth: 1)
+                        )
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 12)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        switch tab {
+                        case .controls: controlsTab
+                        case .layout: layoutTab
+                        case .profile: profileTab
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 22)
+                }
+            }
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
+        }
+        .sheet(isPresented: $showSavePreset) {
+            SavePresetSheet { name, game in
+                appState.savePreset(name: name, gameTitle: game)
+            }
+            .presentationDetents([.height(340)])
+            .presentationDragIndicator(.visible)
+        }
+        .alert("Send clipboard to host", isPresented: $showClipboardAlert) {
+            TextField("Text to send", text: $clipboardInput)
+            Button("Send") {
+                appState.sendClipboard(clipboardInput)
+                clipboardInput = ""
+            }
+            Button("Cancel", role: .cancel) { clipboardInput = "" }
+        }
+    }
+
+    private var controlsTab: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionCard(padding: 16) {
+                VStack(spacing: 0) {
+                    Toggle("Haptic feedback", isOn: $appState.hapticsEnabled)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(AppPalette.textPrimary)
+                        .tint(AppPalette.indigoBright)
+                        .padding(.vertical, 6)
+
+                    Divider().background(AppPalette.cardBorder)
+
+                    Toggle("Assist & macro bar", isOn: $showAssistBar)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(AppPalette.textPrimary)
+                        .tint(AppPalette.indigoBright)
+                        .padding(.vertical, 6)
+
+                    Divider().background(AppPalette.cardBorder)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Dead zone").font(.system(size: 13.5, weight: .semibold)).foregroundColor(AppPalette.textPrimary)
+                            Spacer()
+                            Text("\(Int((appState.deadZone * 100).rounded()))%").font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundColor(AppPalette.indigoBright)
+                        }
+                        Slider(value: $appState.deadZone, in: 0.05...0.35).tint(AppPalette.indigoBright)
+                    }
+                    .padding(.vertical, 6)
+
+                    Divider().background(AppPalette.cardBorder)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Stick sensitivity").font(.system(size: 13.5, weight: .semibold)).foregroundColor(AppPalette.textPrimary)
+                            Spacer()
+                            Text(String(format: "%.1f×", appState.stickSensitivity)).font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundColor(AppPalette.indigoBright)
+                        }
+                        Slider(value: $appState.stickSensitivity, in: 0.5...2.0).tint(AppPalette.indigoBright)
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+
+            SectionCard(padding: 16) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Text("Gyro Aiming")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(AppPalette.textPrimary)
+                        ProBadge()
+                    }
+                    if !appState.gyroAvailable {
+                        Text("No gyroscope sensor on this device.")
+                            .font(.system(size: 12.5))
+                            .foregroundColor(AppPalette.textSecondary)
+                    } else if !appState.isProUnlocked {
+                        Text("Activate GamePad Pro to unlock gyro aiming.")
+                            .font(.system(size: 12.5))
+                            .foregroundColor(AppPalette.textSecondary)
+                        Button("Activate Pro", action: onOpenActivation)
+                            .buttonStyle(AndroidFillButtonStyle(background: AppPalette.indigoPill, foreground: .white, minHeight: 40))
+                    } else {
+                        Toggle("Enable gyro aiming", isOn: $appState.gyroEnabled)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(AppPalette.textPrimary)
+                            .tint(AppPalette.indigoBright)
+                        if appState.gyroEnabled {
+                            HStack {
+                                Text("Sensitivity").font(.system(size: 13)).foregroundColor(AppPalette.textSecondary)
+                                Spacer()
+                                Text(String(format: "%.1f×", appState.gyroSensitivity)).font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundColor(AppPalette.indigoBright)
+                            }
+                            Slider(value: $appState.gyroSensitivity, in: 0.2...3.0).tint(AppPalette.indigoBright)
+                            Button("Recenter gyro") { appState.recenterGyro() }
+                                .buttonStyle(AndroidOutlineButtonStyle(minHeight: 38))
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button("Edit button layout", action: onStartEditLayout)
+                    .buttonStyle(AndroidFillButtonStyle(background: AppPalette.indigoShell, foreground: .white, minHeight: 42))
+                Button("All settings ›", action: onOpenFullSettings)
+                    .buttonStyle(AndroidOutlineButtonStyle(foreground: AppPalette.indigoBright, minHeight: 42))
+            }
+        }
+    }
+
+    private var layoutTab: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionCard(padding: 16) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Console layout")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(AppPalette.textPrimary)
+                    FlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                        ForEach(ConsoleLayoutType.allCases) { layout in
+                            let selected = appState.consoleLayout == layout
+                            Button(layout.shortLabel) {
+                                appState.consoleLayout = layout
+                                appState.tapHaptic(.light)
+                            }
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(selected ? .white : AppPalette.textPrimary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(selected ? AppPalette.indigoShell : AppPalette.cardSurfaceElevated))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? AppPalette.indigoBright : AppPalette.cardBorder, lineWidth: selected ? 1.5 : 1))
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    Divider().background(AppPalette.cardBorder)
+
+                    Toggle("Left-handed layout", isOn: $appState.leftHanded)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(AppPalette.textPrimary)
+                        .tint(AppPalette.indigoBright)
+                }
+            }
+
+            SectionCard(padding: 16) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Controller Skin")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(AppPalette.textPrimary)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                        ForEach(RemoteThemeId.coreThemes) { theme in
+                            ThemeSwatchView(theme: theme, selected: appState.selectedTheme == theme, unlocked: true) {
+                                appState.selectedTheme = theme
+                                appState.tapHaptic(.light)
+                            }
+                        }
+                    }
+                    if appState.hasAccentThemes {
+                        HStack(spacing: 8) {
+                            Text("Pokémon Editions (10)")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundColor(AppPalette.textPrimary)
+                            ProBadge()
+                        }
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
+                            ForEach(RemoteThemeId.accentThemes) { theme in
+                                ThemeSwatchView(theme: theme, selected: appState.selectedTheme == theme, unlocked: true) {
+                                    appState.selectedTheme = theme
+                                    appState.tapHaptic(.light)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            SectionCard(padding: 16) {
+                LayoutPresetControlsView(
+                    onSaveClick: { showSavePreset = true },
+                    onResetClick: { appState.resetPlacements() }
+                )
+            }
+        }
+    }
+
+    private var profileTab: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionCard(padding: 16) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Game profile")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(AppPalette.textPrimary)
+                    FlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                        ForEach(GameProfileCatalog.allProfiles) { profile in
+                            let selected = appState.activeGameProfile.id == profile.id
+                            Button(profile.title) {
+                                appState.selectGame(profile.title)
+                                appState.tapHaptic(.light)
+                            }
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(selected ? .white : AppPalette.textPrimary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(selected ? AppPalette.indigoShell : AppPalette.cardSurfaceElevated))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? AppPalette.indigoBright : AppPalette.cardBorder, lineWidth: selected ? 1.5 : 1))
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            SectionCard(padding: 16) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Quick shortcuts (\(appState.activeGameProfile.title))")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(AppPalette.textPrimary)
+                    HStack(spacing: 8) {
+                        ForEach(GameShortcut.allCases) { sc in
+                            Button(sc.label) {
+                                appState.triggerGameShortcut(sc)
+                            }
+                            .buttonStyle(AndroidOutlineButtonStyle(foreground: AppPalette.indigoBright, minHeight: 38))
+                        }
+                    }
+                }
+            }
+
+            if appState.clipboardSyncEnabled {
+                Button("Send clipboard to host") {
+                    clipboardInput = UIPasteboard.general.string ?? ""
+                    showClipboardAlert = true
+                }
+                .buttonStyle(AndroidOutlineButtonStyle(minHeight: 42))
+            }
+        }
+    }
+}
+
 // MARK: - Exact Android Theme Backdrop (`ThemeBackdrop` in `GamepadOverlay.kt`)
 
 struct ControllerThemeBackdrop: View, Equatable {
@@ -482,9 +1142,9 @@ struct ControllerThemeBackdrop: View, Equatable {
                     .opacity(0.84)
                 LinearGradient(
                     colors: [
-                        palette.bgDeepColor.opacity(0.62),
-                        palette.bgDeepColor.opacity(0.24),
-                        palette.bgDeepColor.opacity(0.58)
+                        palette.bgDeepColor.opacity(0.42),
+                        palette.bgDeepColor.opacity(0.14),
+                        palette.bgDeepColor.opacity(0.50)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -496,13 +1156,13 @@ struct ControllerThemeBackdrop: View, Equatable {
                 ctx.fill(
                     Path(rect),
                     with: .linearGradient(
-                        Gradient(colors: [palette.bgGlowColor.opacity(0.55), palette.bgDeepColor, palette.bgDeepColor]),
+                        Gradient(colors: [palette.bgDeepColor, palette.bgGlowColor, palette.bgDeepColor]),
                         startPoint: .zero,
                         endPoint: CGPoint(x: 0, y: size.height)
                     )
                 )
 
-                let glowR = max(size.width, size.height) * 0.65
+                let glowR = max(size.width, size.height) * 0.55
                 let c1 = CGPoint(x: size.width * 0.12, y: size.height * 0.08)
                 ctx.fill(
                     Path(ellipseIn: CGRect(x: c1.x - glowR, y: c1.y - glowR, width: glowR * 2, height: glowR * 2)),
@@ -554,9 +1214,10 @@ struct ControllerElementVisual: View {
     let pressedDpadMask: UInt32
     let stickOffset: CGSize // normalized -1...1
 
+    /// Exact Android `isPill`: ONLY L, R, ZL, ZR, START, SELECT (`HOME`, `Save`, `Load`, `FF`, `L3`, `R3` are circles).
     static func isPill(_ id: ControlElementId) -> Bool {
         switch id {
-        case .l, .r, .zl, .zr, .start, .select, .home, .saveState, .loadState:
+        case .l, .r, .zl, .zr, .start, .select:
             return true
         default:
             return false
@@ -565,16 +1226,25 @@ struct ControllerElementVisual: View {
 
     static func size(for id: ControlElementId, scale: CGFloat) -> CGSize {
         switch id {
-        case .leftStick, .rightStick:
-            let d = 96 * scale
-            return CGSize(width: d, height: d)
         case .dpad:
-            let d = 122 * scale
+            let d = 114 * scale
             return CGSize(width: d, height: d)
-        case .l, .r, .zl, .zr, .start, .select, .home, .saveState, .loadState:
-            return CGSize(width: 74 * scale, height: 34 * scale)
+        case .leftStick, .rightStick:
+            let d = 86 * scale
+            return CGSize(width: d, height: d)
+        case .ndsTouch:
+            return CGSize(width: 196 * scale, height: 142 * scale)
+        case .home, .l3, .r3, .fastForward, .saveState, .loadState:
+            let d = 46 * scale
+            return CGSize(width: d, height: d)
+        case .start, .select:
+            let base = 56 * scale
+            return CGSize(width: base * 1.56, height: max(26, base * 0.62))
+        case .l, .r, .zl, .zr:
+            let base = 56 * scale
+            return CGSize(width: base * 1.40, height: max(26, base * 0.62))
         default:
-            let d = 58 * scale
+            let d = 56 * scale
             return CGSize(width: d, height: d)
         }
     }
@@ -586,13 +1256,14 @@ struct ControllerElementVisual: View {
         case .x: return palette.accentColor
         case .y: return palette.quaternaryColor
         case .l3, .r3: return palette.secondaryColor
+        case .fastForward: return palette.highlightColor
         default: return palette.textPrimaryColor
         }
     }
 
     private var isColorCodedFace: Bool {
         switch id {
-        case .a, .b, .x, .y, .l3, .r3: return true
+        case .a, .b, .x, .y, .l3, .r3, .fastForward: return true
         default: return false
         }
     }
@@ -600,6 +1271,18 @@ struct ControllerElementVisual: View {
     var body: some View {
         let dim = Self.size(for: id, scale: scale)
         switch id {
+        case .ndsTouch:
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(palette.surfaceColor.opacity(isPressed ? 0.55 : 0.35))
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(isPressed ? palette.secondaryColor : palette.borderColor, lineWidth: isPressed ? 2 : 1.2)
+                Text("Touch")
+                    .font(.system(size: max(10, 13 * scale), weight: .semibold))
+                    .foregroundColor(palette.textSecondaryColor.opacity(0.85))
+            }
+            .frame(width: dim.width, height: dim.height)
+
         case .leftStick, .rightStick:
             Canvas { ctx, size in
                 let r = min(size.width, size.height) / 2
@@ -708,9 +1391,13 @@ struct ControllerElementVisual: View {
                             .strokeBorder(borderCol, lineWidth: isPressed ? 1.5 : 1)
                     )
             } else {
+                let smallCircle = (id == .home || id == .l3 || id == .r3 || id == .fastForward || id == .saveState || id == .loadState)
                 Text(id.label)
-                    .font(.system(size: max(11, 16 * scale), weight: .semibold))
+                    .font(.system(size: max(9, (smallCircle ? 11.5 : 16) * scale), weight: .semibold))
                     .foregroundColor(textCol)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                    .padding(.horizontal, 4)
                     .frame(width: dim.width, height: dim.height)
                     .background(Circle().fill(fillCol))
                     .overlay(Circle().strokeBorder(borderCol, lineWidth: isPressed ? 1.5 : 1))
@@ -719,7 +1406,7 @@ struct ControllerElementVisual: View {
     }
 }
 
-// MARK: - Interactive Wrappers (with @GestureState for zero stuck inputs)
+// MARK: - Interactive Wrappers
 
 private struct AndroidActionButton: View {
     let id: ControlElementId
@@ -747,6 +1434,71 @@ private struct AndroidActionButton: View {
         .onChange(of: pressed) { onPress($0) }
         .accessibilityLabel(id.label)
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+private struct AndroidFastForwardButton: View {
+    @ObservedObject var macroEngine: MacroEngine
+    let scale: CGFloat
+    let palette: ThemePaletteHex
+    let onToggle: () -> Void
+
+    var body: some View {
+        let active = macroEngine.assistState.fastForward
+        Button(action: onToggle) {
+            ControllerElementVisual(
+                id: .fastForward,
+                scale: scale,
+                palette: palette,
+                isPressed: active,
+                pressedDpadMask: 0,
+                stickOffset: .zero
+            )
+            .scaleEffect(active ? 0.95 : 1.0)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Fast Forward")
+    }
+}
+
+private struct AndroidNdsTouchPad: View {
+    let scale: CGFloat
+    let palette: ThemePaletteHex
+    let onTouch: (TouchEventPayload) -> Void
+    @State private var isTouching = false
+
+    var body: some View {
+        let dim = ControllerElementVisual.size(for: .ndsTouch, scale: scale)
+        ControllerElementVisual(
+            id: .ndsTouch,
+            scale: scale,
+            palette: palette,
+            isPressed: isTouching,
+            pressedDpadMask: 0,
+            stickOffset: .zero
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    let nx = max(0, min(1, value.location.x / max(1, dim.width)))
+                    let ny = max(0, min(1, value.location.y / max(1, dim.height)))
+                    let x16 = UInt16((nx * 65535.0).rounded())
+                    let y16 = UInt16((ny * 65535.0).rounded())
+                    let action = isTouching ? TouchEventPayload.actionMove : TouchEventPayload.actionDown
+                    if !isTouching { isTouching = true }
+                    onTouch(TouchEventPayload(action: action, pointerId: 0, xNorm: x16, yNorm: y16))
+                }
+                .onEnded { value in
+                    let nx = max(0, min(1, value.location.x / max(1, dim.width)))
+                    let ny = max(0, min(1, value.location.y / max(1, dim.height)))
+                    let x16 = UInt16((nx * 65535.0).rounded())
+                    let y16 = UInt16((ny * 65535.0).rounded())
+                    isTouching = false
+                    onTouch(TouchEventPayload(action: TouchEventPayload.actionUp, pointerId: 0, xNorm: x16, yNorm: y16))
+                }
+        )
+        .accessibilityLabel("Touch Screen")
     }
 }
 
@@ -839,6 +1591,8 @@ private extension ControlElementId {
         case .leftStick: return "Left Stick"
         case .rightStick: return "Right Stick"
         case .dpad: return "D-Pad"
+        case .ndsTouch: return "Touch Screen"
+        case .fastForward: return "Fast Forward"
         case .saveState: return "Save State"
         case .loadState: return "Load State"
         default: return label

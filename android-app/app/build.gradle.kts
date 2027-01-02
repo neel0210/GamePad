@@ -27,13 +27,13 @@ android {
             ?.trim()
             ?.removePrefix("v")
             ?.takeIf { it.isNotEmpty() }
-            ?: "0.91"
+            ?: "0.97.4"
         // Version code derives from the version name (0.96.1 -> 9601, 0.97 -> 9700)
         // so patch releases always produce a strictly higher Android versionCode.
         versionCode = System.getenv("GAMEPAD_VERSION_CODE")
             ?.trim()
             ?.toIntOrNull()
-            ?: (versionName ?: "0.91").split(".").let { parts ->
+            ?: (versionName ?: "0.97.4").split(".").let { parts ->
                 val major = parts.getOrNull(0)?.toIntOrNull() ?: 0
                 val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
                 val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
@@ -49,7 +49,25 @@ android {
             ?: "dev"
         resValue("string", "gamepad_build_sha", buildSha)
 
-        val licenseServerUrl = (System.getenv("GAMEPAD_LICENSE_URL") ?: "")
+        val envFileLicenseUrl = listOf(
+            rootProject.file("../.env.local"),
+            rootProject.file("../.env"),
+            rootProject.file(".env.local"),
+            rootProject.file(".env"),
+        ).firstNotNullOfOrNull { f ->
+            if (!f.exists()) null else f.readLines().lastOrNull { line ->
+                line.trimStart().removePrefix("export ").trimStart().startsWith("GAMEPAD_LICENSE_URL=")
+            }?.substringAfter("=")?.trim()?.trim('\"', '\'')
+        }
+        val localPropsLicenseUrl = rootProject.file("local.properties").takeIf { it.exists() }?.let { f ->
+            Properties().apply { f.inputStream().use { load(it) } }.getProperty("GAMEPAD_LICENSE_URL")
+        }
+        val licenseServerUrl = (
+            System.getenv("GAMEPAD_LICENSE_URL")?.takeIf { it.isNotBlank() }
+                ?: localPropsLicenseUrl?.takeIf { it.isNotBlank() }
+                ?: envFileLicenseUrl?.takeIf { it.isNotBlank() }
+                ?: ""
+        )
             .trim()
             .trimEnd('/')
             .replace("\"", "\\\"")

@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import UniformTypeIdentifiers
 import GamePadCore
 
 extension Color {
@@ -87,6 +88,52 @@ extension ConsoleLayoutType {
         case .nds: return "DS / 3DS"
         case .gba: return "GBA"
         case .gbGbc: return "GB / GBC"
+        }
+    }
+}
+
+// MARK: - Wrapping Flow Layout (Android Compose `FlowRow` parity)
+
+struct FlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 8
+    var verticalSpacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowH: CGFloat = 0
+        var totalW: CGFloat = 0
+
+        for sub in subviews {
+            let sz = sub.sizeThatFits(.unspecified)
+            if x > 0 && x + sz.width > maxW {
+                x = 0
+                y += rowH + verticalSpacing
+                rowH = 0
+            }
+            x += sz.width + horizontalSpacing
+            totalW = max(totalW, x - horizontalSpacing)
+            rowH = max(rowH, sz.height)
+        }
+        return CGSize(width: min(maxW, totalW), height: y + rowH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowH: CGFloat = 0
+
+        for sub in subviews {
+            let sz = sub.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + sz.width > bounds.maxX {
+                x = bounds.minX
+                y += rowH + verticalSpacing
+                rowH = 0
+            }
+            sub.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sz))
+            x += sz.width + horizontalSpacing
+            rowH = max(rowH, sz.height)
         }
     }
 }
@@ -184,6 +231,8 @@ struct GamePadHeader: View {
 
 /// Android `PRO` badge (`#3D348B` fill, `1pt #5B52B0` border, `6pt` radius).
 struct ProBadge: View {
+    var cornerRadius: CGFloat = 6
+
     var body: some View {
         Text("PRO")
             .font(.system(size: 10.5, weight: .bold))
@@ -192,11 +241,11 @@ struct ProBadge: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(AppPalette.indigoShell)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(AppPalette.indigoPill, lineWidth: 1)
             )
     }
@@ -282,19 +331,13 @@ struct ThemeSwatchView: View {
                         Circle().fill(p.secondaryColor.opacity(unlocked ? 1.0 : 0.45)).frame(width: 11, height: 11)
                         Circle().fill(p.highlightColor.opacity(unlocked ? 1.0 : 0.45)).frame(width: 11, height: 11)
                     }
-                    HStack(spacing: 4) {
-                        if !unlocked {
-                            Image(systemName: "lock.fill")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundColor(p.textPrimaryColor.opacity(0.75))
-                        }
-                        Text(theme.label)
-                            .font(.system(size: 13, weight: selected ? .bold : .semibold))
-                            .foregroundColor(p.textPrimaryColor.opacity(unlocked ? 1.0 : 0.72))
-                            .lineLimit(1)
-                    }
+                    Text(theme.label)
+                        .font(.system(size: 12.5, weight: selected ? .bold : .semibold))
+                        .foregroundColor(p.textPrimaryColor.opacity(unlocked ? 1.0 : 0.72))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 6)
                 .padding(.vertical, 10)
             }
             .frame(maxWidth: .infinity, minHeight: 58)
@@ -312,6 +355,220 @@ struct ThemeSwatchView: View {
         .buttonStyle(.plain)
         .accessibilityLabel("\(theme.label) theme")
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+// MARK: - Android `LayoutPresetControls` & `SavePresetSheet`
+
+struct LayoutPresetDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    var data: Data
+
+    init(data: Data = Data()) {
+        self.data = data
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        self.data = configuration.file.regularFileContents ?? Data()
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
+struct LayoutPresetControlsView: View {
+    @EnvironmentObject var appState: AppState
+    let onSaveClick: () -> Void
+    let onResetClick: () -> Void
+
+    @State private var exportDoc: LayoutPresetDocument?
+    @State private var exportFileName = "gamepad-preset.json"
+    @State private var showExporter = false
+    @State private var showImporter = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button("Save preset", action: onSaveClick)
+                    .buttonStyle(AndroidOutlineButtonStyle(minHeight: 40))
+                Button("Reset layout", action: onResetClick)
+                    .buttonStyle(AndroidOutlineButtonStyle(minHeight: 40))
+            }
+
+            Button("Import preset (JSON)") {
+                showImporter = true
+            }
+            .buttonStyle(AndroidOutlineButtonStyle(minHeight: 40))
+
+            if let msg = appState.presetMessage, !msg.isEmpty {
+                HStack(spacing: 8) {
+                    Text(msg)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(AppPalette.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        appState.clearPresetMessage()
+                    } label: {
+                        Text("×")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundColor(AppPalette.accentRed)
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if !appState.savedPresets.isEmpty {
+                Text("Saved presets")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(AppPalette.textPrimary)
+                    .padding(.top, 2)
+
+                FlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                    ForEach(appState.savedPresets) { preset in
+                        HStack(spacing: 4) {
+                            Button {
+                                appState.applyPreset(preset.name)
+                            } label: {
+                                Text(preset.gameTitle.map { "\(preset.name) · \($0)" } ?? preset.name)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundColor(AppPalette.textPrimary)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(AppPalette.cardSurfaceElevated)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(AppPalette.cardBorder, lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+
+                            Button("Export") {
+                                if let data = appState.exportPresetData(preset.name) {
+                                    exportDoc = LayoutPresetDocument(data: data)
+                                    exportFileName = PresetCodec.exportFileName(for: preset.name)
+                                    showExporter = true
+                                }
+                            }
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(AppPalette.indigoBright)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(AppPalette.cardBorder, lineWidth: 1)
+                            )
+                            .buttonStyle(.plain)
+
+                            Button {
+                                appState.deletePreset(preset.name)
+                            } label: {
+                                Text("×")
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundColor(AppPalette.accentRed)
+                                    .frame(width: 30, height: 30)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+        .fileExporter(
+            isPresented: $showExporter,
+            document: exportDoc ?? LayoutPresetDocument(),
+            contentType: .json,
+            defaultFilename: exportFileName
+        ) { result in
+            if case .failure(let err) = result {
+                appState.presetMessage = err.localizedDescription
+            } else {
+                appState.presetMessage = "Exported \(exportFileName)."
+            }
+        }
+        .fileImporter(
+            isPresented: $showImporter,
+            allowedContentTypes: [.json, .item],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url) {
+                    appState.importPresetData(data)
+                } else {
+                    appState.presetMessage = "Could not read preset file."
+                }
+            case .failure(let err):
+                appState.presetMessage = err.localizedDescription
+            }
+        }
+    }
+}
+
+struct SavePresetSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var nameInput = ""
+    @State private var gameInput = ""
+    let onSave: (String, String) -> Void
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AppPalette.bgDeep.ignoresSafeArea()
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Preset name")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(AppPalette.textSecondary)
+                        TextField("My Layout", text: $nameInput)
+                            .padding(.horizontal, 12)
+                            .frame(height: 46)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AppPalette.cardInset))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(AppPalette.cardBorder, lineWidth: 1))
+                            .foregroundColor(AppPalette.textPrimary)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Bind to game (optional)")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(AppPalette.textSecondary)
+                        TextField("Scarlet / Violet", text: $gameInput)
+                            .padding(.horizontal, 12)
+                            .frame(height: 46)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AppPalette.cardInset))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(AppPalette.cardBorder, lineWidth: 1))
+                            .foregroundColor(AppPalette.textPrimary)
+                        Text("Auto-applies when this game is selected")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(AppPalette.textSecondary)
+                    }
+
+                    HStack(spacing: 10) {
+                        Button("Cancel") { dismiss() }
+                            .buttonStyle(AndroidOutlineButtonStyle(minHeight: 44))
+                        Button("Save") {
+                            onSave(nameInput, gameInput)
+                            dismiss()
+                        }
+                        .buttonStyle(AndroidFillButtonStyle(background: AppPalette.indigoBright, foreground: .white, minHeight: 44))
+                    }
+                    .padding(.top, 4)
+
+                    Spacer()
+                }
+                .padding(20)
+            }
+            .navigationTitle("Save preset")
+            .navigationBarTitleDisplayMode(.inline)
+        }
     }
 }
 #endif

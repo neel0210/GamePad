@@ -40,6 +40,8 @@ public final class RemoteSessionClient: @unchecked Sendable {
     public var onRttUpdated: ((Int) -> Void)?
     public var onClipboardReceived: ((String) -> Void)?
     public var onDisconnected: ((String) -> Void)?
+    public var onPeerVersionReceived: ((String) -> Void)?
+    public var onHostAliveChanged: ((Bool) -> Void)?
 
     public init() {}
 
@@ -210,6 +212,14 @@ public final class RemoteSessionClient: @unchecked Sendable {
 
     public func sendGamepadState(_ state: GamepadState) {
         enqueueProtected(channel: .input, msgType: InputMsg.gamepadState, payload: state.encode())
+    }
+
+    public func sendTouchEvent(_ payload: TouchEventPayload) {
+        enqueueProtected(channel: .input, msgType: InputMsg.touchEvent, payload: payload.encode())
+    }
+
+    public func sendMouseEvent(_ payload: MouseEventPayload) {
+        enqueueProtected(channel: .input, msgType: InputMsg.mouseEvent, payload: payload.encode())
     }
 
     public func sendVersionInfo(version: String, isPro: Bool = false, lease: SignedLease? = nil) {
@@ -486,6 +496,7 @@ public final class RemoteSessionClient: @unchecked Sendable {
                 if let pong = try? ClockSyncPong.decode(from: plaintext) {
                     let now = Self.nowUs()
                     lastPongUptime = now
+                    onHostAliveChanged?(true)
                     if now >= pong.t1 {
                         let rttUs = now - pong.t1
                         let rttMs = Int(rttUs / 1000)
@@ -495,6 +506,11 @@ public final class RemoteSessionClient: @unchecked Sendable {
             case ControlMsg.clipboardSync:
                 if let text = String(data: plaintext, encoding: .utf8) {
                     onClipboardReceived?(text)
+                }
+            case ControlMsg.versionInfo:
+                if let ver = String(data: plaintext, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !ver.isEmpty {
+                    onPeerVersionReceived?(ver)
                 }
             case ControlMsg.disconnect:
                 teardownOnQueue()
@@ -513,9 +529,12 @@ public final class RemoteSessionClient: @unchecked Sendable {
             let now = Self.nowUs()
             if now >= self.lastPongUptime && (now - self.lastPongUptime) > Self.deadPeerTimeoutUs {
                 Self.debugLog("UDP dead-peer timeout (no pong for >10s)")
+                self.onHostAliveChanged?(false)
                 self.teardownOnQueue()
                 self.onDisconnected?("Lost connection to host")
                 return
+            } else if now >= self.lastPongUptime && (now - self.lastPongUptime) > 4_500_000 {
+                self.onHostAliveChanged?(false)
             }
             self.sendClockPingOnQueue()
         }

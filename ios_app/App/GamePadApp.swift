@@ -33,7 +33,7 @@ struct GamePadApp: App {
                 appState.handleIncomingURL(url)
             }
             .sheet(isPresented: $appState.showActivationSheet) {
-                SettingsView()
+                ActivationView()
                     .environmentObject(appState)
                     .presentationDragIndicator(.visible)
             }

@@ -19,7 +19,11 @@ private enum ScannerColors {
 struct QrScannerView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
+
     let onScanned: (QrPairingPayload) -> Void
+    var onRawText: ((String) -> Bool)? = nil
+    var rawErrorHint: String? = nil
+    var onEnterPinInstead: (() -> Void)? = nil
 
     @State private var pasteText = ""
     @State private var showPasteSheet = false
@@ -28,23 +32,58 @@ struct QrScannerView: View {
     @State private var authStatus = AVCaptureDevice.authorizationStatus(for: .video)
     @State private var torchOn = false
     @State private var scanNonce = 0
+    @State private var selectedZoom: CGFloat = 1.0
+    @State private var zoomRange: ClosedRange<CGFloat> = 1.0...2.0
+    @State private var focusRingPoint: CGPoint?
+    @State private var focusRingNonce = 0
 
     private var hasCamera: Bool { AVCaptureDevice.default(for: .video) != nil }
     private var hasTorch: Bool { AVCaptureDevice.default(for: .video)?.hasTorch == true }
+
+    private var zoomPresets: [CGFloat] {
+        let candidates: [CGFloat] = [0.6, 1.0, 2.0]
+        let supported = candidates.filter { $0 >= zoomRange.lowerBound - 0.05 && $0 <= zoomRange.upperBound + 0.05 }
+        return supported.count >= 2 ? supported : [1.0, min(2.0, zoomRange.upperBound)].filter { $0 >= zoomRange.lowerBound }
+    }
 
     var body: some View {
         ZStack {
             ScannerColors.dark.ignoresSafeArea()
 
             if authStatus == .authorized && hasCamera {
-                QrCameraPreview(torchOn: torchOn, scanNonce: scanNonce) { raw in
-                    handleRaw(raw)
-                }
+                QrCameraPreview(
+                    torchOn: torchOn,
+                    zoomFactor: selectedZoom,
+                    scanNonce: scanNonce,
+                    onZoomRangeReady: { range in
+                        zoomRange = range
+                    },
+                    onTapFocus: { pt in
+                        focusRingPoint = pt
+                        focusRingNonce += 1
+                        let currentNonce = focusRingNonce
+                        Task {
+                            try? await Task.sleep(nanoseconds: 1_100_000_000)
+                            if focusRingNonce == currentNonce {
+                                withAnimation(.easeOut(duration: 0.25)) {
+                                    focusRingPoint = nil
+                                }
+                            }
+                        }
+                    },
+                    onCode: { raw in
+                        handleRaw(raw)
+                    }
+                )
                 .ignoresSafeArea()
 
-                AndroidScannerReticle(captured: captured, hasError: scanError != nil)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
+                AndroidScannerReticle(
+                    captured: captured,
+                    hasError: scanError != nil,
+                    focusPoint: focusRingPoint
+                )
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
             } else {
                 cameraPlaceholder
             }
@@ -52,7 +91,7 @@ struct QrScannerView: View {
             VStack {
                 topBar
                 Spacer()
-                bottomHudCard
+                bottomControlDeck
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -66,60 +105,106 @@ struct QrScannerView: View {
         .onDisappear { torchOn = false }
     }
 
+    // MARK: - Top HUD (exact Android: MiniLogoDot + GAMEPAD SCANNER + subtitle; right: close X only)
+
     private var topBar: some View {
-        HStack {
+        HStack(spacing: 10) {
             HStack(spacing: 10) {
-                LogoBadge(size: 26)
-                Text("Scan Host QR")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(ScannerColors.pearl)
+                LogoBadge(size: 18)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("GAMEPAD SCANNER")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .tracking(1.0)
+                        .foregroundColor(ScannerColors.gold)
+                    Text(statusSubtitle)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(scanError != nil ? ScannerColors.red : ScannerColors.pearl)
+                        .lineLimit(1)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(ScannerColors.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(ScannerColors.border, lineWidth: 1))
+            .background(ScannerColors.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(scanError != nil ? ScannerColors.red : ScannerColors.border, lineWidth: 1)
+            )
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            HStack(spacing: 8) {
-                if authStatus == .authorized && hasTorch {
-                    Button {
-                        torchOn.toggle()
-                    } label: {
-                        Image(systemName: torchOn ? "flashlight.on.fill" : "flashlight.off.fill")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(torchOn ? ScannerColors.gold : ScannerColors.pearl)
-                            .frame(width: 40, height: 40)
-                            .background(ScannerColors.card, in: Circle())
-                            .overlay(Circle().strokeBorder(ScannerColors.border, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(torchOn ? "Turn off flashlight" : "Turn on flashlight")
-                }
-
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(ScannerColors.pearl)
-                        .frame(width: 40, height: 40)
-                        .background(ScannerColors.card, in: Circle())
-                        .overlay(Circle().strokeBorder(ScannerColors.border, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close scanner")
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(ScannerColors.pearl)
+                    .frame(width: 40, height: 40)
+                    .background(ScannerColors.card, in: Circle())
+                    .overlay(Circle().strokeBorder(ScannerColors.border, lineWidth: 1))
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close scanner")
         }
     }
 
-    private var bottomHudCard: some View {
+    private var statusSubtitle: String {
+        if let scanError { return scanError }
+        if captured { return onRawText != nil ? "License locked!" : "Host locked!" }
+        return onRawText != nil ? "Align License QR inside logo" : "Align Host QR inside logo"
+    }
+
+    // MARK: - Bottom Floating 24pt Control Deck (Flash + Zoom + Status + Paste URI + Cancel)
+
+    private var bottomControlDeck: some View {
         VStack(spacing: 12) {
-            if let scanError {
-                Text(scanError)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(ScannerColors.red)
-                    .multilineTextAlignment(.center)
+            if authStatus == .authorized && hasCamera {
+                HStack(spacing: 8) {
+                    if hasTorch {
+                        Button {
+                            torchOn.toggle()
+                            appState.tapHaptic(.light)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: torchOn ? "flashlight.on.fill" : "flashlight.off.fill")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text(torchOn ? "Flash On" : "Flash")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .foregroundColor(torchOn ? ScannerColors.gold : ScannerColors.pearl)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
+                            .background(
+                                Capsule().fill(torchOn ? ScannerColors.gold.opacity(0.18) : Color.white.opacity(0.06))
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(torchOn ? ScannerColors.gold.opacity(0.75) : ScannerColors.border, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Spacer()
+
+                    HStack(spacing: 6) {
+                        ForEach(zoomPresets, id: \.self) { z in
+                            let isSelected = abs(selectedZoom - z) < 0.08
+                            Button {
+                                selectedZoom = z
+                                appState.tapHaptic(.light)
+                            } label: {
+                                Text(zoomLabel(z))
+                                    .font(.system(size: 11.5, weight: .bold).monospacedDigit())
+                                    .foregroundColor(isSelected ? ScannerColors.dark : ScannerColors.pearl)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        Capsule().fill(isSelected ? ScannerColors.gold : Color.white.opacity(0.08))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
             }
 
             HStack(spacing: 10) {
@@ -135,17 +220,19 @@ struct QrScannerView: View {
 
                 Spacer()
 
-                Button("Paste URI") {
-                    showPasteSheet = true
+                if onRawText == nil {
+                    Button("Paste URI") {
+                        showPasteSheet = true
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(ScannerColors.gold)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(ScannerColors.border, lineWidth: 1)
+                    )
                 }
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(ScannerColors.gold)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(ScannerColors.border, lineWidth: 1)
-                )
 
                 Button("Cancel") { dismiss() }
                     .font(.system(size: 13, weight: .semibold))
@@ -158,17 +245,26 @@ struct QrScannerView: View {
                     )
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: 520)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .fill(ScannerColors.card)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .strokeBorder(ScannerColors.border, lineWidth: 1)
         )
     }
+
+    private func zoomLabel(_ z: CGFloat) -> String {
+        if abs(z - round(z)) < 0.05 {
+            return "\(Int(round(z)))x"
+        }
+        return String(format: "%.1fx", z)
+    }
+
+    // MARK: - Camera Permission Placeholder
 
     private var cameraPlaceholder: some View {
         VStack(spacing: 12) {
@@ -177,27 +273,37 @@ struct QrScannerView: View {
                 .font(.system(size: 17, weight: .bold))
                 .foregroundColor(ScannerColors.pearl)
             Text(hasCamera
-                 ? "Allow camera access to scan the Host QR code, or tap Paste URI below."
-                 : "Tap Paste URI below to pair manually.")
+                 ? "Allow camera access to scan the QR code, or enter the 6-digit PIN instead."
+                 : "Camera is unavailable on this device. Tap Paste URI below or enter a 6-digit PIN.")
                 .font(.system(size: 13))
                 .foregroundColor(AppPalette.textSecondary)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 280)
-            if hasCamera {
-                if authStatus == .notDetermined {
-                    Button("Allow Camera") { requestCamera() }
-                        .buttonStyle(AndroidFillButtonStyle(background: AppPalette.accentRed, foreground: .white))
-                        .frame(maxWidth: 200)
-                } else if authStatus == .denied {
-                    Button("Open Settings") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
+                .frame(maxWidth: 300)
+
+            HStack(spacing: 10) {
+                if let onEnterPinInstead {
+                    Button("Enter PIN instead") {
+                        onEnterPinInstead()
                     }
-                    .buttonStyle(AndroidFillButtonStyle(background: AppPalette.indigoBright, foreground: .white))
-                    .frame(maxWidth: 200)
+                    .buttonStyle(AndroidOutlineButtonStyle(minHeight: 44))
+                }
+
+                if hasCamera {
+                    if authStatus == .notDetermined {
+                        Button("Grant Camera") { requestCamera() }
+                            .buttonStyle(AndroidFillButtonStyle(background: AppPalette.accentRed, foreground: .white, minHeight: 44))
+                    } else if authStatus == .denied {
+                        Button("Open Settings") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                        .buttonStyle(AndroidFillButtonStyle(background: AppPalette.accentRed, foreground: .white, minHeight: 44))
+                    }
                 }
             }
+            .frame(maxWidth: 320)
+            .padding(.top, 4)
         }
         .padding(24)
     }
@@ -264,9 +370,26 @@ struct QrScannerView: View {
 
     private func handleRaw(_ raw: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let onRawText {
+            if onRawText(trimmed) {
+                scanError = nil
+                captured = true
+                torchOn = false
+                appState.tapHaptic(.light)
+            } else {
+                scanError = rawErrorHint ?? "Invalid QR code."
+                appState.tapHaptic(.medium)
+                Task {
+                    try? await Task.sleep(nanoseconds: 1_400_000_000)
+                    scanNonce += 1
+                }
+            }
+            return
+        }
+
         guard let payload = QrPairingPayload.parse(trimmed) else {
             scanError = "Not a valid GamePad v2 pairing QR code."
-            if appState.hapticsEnabled { appState.haptics.tap(.medium) }
+            appState.tapHaptic(.medium)
             Task {
                 try? await Task.sleep(nanoseconds: 1_400_000_000)
                 scanNonce += 1
@@ -276,15 +399,16 @@ struct QrScannerView: View {
         scanError = nil
         captured = true
         torchOn = false
-        if appState.hapticsEnabled { appState.haptics.tap(.light) }
+        appState.tapHaptic(.light)
         onScanned(payload)
     }
 }
 
-/// Exact Android `LogoScannerOverlay`: dark scrim + rounded cutout + pulsing border + gold sweep + gold brackets.
+/// Exact Android `LogoScannerOverlay`: dark scrim + rounded cutout + pulsing border + gold sweep + gold brackets + focus ring.
 private struct AndroidScannerReticle: View {
     let captured: Bool
     let hasError: Bool
+    let focusPoint: CGPoint?
     @State private var sweepDown = false
     @State private var pulse = false
 
@@ -331,6 +455,14 @@ private struct AndroidScannerReticle: View {
                     .stroke(bracketCol, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                     .frame(width: side * 0.56, height: side * 0.56)
                     .position(x: cx, y: cy)
+
+                if let pt = focusPoint {
+                    Circle()
+                        .strokeBorder(captured ? ScannerColors.green : ScannerColors.gold, lineWidth: 2)
+                        .frame(width: 58, height: 58)
+                        .position(pt)
+                        .transition(.scale.combined(with: .opacity))
+                }
             }
             .onAppear {
                 withAnimation(.linear(duration: 1.9).repeatForever(autoreverses: true)) {
@@ -372,38 +504,60 @@ private struct CornerBrackets: Shape {
 
 private struct QrCameraPreview: UIViewControllerRepresentable {
     let torchOn: Bool
+    let zoomFactor: CGFloat
     let scanNonce: Int
+    let onZoomRangeReady: (ClosedRange<CGFloat>) -> Void
+    let onTapFocus: (CGPoint) -> Void
     let onCode: (String) -> Void
 
     func makeUIViewController(context: Context) -> QrCameraVC {
         let vc = QrCameraVC()
         vc.onCode = onCode
+        vc.onZoomRangeReady = onZoomRangeReady
+        vc.onTapFocus = onTapFocus
         return vc
     }
 
     func updateUIViewController(_ vc: QrCameraVC, context: Context) {
         vc.onCode = onCode
+        vc.onZoomRangeReady = onZoomRangeReady
+        vc.onTapFocus = onTapFocus
         vc.setTorch(torchOn)
+        vc.setZoom(zoomFactor)
         vc.updateScanNonce(scanNonce)
     }
 }
 
 private final class QrCameraVC: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     var onCode: ((String) -> Void)?
+    var onZoomRangeReady: ((ClosedRange<CGFloat>) -> Void)?
+    var onTapFocus: ((CGPoint) -> Void)?
     private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "com.gamepad.qr.session", qos: .userInitiated)
+    private var videoDevice: AVCaptureDevice?
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var handled = false
     private var lastNonce = 0
+    private var lastZoom: CGFloat = 1.0
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
 
-        guard let device = AVCaptureDevice.default(for: .video),
+        let device = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back)
+            ?? AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back)
+            ?? AVCaptureDevice.default(for: .video)
+        guard let device,
               let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input) else { return }
+        videoDevice = device
         session.addInput(input)
+
+        let minZ = max(0.5, device.minAvailableVideoZoomFactor)
+        let maxZ = min(5.0, max(minZ, device.maxAvailableVideoZoomFactor))
+        DispatchQueue.main.async { [weak self] in
+            self?.onZoomRangeReady?(minZ...maxZ)
+        }
 
         let output = AVCaptureMetadataOutput()
         if session.canAddOutput(output) {
@@ -417,6 +571,9 @@ private final class QrCameraVC: UIViewController, AVCaptureMetadataOutputObjects
         layer.frame = view.bounds
         view.layer.addSublayer(layer)
         previewLayer = layer
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTapToFocus(_:)))
+        view.addGestureRecognizer(tap)
 
         sessionQueue.async { [weak self] in
             self?.session.startRunning()
@@ -445,10 +602,41 @@ private final class QrCameraVC: UIViewController, AVCaptureMetadataOutputObjects
     }
 
     func setTorch(_ on: Bool) {
-        guard let device = AVCaptureDevice.default(for: .video), device.hasTorch else { return }
+        guard let device = videoDevice ?? AVCaptureDevice.default(for: .video), device.hasTorch else { return }
         do {
             try device.lockForConfiguration()
             device.torchMode = on ? .on : .off
+            device.unlockForConfiguration()
+        } catch {}
+    }
+
+    func setZoom(_ factor: CGFloat) {
+        guard abs(factor - lastZoom) > 0.02,
+              let device = videoDevice else { return }
+        lastZoom = factor
+        let clamped = max(device.minAvailableVideoZoomFactor, min(device.maxAvailableVideoZoomFactor, factor))
+        do {
+            try device.lockForConfiguration()
+            device.ramp(toVideoZoomFactor: clamped, withRate: 6.0)
+            device.unlockForConfiguration()
+        } catch {}
+    }
+
+    @objc private func handleTapToFocus(_ recognizer: UITapGestureRecognizer) {
+        let pt = recognizer.location(in: view)
+        onTapFocus?(pt)
+        guard let layer = previewLayer, let device = videoDevice else { return }
+        let devicePt = layer.captureDevicePointConverted(fromLayerPoint: pt)
+        do {
+            try device.lockForConfiguration()
+            if device.isFocusPointOfInterestSupported {
+                device.focusPointOfInterest = devicePt
+                device.focusMode = .autoFocus
+            }
+            if device.isExposurePointOfInterestSupported {
+                device.exposurePointOfInterest = devicePt
+                device.exposureMode = .autoExpose
+            }
             device.unlockForConfiguration()
         } catch {}
     }

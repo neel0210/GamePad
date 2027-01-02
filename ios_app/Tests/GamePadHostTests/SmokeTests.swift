@@ -11,7 +11,7 @@ final class SmokeTests: XCTestCase {
         XCTAssertEqual(PlayerSlots.maxPlayers(isPro: true), 4)
 
         let adv = HostDiscoveryAdvertiser()
-        XCTAssertEqual(adv.localAppVersion, "0.91")
+        XCTAssertEqual(adv.localAppVersion, "0.97.4")
         XCTAssertEqual(
             HostDiscoveryAdvertiser.parseAdbDevices("List of devices attached\n\n"),
             .noDevice

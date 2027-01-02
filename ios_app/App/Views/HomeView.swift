@@ -10,9 +10,11 @@ struct HomeView: View {
     @EnvironmentObject var appState: AppState
     @ObservedObject var discovery: HostDiscovery
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.openURL) private var openURL
 
     @State private var showScanner = false
     @State private var showSettings = false
+    @State private var showAbout = false
     @State private var showPinChooser = false
     @State private var showConsoleSheet = false
     @State private var showLayoutEditor = false
@@ -32,6 +34,13 @@ struct HomeView: View {
                     topBar
 
                     HomeUpdateBanner(updater: appState.updater)
+
+                    if let notice = appState.peerVersionNotice {
+                        PeerVersionNoticeCard(notice: notice, updater: appState.updater) {
+                            appState.dismissPeerVersionNotice()
+                        }
+                        .transition(.opacity)
+                    }
 
                     if let err = displayedError {
                         errorCard(err, isAppError: appState.errorMessage != nil)
@@ -75,16 +84,40 @@ struct HomeView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: appState.isConnecting)
+        .onAppear {
+            appState.attemptAutoReconnectIfNeeded()
+        }
+        .onChange(of: discovery.hosts) { _ in
+            appState.attemptAutoReconnectIfNeeded()
+        }
         .sheet(isPresented: $showScanner) {
-            QrScannerView { payload in
-                showScanner = false
-                handleQr(payload)
-            }
+            QrScannerView(
+                onScanned: { payload in
+                    showScanner = false
+                    handleQr(payload)
+                },
+                onEnterPinInstead: {
+                    showScanner = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                        showPinChooser = true
+                    }
+                }
+            )
             .environmentObject(appState)
             .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showSettings) {
-            SettingsView()
+            SettingsView(onOpenHelpAndAbout: {
+                showSettings = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    showAbout = true
+                }
+            })
+            .environmentObject(appState)
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showAbout) {
+            AboutView()
                 .environmentObject(appState)
                 .presentationDragIndicator(.visible)
         }
@@ -133,12 +166,11 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Top Bar (exact Android HomeScreen top bar)
+    // MARK: - Top Bar (exact Android HomeScreen top bar: "GamePad" + PRO badge, gear with update badge)
 
     private var topBar: some View {
         HStack {
             HStack(spacing: 10) {
-                LogoBadge(size: 28)
                 Text("GamePad")
                     .font(.system(size: 24, weight: .bold))
                     .tracking(-0.3)
@@ -148,18 +180,10 @@ struct HomeView: View {
                 }
             }
             Spacer()
-            Button {
+            SettingsGearButton(updater: appState.updater) {
                 showSettings = true
-            } label: {
-                Image(systemName: "gearshape.fill")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundColor(AppPalette.textPrimary)
-                    .frame(width: 48, height: 48)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
             .keyboardShortcut(",", modifiers: .command)
-            .accessibilityLabel("Settings")
         }
     }
 
@@ -220,7 +244,7 @@ struct HomeView: View {
                     HStack {
                         HStack(spacing: 8) {
                             Circle()
-                                .fill(appState.isConnecting ? AppPalette.appGold : AppPalette.appEmeraldBright)
+                                .fill(appState.isConnecting ? AppPalette.appGold : AppPalette.textSecondary)
                                 .frame(width: 10, height: 10)
                             Text(primary.name)
                                 .font(.system(size: 16, weight: .bold))
@@ -238,6 +262,12 @@ struct HomeView: View {
                     Text("Saved · \(primary.lastAddress):\(String(primary.port))")
                         .font(.system(size: 13))
                         .foregroundColor(AppPalette.textSecondary)
+
+                    if appState.isConnecting {
+                        ProgressView()
+                            .progressViewStyle(.linear)
+                            .tint(AppPalette.indigoBright)
+                    }
 
                     Button {
                         Task { await appState.connect(record: primary) }
@@ -320,14 +350,21 @@ struct HomeView: View {
                 .keyboardShortcut("p", modifiers: .command)
                 .disabled(appState.isConnecting)
 
-                // Wi-Fi discovery status row
+                // Compact Wi-Fi discovery status row (tapping opens PinHostChooserSheet)
                 HStack {
-                    Text(discovery.isScanning && discovery.hosts.isEmpty
-                         ? "Scanning Wi-Fi…"
-                         : "\(discovery.hosts.count) host(s) on Wi-Fi")
-                        .font(.system(size: 13))
-                        .foregroundColor(AppPalette.textSecondary)
-                    Spacer()
+                    Button {
+                        showPinChooser = true
+                    } label: {
+                        Text(discovery.isScanning && discovery.hosts.isEmpty
+                             ? "Scanning Wi-Fi…"
+                             : "\(discovery.hosts.count) host(s) on Wi-Fi")
+                            .font(.system(size: 13))
+                            .foregroundColor(AppPalette.textSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
                     Button("Rescan") {
                         discovery.refresh()
                     }
@@ -504,7 +541,6 @@ struct HomeView: View {
                 authMode: ProtocolConstants.authModeQrSecret,
                 endpoint: discoveredMatch?.endpoint
             )
-            // Fallback to explicit QR IP without Bonjour endpoint if Bonjour matched a different host.
             if !ok, let qrIp = payload.host, !qrIp.isEmpty, discoveredMatch?.endpoint != nil {
                 _ = await appState.pair(
                     host: qrIp,
@@ -514,6 +550,76 @@ struct HomeView: View {
                     authMode: ProtocolConstants.authModeQrSecret,
                     endpoint: nil
                 )
+            }
+        }
+    }
+}
+
+private struct SettingsGearButton: View {
+    @ObservedObject var updater: AppUpdateChecker
+    let action: () -> Void
+
+    private var hasUpdate: Bool {
+        if case .available = updater.status { return true }
+        return false
+    }
+
+    var body: some View {
+        Button(action: action) {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundColor(AppPalette.textPrimary)
+                    .frame(width: 48, height: 48)
+                if hasUpdate {
+                    Circle()
+                        .fill(AppPalette.accentRed)
+                        .frame(width: 9, height: 9)
+                        .offset(x: -10, y: 10)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Settings")
+    }
+}
+
+private struct PeerVersionNoticeCard: View {
+    let notice: PeerVersionNotice
+    @ObservedObject var updater: AppUpdateChecker
+    @Environment(\.openURL) private var openURL
+    let onDismiss: () -> Void
+
+    var body: some View {
+        SectionCard(borderColor: AppPalette.appGold.opacity(0.7), padding: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(notice.localIsOlder ? "Remote update recommended" : "Host version mismatch")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(AppPalette.appGold)
+                Text("Remote is v\(notice.localVersion), Host is v\(notice.peerVersion). Update for best compatibility.")
+                    .font(.system(size: 13))
+                    .foregroundColor(AppPalette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 10) {
+                    if notice.localIsOlder {
+                        if case let .available(_, releaseUrl, ipaUrl) = updater.status {
+                            Button("Update Remote") {
+                                openURL(ipaUrl ?? releaseUrl)
+                            }
+                            .buttonStyle(AndroidFillButtonStyle(background: AppPalette.accentRed, foreground: .white, minHeight: 40))
+                        } else {
+                            Button("Check Update") {
+                                updater.checkForUpdates()
+                            }
+                            .buttonStyle(AndroidFillButtonStyle(background: AppPalette.indigoPill, foreground: .white, minHeight: 40))
+                        }
+                    }
+
+                    Button("Later", action: onDismiss)
+                        .buttonStyle(AndroidOutlineButtonStyle(minHeight: 40))
+                }
             }
         }
     }
@@ -546,7 +652,7 @@ private struct PinHostChooserSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack {
-                            Text("Local Wi-Fi")
+                            Text(LocalNetworkInfo.wifiIPAddress().map { "Wi-Fi · \($0)" } ?? "Local Wi-Fi")
                                 .font(.system(size: 13))
                                 .foregroundColor(AppPalette.textSecondary)
                             Spacer()
@@ -634,12 +740,16 @@ private struct PinHostChooserSheet: View {
                                     }
                                 }
 
-                                Button("Continue") {
-                                    let p = min(65535, max(1, Int(manualPort) ?? ProtocolConstants.defaultHostPort))
-                                    onSelect(ManualPairTarget(name: trimmedIp, address: trimmedIp, port: p))
+                                HStack(spacing: 10) {
+                                    Button("Cancel") { dismiss() }
+                                        .buttonStyle(AndroidOutlineButtonStyle(minHeight: 44))
+                                    Button("Continue") {
+                                        let p = min(65535, max(1, Int(manualPort) ?? ProtocolConstants.defaultHostPort))
+                                        onSelect(ManualPairTarget(name: trimmedIp, address: trimmedIp, port: p))
+                                    }
+                                    .buttonStyle(AndroidFillButtonStyle(background: AppPalette.indigoBright, foreground: .white, minHeight: 44))
+                                    .disabled(trimmedIp.isEmpty)
                                 }
-                                .buttonStyle(AndroidFillButtonStyle(background: AppPalette.indigoBright, foreground: .white))
-                                .disabled(trimmedIp.isEmpty)
                             }
                         }
                     }
@@ -660,7 +770,7 @@ private struct PinHostChooserSheet: View {
     }
 }
 
-// MARK: - Android Console Layout Sheet
+// MARK: - Android Console Layout Sheet (FlowLayout FilterChips)
 
 private struct ConsoleLayoutSheet: View {
     @EnvironmentObject var appState: AppState
@@ -671,25 +781,33 @@ private struct ConsoleLayoutSheet: View {
             ZStack {
                 AppPalette.bgDeep.ignoresSafeArea()
                 VStack(alignment: .leading, spacing: 14) {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 125), spacing: 10)], spacing: 10) {
+                    FlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
                         ForEach(ConsoleLayoutType.allCases) { layout in
                             let selected = appState.consoleLayout == layout
                             Button {
                                 appState.consoleLayout = layout
+                                appState.tapHaptic(.light)
                                 dismiss()
                             } label: {
-                                Text(layout.shortLabel)
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundColor(selected ? .white : AppPalette.textPrimary)
-                                    .frame(maxWidth: .infinity, minHeight: 44)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(selected ? AppPalette.indigoShell : AppPalette.cardSurfaceElevated)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .strokeBorder(selected ? AppPalette.indigoBright : AppPalette.cardBorder, lineWidth: selected ? 1.5 : 1)
-                                    )
+                                HStack(spacing: 6) {
+                                    if selected {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 11, weight: .bold))
+                                    }
+                                    Text(layout.shortLabel)
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                }
+                                .foregroundColor(selected ? .white : AppPalette.textPrimary)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(selected ? AppPalette.indigoShell : AppPalette.cardSurfaceElevated)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(selected ? AppPalette.indigoBright : AppPalette.cardBorder, lineWidth: selected ? 1.5 : 1)
+                                )
                             }
                             .buttonStyle(.plain)
                         }
@@ -710,13 +828,16 @@ private struct ConsoleLayoutSheet: View {
     }
 }
 
-// MARK: - Android Inline Button Layout Editor Sheet
+// MARK: - Android Inline Button Layout Editor Sheet (with Presets & Grid Snap)
 
 private struct InlineLayoutEditorSheet: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
     @State private var selectedId: ControlElementId?
     @State private var dragOrigins: [ControlElementId: CGPoint] = [:]
+    @State private var showSavePreset = false
+
+    private let gridStep: Double = 1.0 / 40.0
 
     var body: some View {
         NavigationStack {
@@ -726,15 +847,15 @@ private struct InlineLayoutEditorSheet: View {
                     VStack(alignment: .leading, spacing: 14) {
                         GeometryReader { geo in
                             let size = geo.size
+                            let shown = appState.displayPlacements
                             ZStack {
                                 ControllerThemeBackdrop(theme: appState.effectiveTheme, palette: appState.palette)
-                                ForEach($appState.placements) { $placement in
-                                    let p = placement
+                                ForEach(shown) { p in
                                     let selected = selectedId == p.id
-                                    let scale = CGFloat(p.scale) * min(size.width / 720.0, size.height / 360.0) * 1.1
+                                    let scale = CGFloat(p.scale) * min(size.width / 720.0, size.height / 360.0) * 1.08
                                     ControllerElementVisual(
                                         id: p.id,
-                                        scale: max(0.42, scale),
+                                        scale: max(0.38, scale),
                                         palette: appState.palette,
                                         isPressed: selected,
                                         pressedDpadMask: 0,
@@ -750,14 +871,23 @@ private struct InlineLayoutEditorSheet: View {
                                     .gesture(
                                         DragGesture(minimumDistance: 0, coordinateSpace: .global)
                                             .onChanged { value in
-                                                guard size.width > 0, size.height > 0 else { return }
+                                                guard size.width > 0, size.height > 0,
+                                                      let idx = appState.placements.firstIndex(where: { $0.id == p.id }) else { return }
                                                 selectedId = p.id
                                                 let origin = dragOrigins[p.id] ?? CGPoint(x: p.xNorm, y: p.yNorm)
                                                 if dragOrigins[p.id] == nil { dragOrigins[p.id] = origin }
-                                                placement.xNorm = min(0.95, max(0.05, origin.x + value.translation.width / size.width))
-                                                placement.yNorm = min(0.94, max(0.08, origin.y + value.translation.height / size.height))
+                                                let rawVisX = min(0.95, max(0.05, origin.x + value.translation.width / size.width))
+                                                let rawVisY = min(0.94, max(0.08, origin.y + value.translation.height / size.height))
+                                                let snappedX = (rawVisX / gridStep).rounded() * gridStep
+                                                let snappedY = (rawVisY / gridStep).rounded() * gridStep
+                                                let storedX = appState.leftHanded ? (1.0 - snappedX) : snappedX
+                                                appState.placements[idx].xNorm = min(0.95, max(0.05, storedX))
+                                                appState.placements[idx].yNorm = min(0.94, max(0.08, snappedY))
                                             }
-                                            .onEnded { _ in dragOrigins[p.id] = nil }
+                                            .onEnded { _ in
+                                                dragOrigins[p.id] = nil
+                                                appState.savePlacements()
+                                            }
                                     )
                                 }
                             }
@@ -767,7 +897,7 @@ private struct InlineLayoutEditorSheet: View {
                                     .strokeBorder(AppPalette.cardBorder, lineWidth: 1)
                             )
                         }
-                        .frame(height: 240)
+                        .frame(height: 220)
 
                         if let id = selectedId,
                            let idx = appState.placements.firstIndex(where: { $0.id == id }) {
@@ -788,11 +918,13 @@ private struct InlineLayoutEditorSheet: View {
                                 .foregroundColor(AppPalette.textSecondary)
                         }
 
-                        Button("Reset layout") {
-                            withAnimation { appState.resetPlacements() }
-                            selectedId = nil
-                        }
-                        .buttonStyle(AndroidOutlineButtonStyle())
+                        LayoutPresetControlsView(
+                            onSaveClick: { showSavePreset = true },
+                            onResetClick: {
+                                withAnimation { appState.resetPlacements() }
+                                selectedId = nil
+                            }
+                        )
                     }
                     .padding(20)
                     .frame(maxWidth: 680)
@@ -811,53 +943,47 @@ private struct InlineLayoutEditorSheet: View {
                     .foregroundColor(AppPalette.accentRed)
                 }
             }
+            .sheet(isPresented: $showSavePreset) {
+                SavePresetSheet { name, game in
+                    appState.savePreset(name: name, gameTitle: game)
+                }
+                .presentationDetents([.height(340)])
+                .presentationDragIndicator(.visible)
+            }
         }
     }
 }
 
+// MARK: - Exact Android HomeUpdateBanner
+
 private struct HomeUpdateBanner: View {
     @ObservedObject var updater: AppUpdateChecker
     @Environment(\.openURL) private var openURL
-    @State private var dismissedVersion: String?
 
     var body: some View {
-        if case let .available(version, releaseUrl, ipaUrl) = updater.status,
-           dismissedVersion != version {
-            SectionCard(padding: 14) {
+        if case let .available(version, releaseUrl, ipaUrl) = updater.status {
+            SectionCard(borderColor: AppPalette.appBlue.opacity(0.65), padding: 16) {
                 HStack(spacing: 12) {
-                    Image(systemName: "arrow.down.circle.fill")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(AppPalette.indigoBright)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Update available · \(version)")
-                            .font(.system(size: 13.5, weight: .semibold))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Remote update available (\(version))")
+                            .font(.system(size: 14, weight: .bold))
                             .foregroundColor(AppPalette.textPrimary)
-                        Text("Your license and paired hosts are preserved.")
-                            .font(.system(size: 11.5))
+                        Text("Install the latest verified GamePad Remote build.")
+                            .font(.system(size: 12.5))
                             .foregroundColor(AppPalette.textSecondary)
                     }
                     Spacer(minLength: 8)
                     Button("Update") {
                         openURL(ipaUrl ?? releaseUrl)
                     }
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundColor(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
                     .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(AppPalette.indigoBright)
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(AppPalette.accentRed)
                     )
-                    .buttonStyle(.plain)
-
-                    Button {
-                        withAnimation { dismissedVersion = version }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(AppPalette.textSecondary)
-                            .padding(6)
-                    }
                     .buttonStyle(.plain)
                 }
             }

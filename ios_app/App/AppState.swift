@@ -9,6 +9,12 @@ public enum AppScreen: Equatable {
     case remote
 }
 
+struct PeerVersionNotice: Equatable {
+    let localVersion: String
+    let peerVersion: String
+    let localIsOlder: Bool
+}
+
 private struct LicenseServerResponse: Decodable {
     let ok: Bool
     let error: String?
@@ -22,8 +28,11 @@ final class AppState: ObservableObject {
     @Published var trustedHosts: [TrustedHostRecord] = []
     @Published var connectedHostName: String = ""
     @Published var rttMs: Int?
+    @Published var hostAlive: Bool = true
+    @Published var liveFps: Int = 60
     @Published var isConnecting = false
     @Published var errorMessage: String?
+    @Published var peerVersionNotice: PeerVersionNotice?
 
     @Published var selectedTheme: RemoteThemeId {
         didSet { UserDefaults.standard.set(selectedTheme.rawValue, forKey: "selected_theme") }
@@ -37,6 +46,9 @@ final class AppState: ObservableObject {
     @Published var hapticsEnabled: Bool {
         didSet { UserDefaults.standard.set(hapticsEnabled, forKey: "haptics_enabled") }
     }
+    @Published var hapticStrength: Double {
+        didSet { UserDefaults.standard.set(hapticStrength, forKey: "haptic_strength") }
+    }
     @Published var gyroEnabled: Bool {
         didSet {
             UserDefaults.standard.set(gyroEnabled, forKey: "gyro_enabled")
@@ -44,16 +56,70 @@ final class AppState: ObservableObject {
         }
     }
     @Published var gyroSensitivity: Double {
-        didSet { UserDefaults.standard.set(gyroSensitivity, forKey: "gyro_sensitivity") }
+        didSet {
+            UserDefaults.standard.set(gyroSensitivity, forKey: "gyro_sensitivity")
+            syncGyroConfig()
+        }
+    }
+    @Published var gyroDeadzone: Double {
+        didSet {
+            UserDefaults.standard.set(gyroDeadzone, forKey: "gyro_deadzone")
+            syncGyroConfig()
+        }
+    }
+    @Published var gyroSmoothing: Double {
+        didSet {
+            UserDefaults.standard.set(gyroSmoothing, forKey: "gyro_smoothing")
+            syncGyroConfig()
+        }
+    }
+    @Published var gyroInvertX: Bool {
+        didSet {
+            UserDefaults.standard.set(gyroInvertX, forKey: "gyro_invert_x")
+            syncGyroConfig()
+        }
+    }
+    @Published var gyroInvertY: Bool {
+        didSet {
+            UserDefaults.standard.set(gyroInvertY, forKey: "gyro_invert_y")
+            syncGyroConfig()
+        }
+    }
+    @Published var gyroTarget: GyroTarget {
+        didSet {
+            UserDefaults.standard.set(gyroTarget.rawValue, forKey: "gyro_target")
+            syncGyroConfig()
+        }
+    }
+    @Published var gyroActivation: GyroActivation {
+        didSet {
+            UserDefaults.standard.set(gyroActivation.rawValue, forKey: "gyro_activation")
+            syncGyroConfig()
+        }
     }
     @Published var deadZone: Double {
         didSet { UserDefaults.standard.set(deadZone, forKey: "dead_zone") }
+    }
+    @Published var stickSensitivity: Double {
+        didSet { UserDefaults.standard.set(stickSensitivity, forKey: "stick_sensitivity") }
     }
     @Published var keepScreenAwake: Bool {
         didSet {
             UserDefaults.standard.set(keepScreenAwake, forKey: "keep_screen_awake")
             UIApplication.shared.isIdleTimerDisabled = keepScreenAwake && screen == .remote
         }
+    }
+    @Published var showFpsBadge: Bool {
+        didSet {
+            UserDefaults.standard.set(showFpsBadge, forKey: "show_fps_badge")
+            updateFpsTracking()
+        }
+    }
+    @Published var leftHanded: Bool {
+        didSet { UserDefaults.standard.set(leftHanded, forKey: "left_handed") }
+    }
+    @Published var autoReconnect: Bool {
+        didSet { UserDefaults.standard.set(autoReconnect, forKey: "auto_reconnect") }
     }
     @Published var clipboardSyncEnabled: Bool {
         didSet { UserDefaults.standard.set(clipboardSyncEnabled, forKey: "clipboard_sync") }
@@ -66,19 +132,25 @@ final class AppState: ObservableObject {
     @Published var showActivationSheet = false
     @Published var pendingDeepLinkKey: String?
     @Published var placements: [ControlPlacement] = []
+    @Published var savedPresets: [LayoutPreset] = []
+    @Published var presetMessage: String?
+    @Published var activeGameProfile: GameProfile = GameProfileCatalog.allProfiles[0]
     @Published var connectedPhysicalControllerName: String?
     @Published var touchOverlayHidden = false
     private(set) var layoutIsPortrait = false
+    private var autoReconnectAttempted = false
 
     let discovery = HostDiscovery()
     let session = RemoteSessionClient()
     let haptics = HapticsManager()
     let gyro = GyroAimController()
+    let macroEngine = MacroEngine()
+    let fpsTracker = DisplayFpsTracker()
     let physical = PhysicalControllerBridge()
     let updater = AppUpdateChecker()
     let deviceId: Data
 
-    // Combined live input state (touch + gyro + physical controller)
+    // Combined live input state (touch + gyro + physical controller + macro/assist)
     private var touchButtons: UInt32 = 0
     private var touchDpad: UInt32 = 0
     private var touchLX: Double = 0
@@ -92,6 +164,7 @@ final class AppState: ObservableObject {
     private var lastSentTime: CFAbsoluteTime = 0
     private var holdKeepaliveTask: Task<Void, Never>?
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    private let presetsStorageKey = "saved_layout_presets_v1"
 
     private func verifiedLeaseClaimsNow() -> LeaseClaims? {
         guard let payload = licensePayload, let lease = licenseLease else { return nil }
@@ -131,8 +204,22 @@ final class AppState: ObservableObject {
         ThemePaletteHex.forTheme(effectiveTheme)
     }
 
-    private var appVersionString: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.91"
+    var appVersionString: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.97.4"
+    }
+
+    var buildShaString: String {
+        let sha = Bundle.main.object(forInfoDictionaryKey: "GamePadBuildSHA") as? String
+        if let sha, !sha.isEmpty { return sha }
+        return Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
+    }
+
+    var gyroAvailable: Bool {
+        gyro.isGyroAvailable
+    }
+
+    var displayPlacements: [ControlPlacement] {
+        ControllerLayoutEngine.applyMirrorOrLeftHanded(placements, leftHanded: leftHanded)
     }
 
     init() {
@@ -144,12 +231,29 @@ final class AppState: ObservableObject {
             .flatMap { ConsoleLayoutType(rawValue: $0) } ?? .switch
         self.consoleLayout = savedLayout
         self.hapticsEnabled = UserDefaults.standard.object(forKey: "haptics_enabled") as? Bool ?? true
+        let hStrength = UserDefaults.standard.object(forKey: "haptic_strength") as? Double
+        self.hapticStrength = hStrength ?? 0.7
         self.gyroEnabled = UserDefaults.standard.bool(forKey: "gyro_enabled")
         let sens = UserDefaults.standard.double(forKey: "gyro_sensitivity")
         self.gyroSensitivity = sens > 0 ? sens : 1.0
+        let gDz = UserDefaults.standard.object(forKey: "gyro_deadzone") as? Double
+        self.gyroDeadzone = gDz ?? 0.03
+        let gSm = UserDefaults.standard.object(forKey: "gyro_smoothing") as? Double
+        self.gyroSmoothing = gSm ?? 0.35
+        self.gyroInvertX = UserDefaults.standard.bool(forKey: "gyro_invert_x")
+        self.gyroInvertY = UserDefaults.standard.bool(forKey: "gyro_invert_y")
+        self.gyroTarget = UserDefaults.standard.string(forKey: "gyro_target")
+            .flatMap { GyroTarget(rawValue: $0) } ?? .rightStick
+        self.gyroActivation = UserDefaults.standard.string(forKey: "gyro_activation")
+            .flatMap { GyroActivation(rawValue: $0) } ?? .zl
         let dz = UserDefaults.standard.double(forKey: "dead_zone")
-        self.deadZone = dz > 0 ? dz : 0.14
+        self.deadZone = dz > 0 ? dz : 0.10
+        let sSens = UserDefaults.standard.double(forKey: "stick_sensitivity")
+        self.stickSensitivity = sSens > 0 ? sSens : 1.0
         self.keepScreenAwake = UserDefaults.standard.object(forKey: "keep_screen_awake") as? Bool ?? true
+        self.showFpsBadge = UserDefaults.standard.bool(forKey: "show_fps_badge")
+        self.leftHanded = UserDefaults.standard.bool(forKey: "left_handed")
+        self.autoReconnect = UserDefaults.standard.object(forKey: "auto_reconnect") as? Bool ?? true
         self.clipboardSyncEnabled = UserDefaults.standard.bool(forKey: "clipboard_sync")
 
         self.trustedHosts = KeychainStore.loadTrustedHosts()
@@ -175,6 +279,8 @@ final class AppState: ObservableObject {
         }
 
         loadPlacements()
+        loadPresets()
+        syncGyroConfig()
         wireCallbacks()
         connectedPhysicalControllerName = physical.connectedControllerName
         discovery.start()
@@ -189,6 +295,18 @@ final class AppState: ObservableObject {
                 self.rttMs = ms
             }
         }
+        session.onHostAliveChanged = { [weak self] alive in
+            Task { @MainActor in
+                guard let self, self.hostAlive != alive else { return }
+                self.hostAlive = alive
+            }
+        }
+        session.onPeerVersionReceived = { [weak self] peerVersion in
+            Task { @MainActor in
+                guard let self else { return }
+                self.evaluatePeerVersion(peerVersion)
+            }
+        }
         session.onClipboardReceived = { [weak self] text in
             Task { @MainActor in
                 guard let self, self.clipboardSyncEnabled else { return }
@@ -201,11 +319,28 @@ final class AppState: ObservableObject {
                 self.exitRemote(errorMessage: reason)
             }
         }
-        gyro.onDelta = { [weak self] rx, ry in
+        gyro.activeButtonsProvider = { [weak self] in
+            guard let self else { return 0 }
+            return self.touchButtons | self.physicalState.buttons
+        }
+        gyro.onOutput = { [weak self] rx, ry, mouseDx, mouseDy in
             guard let self, self.screen == .remote, self.gyroEnabled else { return }
-            self.gyroRX = max(-1.0, min(1.0, rx * self.gyroSensitivity))
-            self.gyroRY = max(-1.0, min(1.0, ry * self.gyroSensitivity))
+            if mouseDx != 0 || mouseDy != 0 {
+                self.session.sendMouseEvent(MouseEventPayload(dx: mouseDx, dy: mouseDy))
+            }
+            if rx != self.gyroRX || ry != self.gyroRY {
+                self.gyroRX = rx
+                self.gyroRY = ry
+                self.flushGamepadState()
+            }
+        }
+        macroEngine.onMaskDirty = { [weak self] in
+            guard let self, self.screen == .remote else { return }
             self.flushGamepadState()
+        }
+        fpsTracker.onFps = { [weak self] fps in
+            guard let self, self.liveFps != fps else { return }
+            self.liveFps = fps
         }
         physical.onStateChanged = { [weak self] state in
             Task { @MainActor in
@@ -223,6 +358,73 @@ final class AppState: ObservableObject {
                 }
             }
         }
+    }
+
+    func tapHaptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
+        guard hapticsEnabled else { return }
+        haptics.tap(style, intensity: hapticStrength)
+    }
+
+    func recenterGyro() {
+        gyro.recenter()
+        tapHaptic(.light)
+    }
+
+    func sendClipboard(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        session.sendClipboard(trimmed)
+        tapHaptic(.light)
+    }
+
+    func sendNdsTouch(_ payload: TouchEventPayload) {
+        guard screen == .remote else { return }
+        session.sendTouchEvent(payload)
+    }
+
+    func dismissPeerVersionNotice() {
+        peerVersionNotice = nil
+    }
+
+    private func evaluatePeerVersion(_ peerVersion: String) {
+        let local = appVersionString
+        let cmp = compareSemver(local, peerVersion)
+        guard cmp != 0 else {
+            peerVersionNotice = nil
+            return
+        }
+        peerVersionNotice = PeerVersionNotice(
+            localVersion: local,
+            peerVersion: peerVersion,
+            localIsOlder: cmp < 0
+        )
+    }
+
+    private func compareSemver(_ a: String, _ b: String) -> Int {
+        let pa = a.trimmingCharacters(in: CharacterSet(charactersIn: "vV ")).split(separator: ".").compactMap { Int($0) }
+        let pb = b.trimmingCharacters(in: CharacterSet(charactersIn: "vV ")).split(separator: ".").compactMap { Int($0) }
+        let n = max(pa.count, pb.count)
+        for i in 0..<n {
+            let va = i < pa.count ? pa[i] : 0
+            let vb = i < pb.count ? pb[i] : 0
+            if va != vb { return va < vb ? -1 : 1 }
+        }
+        return 0
+    }
+
+    func attemptAutoReconnectIfNeeded() {
+        guard autoReconnect,
+              !autoReconnectAttempted,
+              screen == .home,
+              !isConnecting,
+              let primary = trustedHosts.first else { return }
+        let matched = discovery.hosts.contains { host in
+            host.name.caseInsensitiveCompare(primary.name) == .orderedSame
+                || (!host.address.isEmpty && host.address == primary.lastAddress)
+        }
+        guard matched else { return }
+        autoReconnectAttempted = true
+        Task { await connect(record: primary) }
     }
 
     func pair(
@@ -320,30 +522,35 @@ final class AppState: ObservableObject {
     private func enterRemote(hostName: String) {
         connectedHostName = hostName
         rttMs = nil
+        hostAlive = true
         lastSentState = nil
         lastSentTime = 0
         screen = .remote
         discovery.stop()
         UIApplication.shared.isIdleTimerDisabled = keepScreenAwake
         updateGyroState()
+        updateFpsTracking()
         physical.start()
         sendVersionAndEntitlement()
         startHoldKeepalive()
-        haptics.tap(.medium)
+        tapHaptic(.medium)
     }
 
     private func exitRemote(errorMessage: String?) {
         holdKeepaliveTask?.cancel()
         holdKeepaliveTask = nil
+        macroEngine.stopSessionAssists()
         resetInputs()
         screen = .home
         rttMs = nil
+        hostAlive = true
         touchOverlayHidden = false
         if let errorMessage {
             self.errorMessage = errorMessage
         }
         UIApplication.shared.isIdleTimerDisabled = false
         updateGyroState()
+        updateFpsTracking()
         physical.stop()
         discovery.start()
     }
@@ -365,8 +572,19 @@ final class AppState: ObservableObject {
         }
     }
 
+    private func syncGyroConfig() {
+        gyro.sensitivity = gyroSensitivity
+        gyro.deadzoneRadPerSec = gyroDeadzone
+        gyro.smoothing = gyroSmoothing
+        gyro.invertX = gyroInvertX
+        gyro.invertY = gyroInvertY
+        gyro.target = gyroTarget
+        gyro.activation = gyroActivation
+    }
+
     private func updateGyroState() {
-        if screen == .remote && gyroEnabled {
+        syncGyroConfig()
+        if screen == .remote && gyroEnabled && isProUnlocked {
             gyro.start()
         } else {
             gyro.stop()
@@ -375,36 +593,81 @@ final class AppState: ObservableObject {
         }
     }
 
+    private func updateFpsTracking() {
+        if screen == .remote && showFpsBadge {
+            fpsTracker.start()
+        } else {
+            fpsTracker.stop()
+        }
+    }
+
     // MARK: - Touch input routing
 
     func setButton(_ mask: UInt32, pressed: Bool) {
+        if pressed && mask != 0 && mask == macroEngine.assistState.macroBindMask {
+            if macroEngine.assistState.isPlayingMacro {
+                macroEngine.stopPlayback()
+            } else {
+                macroEngine.playRecorded()
+            }
+            tapHaptic(.light)
+            return
+        }
         if pressed {
-            if (touchButtons & mask) == 0 && hapticsEnabled { haptics.tap(.light) }
+            if (touchButtons & mask) == 0 { tapHaptic(.light) }
             touchButtons |= mask
         } else {
             touchButtons &= ~mask
         }
+        macroEngine.recordInputSample(touchButtons | touchDpad)
         flushGamepadState()
     }
 
+    func toggleFastForward() {
+        macroEngine.toggleFastForward()
+        tapHaptic(.light)
+    }
+
+    func triggerGameShortcut(_ shortcut: GameShortcut) {
+        let steps = activeGameProfile.shortcuts[shortcut]
+            ?? GameProfileCatalog.allProfiles.first(where: { $0.id == "gen9_sv" })?.shortcuts[shortcut]
+            ?? []
+        guard !steps.isEmpty else { return }
+        macroEngine.playSteps(steps, loop: false)
+        tapHaptic(.light)
+    }
+
     func setDpad(dx: Double, dy: Double) {
-        let mask = ControllerLayoutEngine.resolveDpadMask(dx: dx, dy: dy, deadZone: 0.20)
+        let mask = ControllerLayoutEngine.resolveDpadMask(dx: dx, dy: dy, deadZone: max(0.10, deadZone))
         if mask != touchDpad {
-            if mask != 0 && hapticsEnabled { haptics.tap(.soft) }
+            if mask != 0 { tapHaptic(.soft) }
             touchDpad = mask
+            macroEngine.recordInputSample(touchButtons | touchDpad)
             flushGamepadState()
         }
     }
 
     func setLeftStick(x: Double, y: Double) {
-        touchLX = ControllerLayoutEngine.applyDeadZone(x, deadZone: deadZone)
-        touchLY = ControllerLayoutEngine.applyDeadZone(y, deadZone: deadZone)
+        let (sx, sy) = ControllerLayoutEngine.applyRadialDeadZone(
+            x: x,
+            y: y,
+            deadZone: deadZone,
+            sensitivity: stickSensitivity
+        )
+        touchLX = sx
+        touchLY = sy
         flushGamepadState()
     }
 
     func setRightStick(x: Double, y: Double) {
-        touchRX = ControllerLayoutEngine.applyDeadZone(x, deadZone: deadZone)
-        touchRY = ControllerLayoutEngine.applyDeadZone(y, deadZone: deadZone)
+        let (sx, sy) = ControllerLayoutEngine.applyRadialDeadZone(
+            x: x,
+            y: y,
+            deadZone: deadZone,
+            sensitivity: stickSensitivity
+        )
+        touchRX = sx
+        touchRY = sy
         flushGamepadState()
     }
 
@@ -436,7 +699,9 @@ final class AppState: ObservableObject {
     }
 
     private func flushGamepadState(force: Bool = false) {
-        let buttons = touchButtons | touchDpad | physicalState.buttons
+        let liveMask = touchButtons | touchDpad
+        let composedTouch = macroEngine.composeEffectiveMask(liveMask)
+        let buttons = composedTouch | physicalState.buttons
         let lx = abs(touchLX) > 0.01 ? touchLX : Double(physicalState.leftStickX) / 32767.0
         let ly = abs(touchLY) > 0.01 ? touchLY : Double(physicalState.leftStickY) / 32767.0
         let rxBase = abs(touchRX) > 0.01 ? touchRX : Double(physicalState.rightStickX) / 32767.0
@@ -445,6 +710,7 @@ final class AppState: ObservableObject {
         let ry = max(-1.0, min(1.0, ryBase + gyroRY))
         let lt: UInt8 = (buttons & ButtonMask.zl) != 0 ? 255 : physicalState.leftTrigger
         let rt: UInt8 = (buttons & ButtonMask.zr) != 0 ? 255 : physicalState.rightTrigger
+        let special: UInt16 = macroEngine.assistState.fastForward ? 1 : 0
 
         let state = GamepadState(
             buttons: buttons,
@@ -453,7 +719,8 @@ final class AppState: ObservableObject {
             rightStickX: ControllerLayoutEngine.toAxisInt16(rx),
             rightStickY: ControllerLayoutEngine.toAxisInt16(ry),
             leftTrigger: lt,
-            rightTrigger: rt
+            rightTrigger: rt,
+            specialFlags: special
         )
         let now = CFAbsoluteTimeGetCurrent()
         if !force, let prev = lastSentState, prev == state {
@@ -471,6 +738,7 @@ final class AppState: ObservableObject {
             && state.leftStickX == 0 && state.leftStickY == 0
             && state.rightStickX == 0 && state.rightStickY == 0
             && state.leftTrigger == 0 && state.rightTrigger == 0
+            && state.specialFlags == 0
     }
 
     // MARK: - Pinned HTTPS License & Lease Enforcement
@@ -572,7 +840,8 @@ final class AppState: ObservableObject {
             }
             startLicenseHeartbeatIfNeeded()
             sendVersionAndEntitlement()
-            haptics.tap(.medium)
+            updateGyroState()
+            tapHaptic(.medium)
             return nil
         case let .invalid(reason):
             return reason
@@ -591,14 +860,13 @@ final class AppState: ObservableObject {
         if selectedTheme.isAccent {
             selectedTheme = .emerald
         }
+        updateGyroState()
         sendVersionAndEntitlement()
         if let storedKey, !pinnedLicenseServerUrl.isEmpty {
             Task { _ = await self.postLicenseServer(path: "/api/v1/deactivate", key: storedKey) }
         }
     }
 
-    /// Stages incoming `gpp://activate?key=...` links in the Settings activation sheet
-    /// so the user explicitly confirms before sending the key over the network.
     func handleIncomingURL(_ url: URL) {
         let raw = url.absoluteString
         guard raw.lowercased().hasPrefix("gpp://") else { return }
@@ -649,7 +917,6 @@ final class AppState: ObservableObject {
         }
 
         guard let resp = await postLicenseServer(path: "/api/v1/heartbeat", key: key) else {
-            // Offline: prune immediately if stored lease has expired.
             _ = currentValidLease()
             if screen == .remote && licenseLease == nil {
                 session.sendEntitlement(nil)
@@ -715,7 +982,7 @@ final class AppState: ObservableObject {
         return try? JSONDecoder().decode(LicenseServerResponse.self, from: data)
     }
 
-    // MARK: - Layout persistence
+    // MARK: - Layout & Preset Persistence
 
     private var layoutStorageKey: String {
         if isPad {
@@ -758,6 +1025,106 @@ final class AppState: ObservableObject {
             isPad: isPad,
             isPortrait: layoutIsPortrait
         )
+    }
+
+    func selectGame(_ title: String) {
+        let detected = GameProfileCatalog.allProfiles.first {
+            $0.title.caseInsensitiveCompare(title) == .orderedSame || $0.id == title
+        } ?? GameProfileCatalog.detectForGameTitle(title)
+        if let detected {
+            activeGameProfile = detected
+            if let bound = PresetCodec.findBoundPreset(presets: savedPresets, selectedTitle: title, detected: detected) {
+                applyPreset(bound.name)
+            } else if consoleLayout != detected.consoleType {
+                consoleLayout = detected.consoleType
+            }
+        }
+    }
+
+    func savePreset(name rawName: String, gameTitle rawGame: String) {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = trimmed.isEmpty ? "\(consoleLayout.rawValue) Preset \(savedPresets.count + 1)" : String(trimmed.prefix(40))
+        let game = rawGame.trimmingCharacters(in: .whitespacesAndNewlines)
+        let preset = LayoutPreset(
+            name: finalName,
+            consoleType: consoleLayout,
+            leftHanded: leftHanded,
+            mirrored: false,
+            deadZone: deadZone,
+            stickSensitivity: stickSensitivity,
+            remoteTheme: selectedTheme,
+            placements: placements,
+            gameTitle: game.isEmpty ? nil : String(game.prefix(64)),
+            macroSteps: macroEngine.recordedSteps
+        )
+        savedPresets.removeAll { $0.name.caseInsensitiveCompare(finalName) == .orderedSame }
+        savedPresets.insert(preset, at: 0)
+        persistPresets()
+        presetMessage = "Saved preset \"\(finalName)\"."
+        tapHaptic(.light)
+    }
+
+    func applyPreset(_ name: String) {
+        guard let preset = savedPresets.first(where: { $0.name == name }) else { return }
+        consoleLayout = preset.consoleType
+        leftHanded = preset.leftHanded
+        deadZone = preset.deadZone
+        stickSensitivity = preset.stickSensitivity
+        if !preset.remoteTheme.isAccent || hasAccentThemes {
+            selectedTheme = preset.remoteTheme
+        }
+        let defaults = ControllerLayoutEngine.defaultPlacements(
+            for: preset.consoleType,
+            isPad: isPad,
+            isPortrait: layoutIsPortrait
+        )
+        placements = ControllerLayoutEngine.mergePlacements(defaults: defaults, saved: preset.placements)
+        savePlacements()
+        if !preset.macroSteps.isEmpty {
+            macroEngine.loadRecordedSteps(preset.macroSteps)
+        }
+        presetMessage = "Applied preset \"\(preset.name)\"."
+        tapHaptic(.light)
+    }
+
+    func deletePreset(_ name: String) {
+        savedPresets.removeAll { $0.name == name }
+        persistPresets()
+        presetMessage = "Deleted preset \"\(name)\"."
+    }
+
+    func exportPresetData(_ name: String) -> Data? {
+        guard let preset = savedPresets.first(where: { $0.name == name }) else { return nil }
+        return try? PresetCodec.encode(preset)
+    }
+
+    func importPresetData(_ data: Data) {
+        do {
+            let preset = try PresetCodec.decode(data)
+            savedPresets.removeAll { $0.name.caseInsensitiveCompare(preset.name) == .orderedSame }
+            savedPresets.insert(preset, at: 0)
+            persistPresets()
+            applyPreset(preset.name)
+            presetMessage = "Imported preset \"\(preset.name)\"."
+        } catch {
+            presetMessage = error.localizedDescription
+        }
+    }
+
+    func clearPresetMessage() {
+        presetMessage = nil
+    }
+
+    private func persistPresets() {
+        if let data = try? JSONEncoder().encode(savedPresets) {
+            UserDefaults.standard.set(data, forKey: presetsStorageKey)
+        }
+    }
+
+    private func loadPresets() {
+        guard let data = UserDefaults.standard.data(forKey: presetsStorageKey),
+              let decoded = try? JSONDecoder().decode([LayoutPreset].self, from: data) else { return }
+        savedPresets = decoded
     }
 }
 #endif

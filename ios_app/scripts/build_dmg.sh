@@ -67,10 +67,18 @@ fi
 
 BUILD_SHA="${GAMEPAD_BUILD_SHA:-${GITHUB_SHA:-$(git -C "$IOS_APP_DIR" rev-parse --short HEAD 2>/dev/null || echo dev)}}"
 BUILD_SHA="${BUILD_SHA:0:7}"
-APP_VERSION="${GAMEPAD_VERSION_NAME:-0.91}"
+APP_VERSION="${GAMEPAD_VERSION_NAME:-0.97.4}"
 APP_VERSION="${APP_VERSION#v}"
-BUILD_NUMBER="${GAMEPAD_BUILD_NUMBER:-$(echo "$APP_VERSION" | awk -F. '{printf "%d", ($1*100)+$2}')}"
-[[ "$BUILD_NUMBER" -gt 0 ]] 2>/dev/null || BUILD_NUMBER="91"
+BUILD_NUMBER="${GAMEPAD_BUILD_NUMBER:-$(echo "$APP_VERSION" | awk -F. '{printf "%d", ($1*10000)+($2*100)+$3}')}"
+[[ "$BUILD_NUMBER" -gt 0 ]] 2>/dev/null || BUILD_NUMBER="9704"
+if [[ -z "${GAMEPAD_LICENSE_URL:-}" ]]; then
+  for _envf in "$IOS_APP_DIR/../.env.local" "$IOS_APP_DIR/../.env" "$IOS_APP_DIR/.env.local" "$IOS_APP_DIR/.env"; do
+    if [[ -f "$_envf" ]]; then
+      _val="$(grep -E '^[[:space:]]*(export[[:space:]]+)?GAMEPAD_LICENSE_URL=' "$_envf" | tail -n 1 | sed -E 's/^[[:space:]]*(export[[:space:]]+)?GAMEPAD_LICENSE_URL=//; s/^[[:space:]]*["'\'']?//; s/["'\'']?[[:space:]]*$//')"
+      if [[ -n "$_val" ]]; then GAMEPAD_LICENSE_URL="$_val"; break; fi
+    fi
+  done
+fi
 LICENSE_URL="${GAMEPAD_LICENSE_URL:-}"
 
 cat > "$CONTENTS_DIR/Info.plist" <<PLIST

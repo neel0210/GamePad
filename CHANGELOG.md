@@ -16,7 +16,7 @@ once it reaches 1.0.
 
 All components share one version number:
 
-- **Android app, Apple app (`ios_app/`), and Rust host (`host-rs/`):** `0.91`
+- **Android app, Apple app (`ios_app/`), and Rust host (`host-rs/`):** `0.97.4`
 - **Protocol:** see [`protocol/PROTOCOL.md`](protocol/PROTOCOL.md) for wire compatibility.
 
 ## Earlier history
