@@ -104,7 +104,7 @@ final class GamePadCoreTests: XCTestCase {
 
     func testErgonomicPlacementsForPhoneAndPad() {
         for layout in ConsoleLayoutType.allCases {
-            for (isPad, isPortrait) in [(false, false), (true, false), (true, true)] {
+            for (isPad, isPortrait) in [(false, false), (false, true), (true, false), (true, true)] {
                 let placements = ControllerLayoutEngine.defaultPlacements(
                     for: layout,
                     isPad: isPad,
@@ -116,6 +116,92 @@ final class GamePadCoreTests: XCTestCase {
                 for p in placements {
                     XCTAssertTrue((0.05...0.95).contains(p.xNorm), "xNorm out of bounds for \(p.id)")
                     XCTAssertTrue((0.15...0.95).contains(p.yNorm), "yNorm out of bounds for \(p.id)")
+                }
+
+                // Verify mirror symmetry for paired controls
+                let byId = Dictionary(uniqueKeysWithValues: placements.map { ($0.id, $0) })
+                for (left, right) in [(ControlElementId.l, ControlElementId.r), (.zl, .zr), (.l3, .r3), (.select, .start), (.saveState, .loadState)] {
+                    if let l = byId[left], let r = byId[right] {
+                        XCTAssertEqual(l.xNorm + r.xNorm, 1.0, accuracy: 0.002, "Asymmetric xNorm for \(left)/\(right) in \(layout) pad=\(isPad) port=\(isPortrait)")
+                        XCTAssertEqual(l.yNorm, r.yNorm, accuracy: 0.002, "Asymmetric yNorm for \(left)/\(right) in \(layout) pad=\(isPad) port=\(isPortrait)")
+                    }
+                }
+            }
+        }
+    }
+
+    func testNoOverlapAcrossViewportSizes() {
+        func controlSize(_ id: ControlElementId, scale s: Double) -> (w: Double, h: Double) {
+            switch id {
+            case .dpad: return (114 * s, 114 * s)
+            case .leftStick, .rightStick: return (86 * s, 86 * s)
+            case .ndsTouch: return (196 * s, 142 * s)
+            case .home, .l3, .r3, .fastForward, .saveState, .loadState: return (46 * s, 46 * s)
+            case .start, .select: let b = 56 * s; return (b * 1.56, max(26, b * 0.62))
+            case .l, .r, .zl, .zr: let b = 56 * s; return (b * 1.40, max(26, b * 0.62))
+            default: return (56 * s, 56 * s)
+            }
+        }
+        func isCircle(_ id: ControlElementId) -> Bool {
+            switch id {
+            case .start, .select, .l, .r, .zl, .zr, .ndsTouch: return false
+            default: return true
+            }
+        }
+        func viewportScale(w: Double, h: Double, isPad: Bool) -> Double {
+            let shortSide = min(w, h)
+            let wf = w / 720.0
+            let hf = shortSide / 390.0
+            if isPad {
+                let raw = min(wf, hf)
+                return min(1.24, max(0.78, 0.92 + (raw - 0.85) * 0.36))
+            }
+            return min(1.06, max(0.78, min(wf * 1.05, hf)))
+        }
+        func edgeGap(
+            _ a: (id: ControlElementId, cx: Double, cy: Double, hw: Double, hh: Double),
+            _ b: (id: ControlElementId, cx: Double, cy: Double, hw: Double, hh: Double)
+        ) -> Double {
+            let ac = isCircle(a.id), bc = isCircle(b.id)
+            if ac && bc { return hypot(a.cx - b.cx, a.cy - b.cy) - (a.hw + b.hw) }
+            if ac && !bc {
+                let dx = max(0.0, abs(a.cx - b.cx) - b.hw)
+                let dy = max(0.0, abs(a.cy - b.cy) - b.hh)
+                return hypot(dx, dy) - a.hw
+            }
+            if !ac && bc { return edgeGap(b, a) }
+            return max(abs(a.cx - b.cx) - (a.hw + b.hw), abs(a.cy - b.cy) - (a.hh + b.hh))
+        }
+
+        let cases: [(isPad: Bool, isPort: Bool, w: Double, h: Double)] = [
+            (false, false, 667, 375), (false, false, 724, 354), (false, false, 750, 369),
+            (false, false, 814, 409), (false, false, 832, 419),
+            (false, true, 375, 667), (false, true, 390, 790), (false, true, 430, 860),
+            (true, false, 1024, 744), (true, false, 1180, 800), (true, false, 1366, 1004),
+            (true, true, 744, 1000), (true, true, 820, 1160), (true, true, 1024, 1346),
+        ]
+        for layout in ConsoleLayoutType.allCases {
+            for c in cases {
+                let vs = viewportScale(w: c.w, h: c.h, isPad: c.isPad)
+                let edgePad = c.isPad ? 12.0 : 8.0
+                let topClear = c.isPad ? 56.0 : 48.0
+                let placements = ControllerLayoutEngine.defaultPlacements(for: layout, isPad: c.isPad, isPortrait: c.isPort)
+                let rects = placements.map { p -> (id: ControlElementId, cx: Double, cy: Double, hw: Double, hh: Double) in
+                    let dim = controlSize(p.id, scale: p.scale * vs)
+                    let hw = dim.w / 2, hh = dim.h / 2
+                    let minX = min(c.w / 2, hw + edgePad), maxX = max(minX, c.w - hw - edgePad)
+                    let minY = min(c.h / 2, topClear + hh), maxY = max(minY, c.h - hh - edgePad)
+                    let rx = p.xNorm * c.w, ry = p.yNorm * c.h
+                    let cx = min(maxX, max(minX, rx)), cy = min(maxY, max(minY, ry))
+                    XCTAssertEqual(cx, rx, accuracy: 0.5, "Clamped X \(p.id) on \(c.w)x\(c.h) \(layout)")
+                    XCTAssertEqual(cy, ry, accuracy: 0.5, "Clamped Y \(p.id) on \(c.w)x\(c.h) \(layout)")
+                    return (p.id, cx, cy, hw, hh)
+                }
+                for i in 0..<rects.count {
+                    for j in (i + 1)..<rects.count {
+                        let gap = edgeGap(rects[i], rects[j])
+                        XCTAssertGreaterThanOrEqual(gap, 10.0, "Tight/overlap (\(rects[i].id),\(rects[j].id))=\(gap)pt on \(c.w)x\(c.h) \(layout)")
+                    }
                 }
             }
         }

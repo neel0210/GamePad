@@ -143,50 +143,97 @@ public enum ControllerLayoutEngine {
                 ? padPortraitPlacements(for: type)
                 : padLandscapePlacements(for: type)
         }
-        return phoneLandscapePlacements(for: type)
+        return isPortrait
+            ? phonePortraitPlacements(for: type)
+            : phoneLandscapePlacements(for: type)
     }
 
-    /// Exact Android landscape placements (`GamepadModels.kt`).
+    /// Ergonomic symmetric phone portrait placements with true circular ABXY diamond.
+    private static func phonePortraitPlacements(for type: ConsoleLayoutType) -> [ControlPlacement] {
+        let isDual = (type == .switch || type == .playstation || type == .pcXbox)
+
+        var base: [ControlPlacement] = [
+            ControlPlacement(id: .a, xNorm: 0.89, yNorm: 0.54, scale: 0.90),
+            ControlPlacement(id: .b, xNorm: 0.77, yNorm: 0.60, scale: 0.90),
+            ControlPlacement(id: .select, xNorm: 0.28, yNorm: 0.91, scale: 0.82),
+            ControlPlacement(id: .start, xNorm: 0.72, yNorm: 0.91, scale: 0.82),
+            ControlPlacement(id: .saveState, xNorm: 0.30, yNorm: 0.15, scale: 0.76),
+            ControlPlacement(id: .fastForward, xNorm: 0.50, yNorm: 0.15, scale: 0.76),
+            ControlPlacement(id: .loadState, xNorm: 0.70, yNorm: 0.15, scale: 0.76),
+        ]
+
+        if type == .gba || type == .nds || isDual {
+            base.append(ControlPlacement(id: .l, xNorm: 0.13, yNorm: 0.23, scale: 0.88))
+            base.append(ControlPlacement(id: .r, xNorm: 0.87, yNorm: 0.23, scale: 0.88))
+        }
+        if type == .nds || isDual {
+            base.append(ControlPlacement(id: .x, xNorm: 0.77, yNorm: 0.48, scale: 0.90))
+            base.append(ControlPlacement(id: .y, xNorm: 0.65, yNorm: 0.54, scale: 0.90))
+        }
+        if type == .nds {
+            base.append(ControlPlacement(id: .ndsTouch, xNorm: 0.50, yNorm: 0.35, scale: 0.80, opacity: 0.35))
+        }
+        if isDual {
+            if type == .playstation {
+                base.append(ControlPlacement(id: .dpad, xNorm: 0.17, yNorm: 0.52, scale: 0.84))
+                base.append(ControlPlacement(id: .leftStick, xNorm: 0.26, yNorm: 0.76, scale: 0.88))
+            } else {
+                base.append(ControlPlacement(id: .leftStick, xNorm: 0.17, yNorm: 0.52, scale: 0.90))
+                base.append(ControlPlacement(id: .dpad, xNorm: 0.26, yNorm: 0.76, scale: 0.82))
+            }
+            base.append(ControlPlacement(id: .rightStick, xNorm: 0.74, yNorm: 0.76, scale: 0.88))
+            base.append(ControlPlacement(id: .zl, xNorm: 0.34, yNorm: 0.23, scale: 0.84))
+            base.append(ControlPlacement(id: .zr, xNorm: 0.66, yNorm: 0.23, scale: 0.84))
+            base.append(ControlPlacement(id: .home, xNorm: 0.50, yNorm: 0.91, scale: 0.76))
+            base.append(ControlPlacement(id: .l3, xNorm: 0.42, yNorm: 0.66, scale: 0.74))
+            base.append(ControlPlacement(id: .r3, xNorm: 0.58, yNorm: 0.66, scale: 0.74))
+        } else {
+            base.append(ControlPlacement(id: .dpad, xNorm: 0.21, yNorm: 0.60, scale: 0.88))
+        }
+        return base
+    }
+
+    /// Ergonomic symmetric phone landscape placements (zero overlap across SE → Pro Max safe areas).
     private static func phoneLandscapePlacements(for type: ConsoleLayoutType) -> [ControlPlacement] {
         let isDual = (type == .switch || type == .playstation || type == .pcXbox)
 
         var base: [ControlPlacement] = [
-            ControlPlacement(id: .a, xNorm: 0.93, yNorm: 0.53, scale: 0.94),
-            ControlPlacement(id: .b, xNorm: 0.84, yNorm: 0.66, scale: 0.94),
-            ControlPlacement(id: .select, xNorm: 0.37, yNorm: 0.89, scale: 0.84),
-            ControlPlacement(id: .start, xNorm: 0.63, yNorm: 0.89, scale: 0.84),
-            ControlPlacement(id: .saveState, xNorm: 0.40, yNorm: 0.22, scale: 0.76),
-            ControlPlacement(id: .fastForward, xNorm: 0.50, yNorm: 0.22, scale: 0.76),
-            ControlPlacement(id: .loadState, xNorm: 0.60, yNorm: 0.22, scale: 0.76),
+            ControlPlacement(id: .a, xNorm: 0.92, yNorm: 0.50, scale: 0.94),
+            ControlPlacement(id: .b, xNorm: 0.85, yNorm: 0.638, scale: 0.94),
+            ControlPlacement(id: .select, xNorm: 0.405, yNorm: 0.89, scale: 0.82),
+            ControlPlacement(id: .start, xNorm: 0.595, yNorm: 0.89, scale: 0.82),
+            ControlPlacement(id: .saveState, xNorm: 0.39, yNorm: 0.21, scale: 0.76),
+            ControlPlacement(id: .fastForward, xNorm: 0.50, yNorm: 0.21, scale: 0.76),
+            ControlPlacement(id: .loadState, xNorm: 0.61, yNorm: 0.21, scale: 0.76),
         ]
 
         if type == .gba || type == .nds || isDual {
-            base.append(ControlPlacement(id: .l, xNorm: 0.08, yNorm: 0.23, scale: 0.88))
-            base.append(ControlPlacement(id: .r, xNorm: 0.92, yNorm: 0.23, scale: 0.88))
+            base.append(ControlPlacement(id: .l, xNorm: 0.09, yNorm: 0.21, scale: 0.88))
+            base.append(ControlPlacement(id: .r, xNorm: 0.91, yNorm: 0.21, scale: 0.88))
         }
         if type == .nds || isDual {
-            base.append(ControlPlacement(id: .x, xNorm: 0.84, yNorm: 0.40, scale: 0.94))
-            base.append(ControlPlacement(id: .y, xNorm: 0.75, yNorm: 0.53, scale: 0.94))
+            base.append(ControlPlacement(id: .x, xNorm: 0.85, yNorm: 0.362, scale: 0.94))
+            base.append(ControlPlacement(id: .y, xNorm: 0.78, yNorm: 0.50, scale: 0.94))
         }
         if type == .nds {
-            base.append(ControlPlacement(id: .ndsTouch, xNorm: 0.50, yNorm: 0.56, scale: 0.84, opacity: 0.35))
+            base.append(ControlPlacement(id: .ndsTouch, xNorm: 0.50, yNorm: 0.57, scale: 0.84, opacity: 0.35))
         }
         if isDual {
             if type == .playstation {
-                base.append(ControlPlacement(id: .dpad, xNorm: 0.12, yNorm: 0.48, scale: 0.92))
-                base.append(ControlPlacement(id: .leftStick, xNorm: 0.26, yNorm: 0.73, scale: 0.92))
+                base.append(ControlPlacement(id: .dpad, xNorm: 0.13, yNorm: 0.48, scale: 0.92))
+                base.append(ControlPlacement(id: .leftStick, xNorm: 0.25, yNorm: 0.74, scale: 0.92))
             } else {
-                base.append(ControlPlacement(id: .leftStick, xNorm: 0.12, yNorm: 0.48, scale: 0.96))
-                base.append(ControlPlacement(id: .dpad, xNorm: 0.25, yNorm: 0.73, scale: 0.86))
+                base.append(ControlPlacement(id: .leftStick, xNorm: 0.13, yNorm: 0.48, scale: 0.96))
+                base.append(ControlPlacement(id: .dpad, xNorm: 0.25, yNorm: 0.74, scale: 0.86))
             }
-            base.append(ControlPlacement(id: .rightStick, xNorm: 0.72, yNorm: 0.76, scale: 0.90))
-            base.append(ControlPlacement(id: .zl, xNorm: 0.21, yNorm: 0.23, scale: 0.84))
-            base.append(ControlPlacement(id: .zr, xNorm: 0.79, yNorm: 0.23, scale: 0.84))
+            base.append(ControlPlacement(id: .rightStick, xNorm: 0.75, yNorm: 0.74, scale: 0.90))
+            base.append(ControlPlacement(id: .zl, xNorm: 0.21, yNorm: 0.21, scale: 0.84))
+            base.append(ControlPlacement(id: .zr, xNorm: 0.79, yNorm: 0.21, scale: 0.84))
             base.append(ControlPlacement(id: .home, xNorm: 0.50, yNorm: 0.89, scale: 0.76))
-            base.append(ControlPlacement(id: .l3, xNorm: 0.40, yNorm: 0.63, scale: 0.74))
-            base.append(ControlPlacement(id: .r3, xNorm: 0.57, yNorm: 0.63, scale: 0.74))
+            base.append(ControlPlacement(id: .l3, xNorm: 0.42, yNorm: 0.62, scale: 0.74))
+            base.append(ControlPlacement(id: .r3, xNorm: 0.58, yNorm: 0.62, scale: 0.74))
         } else {
-            base.append(ControlPlacement(id: .dpad, xNorm: 0.14, yNorm: 0.62, scale: 0.96))
+            base.append(ControlPlacement(id: .dpad, xNorm: 0.15, yNorm: 0.58, scale: 0.96))
         }
         return base
     }
@@ -195,42 +242,42 @@ public enum ControllerLayoutEngine {
         let isDual = (type == .switch || type == .playstation || type == .pcXbox)
 
         var base: [ControlPlacement] = [
-            ControlPlacement(id: .a, xNorm: 0.92, yNorm: 0.62, scale: 1.0),
-            ControlPlacement(id: .b, xNorm: 0.86, yNorm: 0.71, scale: 1.0),
+            ControlPlacement(id: .a, xNorm: 0.925, yNorm: 0.58, scale: 1.0),
+            ControlPlacement(id: .b, xNorm: 0.855, yNorm: 0.675, scale: 1.0),
             ControlPlacement(id: .select, xNorm: 0.41, yNorm: 0.90, scale: 0.86),
             ControlPlacement(id: .start, xNorm: 0.59, yNorm: 0.90, scale: 0.86),
-            ControlPlacement(id: .saveState, xNorm: 0.42, yNorm: 0.19, scale: 0.80),
+            ControlPlacement(id: .saveState, xNorm: 0.41, yNorm: 0.19, scale: 0.80),
             ControlPlacement(id: .fastForward, xNorm: 0.50, yNorm: 0.19, scale: 0.80),
-            ControlPlacement(id: .loadState, xNorm: 0.58, yNorm: 0.19, scale: 0.80),
+            ControlPlacement(id: .loadState, xNorm: 0.59, yNorm: 0.19, scale: 0.80),
         ]
 
         if type == .gba || type == .nds || isDual {
-            base.append(ControlPlacement(id: .l, xNorm: 0.09, yNorm: 0.34, scale: 0.96))
-            base.append(ControlPlacement(id: .r, xNorm: 0.91, yNorm: 0.34, scale: 0.96))
+            base.append(ControlPlacement(id: .l, xNorm: 0.09, yNorm: 0.32, scale: 0.96))
+            base.append(ControlPlacement(id: .r, xNorm: 0.91, yNorm: 0.32, scale: 0.96))
         }
         if type == .nds || isDual {
-            base.append(ControlPlacement(id: .x, xNorm: 0.86, yNorm: 0.53, scale: 1.0))
-            base.append(ControlPlacement(id: .y, xNorm: 0.80, yNorm: 0.62, scale: 1.0))
+            base.append(ControlPlacement(id: .x, xNorm: 0.855, yNorm: 0.485, scale: 1.0))
+            base.append(ControlPlacement(id: .y, xNorm: 0.785, yNorm: 0.58, scale: 1.0))
         }
         if type == .nds {
             base.append(ControlPlacement(id: .ndsTouch, xNorm: 0.50, yNorm: 0.56, scale: 0.92, opacity: 0.35))
         }
         if isDual {
             if type == .playstation {
-                base.append(ControlPlacement(id: .dpad, xNorm: 0.12, yNorm: 0.57, scale: 0.98))
-                base.append(ControlPlacement(id: .leftStick, xNorm: 0.23, yNorm: 0.78, scale: 0.98))
+                base.append(ControlPlacement(id: .dpad, xNorm: 0.13, yNorm: 0.57, scale: 0.98))
+                base.append(ControlPlacement(id: .leftStick, xNorm: 0.25, yNorm: 0.79, scale: 0.98))
             } else {
-                base.append(ControlPlacement(id: .leftStick, xNorm: 0.12, yNorm: 0.57, scale: 1.0))
-                base.append(ControlPlacement(id: .dpad, xNorm: 0.23, yNorm: 0.78, scale: 0.94))
+                base.append(ControlPlacement(id: .leftStick, xNorm: 0.13, yNorm: 0.57, scale: 1.0))
+                base.append(ControlPlacement(id: .dpad, xNorm: 0.25, yNorm: 0.79, scale: 0.94))
             }
-            base.append(ControlPlacement(id: .rightStick, xNorm: 0.74, yNorm: 0.80, scale: 0.98))
-            base.append(ControlPlacement(id: .zl, xNorm: 0.19, yNorm: 0.34, scale: 0.92))
-            base.append(ControlPlacement(id: .zr, xNorm: 0.81, yNorm: 0.34, scale: 0.92))
+            base.append(ControlPlacement(id: .rightStick, xNorm: 0.75, yNorm: 0.79, scale: 0.98))
+            base.append(ControlPlacement(id: .zl, xNorm: 0.19, yNorm: 0.32, scale: 0.92))
+            base.append(ControlPlacement(id: .zr, xNorm: 0.81, yNorm: 0.32, scale: 0.92))
             base.append(ControlPlacement(id: .home, xNorm: 0.50, yNorm: 0.90, scale: 0.82))
-            base.append(ControlPlacement(id: .l3, xNorm: 0.43, yNorm: 0.76, scale: 0.78))
-            base.append(ControlPlacement(id: .r3, xNorm: 0.57, yNorm: 0.76, scale: 0.78))
+            base.append(ControlPlacement(id: .l3, xNorm: 0.43, yNorm: 0.74, scale: 0.78))
+            base.append(ControlPlacement(id: .r3, xNorm: 0.57, yNorm: 0.74, scale: 0.78))
         } else {
-            base.append(ControlPlacement(id: .dpad, xNorm: 0.14, yNorm: 0.66, scale: 1.04))
+            base.append(ControlPlacement(id: .dpad, xNorm: 0.14, yNorm: 0.64, scale: 1.04))
         }
         return base
     }
@@ -239,8 +286,8 @@ public enum ControllerLayoutEngine {
         let isDual = (type == .switch || type == .playstation || type == .pcXbox)
 
         var base: [ControlPlacement] = [
-            ControlPlacement(id: .a, xNorm: 0.90, yNorm: 0.72, scale: 0.96),
-            ControlPlacement(id: .b, xNorm: 0.82, yNorm: 0.78, scale: 0.96),
+            ControlPlacement(id: .a, xNorm: 0.91, yNorm: 0.70, scale: 0.96),
+            ControlPlacement(id: .b, xNorm: 0.82, yNorm: 0.765, scale: 0.96),
             ControlPlacement(id: .select, xNorm: 0.38, yNorm: 0.92, scale: 0.82),
             ControlPlacement(id: .start, xNorm: 0.62, yNorm: 0.92, scale: 0.82),
             ControlPlacement(id: .saveState, xNorm: 0.36, yNorm: 0.48, scale: 0.76),
@@ -253,8 +300,8 @@ public enum ControllerLayoutEngine {
             base.append(ControlPlacement(id: .r, xNorm: 0.89, yNorm: 0.55, scale: 0.92))
         }
         if type == .nds || isDual {
-            base.append(ControlPlacement(id: .x, xNorm: 0.82, yNorm: 0.66, scale: 0.96))
-            base.append(ControlPlacement(id: .y, xNorm: 0.74, yNorm: 0.72, scale: 0.96))
+            base.append(ControlPlacement(id: .x, xNorm: 0.82, yNorm: 0.635, scale: 0.96))
+            base.append(ControlPlacement(id: .y, xNorm: 0.73, yNorm: 0.70, scale: 0.96))
         }
         if type == .nds {
             base.append(ControlPlacement(id: .ndsTouch, xNorm: 0.50, yNorm: 0.34, scale: 0.84, opacity: 0.35))
@@ -267,14 +314,14 @@ public enum ControllerLayoutEngine {
                 base.append(ControlPlacement(id: .leftStick, xNorm: 0.15, yNorm: 0.69, scale: 0.96))
                 base.append(ControlPlacement(id: .dpad, xNorm: 0.28, yNorm: 0.83, scale: 0.90))
             }
-            base.append(ControlPlacement(id: .rightStick, xNorm: 0.71, yNorm: 0.84, scale: 0.94))
+            base.append(ControlPlacement(id: .rightStick, xNorm: 0.72, yNorm: 0.83, scale: 0.94))
             base.append(ControlPlacement(id: .zl, xNorm: 0.24, yNorm: 0.55, scale: 0.88))
             base.append(ControlPlacement(id: .zr, xNorm: 0.76, yNorm: 0.55, scale: 0.88))
             base.append(ControlPlacement(id: .home, xNorm: 0.50, yNorm: 0.92, scale: 0.78))
-            base.append(ControlPlacement(id: .l3, xNorm: 0.42, yNorm: 0.83, scale: 0.74))
-            base.append(ControlPlacement(id: .r3, xNorm: 0.58, yNorm: 0.83, scale: 0.74))
+            base.append(ControlPlacement(id: .l3, xNorm: 0.42, yNorm: 0.81, scale: 0.74))
+            base.append(ControlPlacement(id: .r3, xNorm: 0.58, yNorm: 0.81, scale: 0.74))
         } else {
-            base.append(ControlPlacement(id: .dpad, xNorm: 0.16, yNorm: 0.74, scale: 1.0))
+            base.append(ControlPlacement(id: .dpad, xNorm: 0.16, yNorm: 0.72, scale: 1.0))
         }
         return base
     }

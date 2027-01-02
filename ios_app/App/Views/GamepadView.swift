@@ -17,9 +17,6 @@ struct GamepadView: View {
     @State private var showAssistBar = false
     @State private var showActivation = false
     @State private var dragOrigins: [ControlElementId: CGPoint] = [:]
-    @State private var rotateHintDismissed = false
-    @State private var lastTouchAt = Date()
-    @State private var isIdleDimmed = false
 
     private var pal: ThemePaletteHex { appState.palette }
     private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
@@ -40,6 +37,7 @@ struct GamepadView: View {
                 ControllerThemeBackdrop(theme: appState.effectiveTheme, palette: pal)
                     .equatable()
                     .ignoresSafeArea()
+                    .allowsHitTesting(false)
 
                 if editMode {
                     EditGridOverlay()
@@ -64,7 +62,7 @@ struct GamepadView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .top, spacing: compactHud ? 6 : 10) {
                         if editMode {
-                            editActionsBar
+                            editActionsBar(compact: compactHud)
                         } else if showAssistBar {
                             GameAssistBar(macroEngine: appState.macroEngine)
                         }
@@ -82,16 +80,20 @@ struct GamepadView: View {
                 }
                 .padding(.horizontal, isPad ? 16 : 12)
                 .padding(.top, isPad ? 10 : 8)
-
-                if isPhone && isPortrait && !rotateHintDismissed && !editMode && !hideTouch {
-                    rotateHint
-                        .transition(.opacity)
-                }
             }
+            .frame(width: size.width, height: size.height)
             .animation(.easeInOut(duration: 0.2), value: hideTouch)
             .onAppear {
+                if isPhone {
+                    GamePadAppDelegate.setOrientation(.landscape, preferred: .landscapeRight)
+                }
                 appState.setLayoutOrientation(isPortrait: isPortrait)
-                markTouched()
+                appState.updateIdleTimer()
+            }
+            .onDisappear {
+                if isPhone {
+                    GamePadAppDelegate.setOrientation(.allButUpsideDown, preferred: .portrait)
+                }
             }
             .onChange(of: isPortrait) { portrait in
                 dragOrigins = [:]
@@ -101,18 +103,10 @@ struct GamepadView: View {
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .defersSystemGestures(on: .all)
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                if !editMode && !isIdleDimmed && Date().timeIntervalSince(lastTouchAt) >= 6.0 {
-                    withAnimation(.easeInOut(duration: 0.35)) {
-                        isIdleDimmed = true
-                    }
-                }
-            }
-        }
         .onChange(of: scenePhase) { phase in
-            if phase != .active {
+            if phase == .active {
+                appState.updateIdleTimer()
+            } else {
                 appState.releaseTouchInputs()
             }
         }
@@ -202,15 +196,6 @@ struct GamepadView: View {
         }
     }
 
-    private func markTouched() {
-        lastTouchAt = Date()
-        if isIdleDimmed {
-            withAnimation(.easeOut(duration: 0.12)) {
-                isIdleDimmed = false
-            }
-        }
-    }
-
     // MARK: - Responsive sizing & safe bounds
 
     private func viewportScale(for size: CGSize) -> CGFloat {
@@ -236,8 +221,8 @@ struct GamepadView: View {
         viewportScale: CGFloat
     ) -> CGPoint {
         let dim = controlSize(for: placement, viewportScale: viewportScale)
-        let edgePad: CGFloat = isPad ? 12 : 6
-        let topClearance: CGFloat = (isPad ? 56 : 46) + dim.height / 2
+        let edgePad: CGFloat = isPad ? 12 : 8
+        let topClearance: CGFloat = (isPad ? 56 : 48) + dim.height / 2
         let minX = min(size.width / 2, dim.width / 2 + edgePad)
         let maxX = max(minX, size.width - dim.width / 2 - edgePad)
         let minY = min(size.height / 2, topClearance)
@@ -253,24 +238,28 @@ struct GamepadView: View {
 
     // MARK: - Android Top-Left Edit Actions & Top-Right HUD
 
-    private var editActionsBar: some View {
-        HStack(spacing: 8) {
+    private func editActionsBar(compact: Bool) -> some View {
+        HStack(spacing: compact ? 6 : 8) {
             Button("Done") {
                 toggleEditMode()
             }
-            .font(.system(size: 13, weight: .bold))
+            .font(.system(size: compact ? 12 : 13, weight: .bold))
             .foregroundColor(.white)
-            .padding(.horizontal, 14)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, compact ? 10 : 14)
             .frame(minHeight: 34)
             .background(AppPalette.accentRed, in: Capsule())
 
-            Button("Save preset") {
+            Button(compact ? "Save" : "Save preset") {
                 appState.savePlacements()
                 showSavePreset = true
             }
-            .font(.system(size: 12.5, weight: .semibold))
+            .font(.system(size: compact ? 12 : 12.5, weight: .semibold))
             .foregroundColor(.white)
-            .padding(.horizontal, 12)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, compact ? 10 : 12)
             .frame(minHeight: 34)
             .background(AppPalette.cardSurfaceElevated.opacity(0.9), in: Capsule())
             .overlay(Capsule().strokeBorder(AppPalette.cardBorder, lineWidth: 1))
@@ -278,9 +267,11 @@ struct GamepadView: View {
             Button("Reset") {
                 showResetConfirm = true
             }
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: compact ? 12 : 13, weight: .medium))
             .foregroundColor(.white)
-            .padding(.horizontal, 12)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, compact ? 10 : 12)
             .frame(minHeight: 34)
             .background(AppPalette.cardSurfaceElevated.opacity(0.9), in: Capsule())
             .overlay(Capsule().strokeBorder(AppPalette.accentRed.opacity(0.7), lineWidth: 1))
@@ -290,19 +281,22 @@ struct GamepadView: View {
     private func topRightHud(compact: Bool) -> some View {
         HStack(spacing: compact ? 6 : 8) {
             // Latency + optional FPS pill (exact Android RemoteScreen)
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(appState.hostAlive ? AppPalette.appEmeraldBright : AppPalette.accentRed)
-                    .frame(width: 8, height: 8)
-                Text(hudStatusText)
-                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                    .foregroundColor(.white)
-                    .lineLimit(1)
+            if let statusText = hudStatusText {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(appState.hostAlive ? AppPalette.appEmeraldBright : AppPalette.accentRed)
+                        .frame(width: 8, height: 8)
+                    Text(statusText)
+                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.horizontal, 10)
+                .frame(minHeight: 34)
+                .background(AppPalette.cardSurfaceElevated.opacity(0.90), in: Capsule())
+                .overlay(Capsule().strokeBorder(AppPalette.cardBorder, lineWidth: 1))
             }
-            .padding(.horizontal, 10)
-            .frame(minHeight: 34)
-            .background(AppPalette.cardSurfaceElevated.opacity(0.90), in: Capsule())
-            .overlay(Capsule().strokeBorder(AppPalette.cardBorder, lineWidth: 1))
 
             if appState.connectedPhysicalControllerName != nil {
                 Button {
@@ -330,6 +324,8 @@ struct GamepadView: View {
                 Text(editMode ? "Editing" : "Layout")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(.white)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 10)
                     .frame(minHeight: 34)
                     .background(AppPalette.cardSurfaceElevated.opacity(0.90), in: Capsule())
@@ -341,7 +337,6 @@ struct GamepadView: View {
 
             // Remote Settings gear circle (opens 3-tab RemoteSettingsDialog)
             Button {
-                markTouched()
                 showRemoteSettings = true
             } label: {
                 Image(systemName: "gearshape.fill")
@@ -362,6 +357,8 @@ struct GamepadView: View {
                 Text("Exit")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(.white)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 12)
                     .frame(minHeight: 34)
                     .background(AppPalette.accentRedBtn, in: Capsule())
@@ -370,15 +367,18 @@ struct GamepadView: View {
         }
     }
 
-    private var hudStatusText: String {
+    private var hudStatusText: String? {
         if !appState.hostAlive {
             return "Reconnecting…"
         }
-        let base = appState.rttMs.map { "\($0) ms" } ?? appState.connectedHostName
-        if appState.showFpsBadge {
-            return "\(base) · \(appState.liveFps) fps"
+        var parts: [String] = []
+        if appState.showLatencyBadge {
+            parts.append(appState.rttMs.map { "\($0) ms" } ?? appState.connectedHostName)
         }
-        return base
+        if appState.showFpsBadge {
+            parts.append("\(appState.liveFps) fps")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -439,14 +439,12 @@ struct GamepadView: View {
         withAnimation(.easeInOut(duration: 0.18)) {
             editMode.toggle()
             if editMode {
-                isIdleDimmed = false
                 appState.touchOverlayHidden = false
                 appState.releaseTouchInputs()
             } else {
                 selectedControlId = nil
                 dragOrigins = [:]
                 appState.savePlacements()
-                markTouched()
             }
         }
         appState.tapHaptic(.light)
@@ -461,9 +459,7 @@ struct GamepadView: View {
         viewportScale: CGFloat
     ) -> some View {
         let isSelected = editMode && selectedControlId == placement.id
-        let effectiveOpacity = editMode
-            ? 0.95
-            : (isIdleDimmed ? placement.opacity * 0.45 : placement.opacity)
+        let effectiveOpacity = editMode ? 0.95 : placement.opacity
 
         controlBody(for: placement, viewportScale: viewportScale)
             .allowsHitTesting(!editMode)
@@ -494,22 +490,18 @@ struct GamepadView: View {
         switch p.id {
         case .leftStick:
             AndroidThumbStick(scale: effectiveScale, palette: pal) { x, y in
-                markTouched()
                 if !editMode || (x == 0 && y == 0) { appState.setLeftStick(x: x, y: y) }
             }
         case .rightStick:
             AndroidThumbStick(scale: effectiveScale, palette: pal) { x, y in
-                markTouched()
                 if !editMode || (x == 0 && y == 0) { appState.setRightStick(x: x, y: y) }
             }
         case .dpad:
             AndroidDPad(scale: effectiveScale, palette: pal) { dx, dy in
-                markTouched()
                 if !editMode || (dx == 0 && dy == 0) { appState.setDpad(dx: dx, dy: dy) }
             }
         case .ndsTouch:
             AndroidNdsTouchPad(scale: effectiveScale, palette: pal) { payload in
-                markTouched()
                 if !editMode { appState.sendNdsTouch(payload) }
             }
         case .fastForward:
@@ -518,12 +510,10 @@ struct GamepadView: View {
                 scale: effectiveScale,
                 palette: pal
             ) {
-                markTouched()
                 if !editMode { appState.toggleFastForward() }
             }
         default:
             AndroidActionButton(id: p.id, scale: effectiveScale, palette: pal) { pressed in
-                markTouched()
                 if !editMode || !pressed { appState.setButton(p.id.buttonMask, pressed: pressed) }
             }
         }
@@ -580,33 +570,6 @@ struct GamepadView: View {
             .frame(maxWidth: 300)
         }
         .frame(maxWidth: 340)
-    }
-
-    private var rotateHint: some View {
-        ZStack {
-            Color.black.opacity(0.65).ignoresSafeArea()
-            SectionCard(padding: 22) {
-                VStack(spacing: 12) {
-                    Image(systemName: "rotate.right")
-                        .font(.system(size: 36, weight: .semibold))
-                        .foregroundColor(AppPalette.indigoBright)
-                    Text("Rotate to Landscape")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(AppPalette.textPrimary)
-                    Text("Turn your iPhone sideways for the full landscape controller.")
-                        .font(.system(size: 13))
-                        .foregroundColor(AppPalette.textSecondary)
-                        .multilineTextAlignment(.center)
-                    Button("Continue in Portrait") {
-                        withAnimation { rotateHintDismissed = true }
-                    }
-                    .buttonStyle(AndroidOutlineButtonStyle())
-                    .padding(.top, 4)
-                }
-            }
-            .frame(maxWidth: 320)
-            .padding(24)
-        }
     }
 }
 
@@ -929,6 +892,22 @@ private struct RemoteSettingsDialog: View {
 
                     Divider().background(AppPalette.cardBorder)
 
+                    Toggle("Show live latency (ms)", isOn: $appState.showLatencyBadge)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(AppPalette.textPrimary)
+                        .tint(AppPalette.indigoBright)
+                        .padding(.vertical, 6)
+
+                    Divider().background(AppPalette.cardBorder)
+
+                    Toggle("Show FPS counter", isOn: $appState.showFpsBadge)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(AppPalette.textPrimary)
+                        .tint(AppPalette.indigoBright)
+                        .padding(.vertical, 6)
+
+                    Divider().background(AppPalette.cardBorder)
+
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text("Dead zone").font(.system(size: 13.5, weight: .semibold)).foregroundColor(AppPalette.textPrimary)
@@ -1134,22 +1113,27 @@ struct ControllerThemeBackdrop: View, Equatable {
 
     var body: some View {
         if let asset = theme.accentBackdropAsset {
-            ZStack {
-                palette.bgDeepColor
-                Image(asset)
-                    .resizable()
-                    .scaledToFill()
-                    .opacity(0.84)
-                LinearGradient(
-                    colors: [
-                        palette.bgDeepColor.opacity(0.42),
-                        palette.bgDeepColor.opacity(0.14),
-                        palette.bgDeepColor.opacity(0.50)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
+            palette.bgDeepColor
+                .overlay {
+                    Image(asset)
+                        .resizable()
+                        .scaledToFill()
+                        .opacity(0.95)
+                        .allowsHitTesting(false)
+                }
+                .overlay {
+                    LinearGradient(
+                        colors: [
+                            palette.bgDeepColor.opacity(0.24),
+                            palette.bgDeepColor.opacity(0.06),
+                            palette.bgDeepColor.opacity(0.30)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .allowsHitTesting(false)
+                }
+                .clipped()
         } else {
             Canvas { ctx, size in
                 let rect = CGRect(origin: .zero, size: size)

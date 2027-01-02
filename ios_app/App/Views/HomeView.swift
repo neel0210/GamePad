@@ -850,6 +850,8 @@ private struct InlineLayoutEditorSheet: View {
                             let shown = appState.displayPlacements
                             ZStack {
                                 ControllerThemeBackdrop(theme: appState.effectiveTheme, palette: appState.palette)
+                                    .frame(width: size.width, height: size.height)
+                                    .clipped()
                                 ForEach(shown) { p in
                                     let selected = selectedId == p.id
                                     let scale = CGFloat(p.scale) * min(size.width / 720.0, size.height / 360.0) * 1.08

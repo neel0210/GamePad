@@ -537,8 +537,14 @@ struct SettingsView: View {
             VStack(spacing: 0) {
                 toggleRow(
                     title: "Keep screen on",
-                    subtitle: "Prevent sleep while controller is open",
+                    subtitle: "Prevent dimming and auto-lock while app is open",
                     isOn: $appState.keepScreenAwake
+                )
+                Divider().background(AppPalette.cardBorder)
+                toggleRow(
+                    title: "Show live latency (ms)",
+                    subtitle: "Display live RTT in the HUD pill",
+                    isOn: $appState.showLatencyBadge
                 )
                 Divider().background(AppPalette.cardBorder)
                 toggleRow(

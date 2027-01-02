@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 import GamePadCore
 
@@ -302,12 +303,72 @@ struct AndroidOutlineButtonStyle: ButtonStyle {
     }
 }
 
+/// Off-main thumbnail decoder & in-memory cache so theme grids scroll smoothly at 60/90/120 Hz.
+@MainActor
+private final class ThemeSwatchThumbnailCache {
+    static let shared = ThemeSwatchThumbnailCache()
+    private let cache = NSCache<NSString, UIImage>()
+    private var pending: [String: [(UIImage?) -> Void]] = [:]
+
+    func cachedImage(named name: String) -> UIImage? {
+        cache.object(forKey: name as NSString)
+    }
+
+    func loadThumbnail(named name: String, maxPixelSize: CGFloat = 480, completion: @escaping (UIImage?) -> Void) {
+        if let hit = cachedImage(named: name) {
+            completion(hit)
+            return
+        }
+        if pending[name] != nil {
+            pending[name]?.append(completion)
+            return
+        }
+        pending[name] = [completion]
+        Task.detached(priority: .userInitiated) {
+            let thumb: UIImage? = {
+                guard let full = UIImage(named: name) else { return nil }
+                if #available(iOS 15.0, *) {
+                    let size = full.size
+                    let maxSide = max(size.width, size.height)
+                    if maxSide > maxPixelSize, maxSide > 0 {
+                        let scale = maxPixelSize / maxSide
+                        let target = CGSize(
+                            width: max(1, (size.width * scale).rounded()),
+                            height: max(1, (size.height * scale).rounded())
+                        )
+                        return full.preparingThumbnail(of: target) ?? full
+                    }
+                }
+                return full.preparingForDisplay() ?? full
+            }()
+            await MainActor.run {
+                if let thumb {
+                    self.cache.setObject(thumb, forKey: name as NSString)
+                }
+                let callbacks = self.pending.removeValue(forKey: name) ?? []
+                for cb in callbacks { cb(thumb) }
+            }
+        }
+    }
+}
+
 /// Android Material `ThemeSwatch`: backdrop tone + optional Accent artwork + 3 colour dots + label.
 struct ThemeSwatchView: View {
     let theme: RemoteThemeId
     let selected: Bool
     let unlocked: Bool
     let onSelect: () -> Void
+    @State private var thumbnail: UIImage?
+
+    init(theme: RemoteThemeId, selected: Bool, unlocked: Bool, onSelect: @escaping () -> Void) {
+        self.theme = theme
+        self.selected = selected
+        self.unlocked = unlocked
+        self.onSelect = onSelect
+        _thumbnail = State(initialValue: theme.accentBackdropAsset.flatMap {
+            ThemeSwatchThumbnailCache.shared.cachedImage(named: $0)
+        })
+    }
 
     var body: some View {
         let p = ThemePaletteHex.forTheme(theme)
@@ -315,15 +376,30 @@ struct ThemeSwatchView: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(p.bgGlowColor.opacity(unlocked ? 1.0 : 0.55))
-
-                if let asset = theme.accentBackdropAsset {
-                    Image(asset)
-                        .resizable()
-                        .scaledToFill()
-                        .opacity(unlocked ? 0.52 : 0.25)
-                        .clipped()
-                    p.bgDeepColor.opacity(0.52)
-                }
+                    .overlay {
+                        if let thumb = thumbnail {
+                            Image(uiImage: thumb)
+                                .resizable()
+                                .scaledToFill()
+                                .opacity(unlocked ? 0.94 : 0.40)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .overlay {
+                        if theme.accentBackdropAsset != nil {
+                            LinearGradient(
+                                colors: [
+                                    p.bgDeepColor.opacity(0.28),
+                                    p.bgDeepColor.opacity(0.10),
+                                    p.bgDeepColor.opacity(0.32)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .allowsHitTesting(false)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                 VStack(spacing: 7) {
                     HStack(spacing: 5) {
@@ -337,6 +413,7 @@ struct ThemeSwatchView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                 }
+                .shadow(color: .black.opacity(0.70), radius: 3, x: 0, y: 1)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 10)
             }
@@ -353,6 +430,12 @@ struct ThemeSwatchView: View {
             )
         }
         .buttonStyle(.plain)
+        .task(id: theme.accentBackdropAsset) {
+            guard let asset = theme.accentBackdropAsset, thumbnail == nil else { return }
+            ThemeSwatchThumbnailCache.shared.loadThumbnail(named: asset) { img in
+                if thumbnail == nil { thumbnail = img }
+            }
+        }
         .accessibilityLabel("\(theme.label) theme")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

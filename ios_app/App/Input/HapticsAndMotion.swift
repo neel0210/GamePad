@@ -82,7 +82,7 @@ final class GyroAimController {
         smoothY = 0
         mouseRemX = 0
         mouseRemY = 0
-        motion.gyroUpdateInterval = 1.0 / 60.0
+        motion.gyroUpdateInterval = 1.0 / Double(min(100, DisplayRefreshRate.maxFramesPerSecond))
         motion.startGyroUpdates(to: .main) { [weak self] data, _ in
             guard let self, let rate = data?.rotationRate else { return }
             let now = CFAbsoluteTimeGetCurrent()
@@ -425,26 +425,65 @@ final class MacroEngine: ObservableObject {
     }
 }
 
+/// Detects the active display's maximum refresh rate (60 / 90 / 120 Hz) for ProMotion & high-Hz panels.
+@MainActor
+enum DisplayRefreshRate {
+    static var maxFramesPerSecond: Int {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let active = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        let detected = active?.screen.maximumFramesPerSecond ?? 60
+        if detected >= 120 { return 120 }
+        if detected >= 90 { return 90 }
+        return max(60, detected)
+    }
+
+    @available(iOS 15.0, *)
+    static var preferredRange: CAFrameRateRange {
+        let maxHz = Float(maxFramesPerSecond)
+        let minHz: Float = maxHz >= 90 ? 60 : maxHz
+        return CAFrameRateRange(minimum: minHz, maximum: maxHz, preferred: maxHz)
+    }
+}
+
 /// Measures live display frame rate using `CADisplayLink` (matches Android `Choreographer.FrameCallback`).
 @MainActor
 final class DisplayFpsTracker {
     private var link: CADisplayLink?
     private var frameCount = 0
     private var lastWindowTime: CFTimeInterval = 0
+    private var appliedMaxHz = 0
     var onFps: ((Int) -> Void)?
 
     func start() {
-        guard link == nil else { return }
+        guard link == nil else {
+            applyRefreshRateIfNeeded()
+            return
+        }
         frameCount = 0
         lastWindowTime = CACurrentMediaTime()
         let dl = CADisplayLink(target: self, selector: #selector(tick(_:)))
-        dl.add(to: .main, forMode: .common)
         link = dl
+        applyRefreshRateIfNeeded()
+        onFps?(DisplayRefreshRate.maxFramesPerSecond)
+        dl.add(to: .main, forMode: .common)
     }
 
     func stop() {
         link?.invalidate()
         link = nil
+        appliedMaxHz = 0
+    }
+
+    private func applyRefreshRateIfNeeded() {
+        guard let link else { return }
+        let maxHz = DisplayRefreshRate.maxFramesPerSecond
+        guard maxHz != appliedMaxHz else { return }
+        appliedMaxHz = maxHz
+        if #available(iOS 15.0, *) {
+            link.preferredFrameRateRange = DisplayRefreshRate.preferredRange
+        } else {
+            link.preferredFramesPerSecond = maxHz
+        }
     }
 
     @objc private func tick(_ sender: CADisplayLink) {
@@ -452,6 +491,7 @@ final class DisplayFpsTracker {
         let now = sender.timestamp
         let elapsed = now - lastWindowTime
         if elapsed >= 0.5 {
+            applyRefreshRateIfNeeded()
             let fps = max(1, Int((Double(frameCount) / elapsed).rounded()))
             onFps?(fps)
             frameCount = 0

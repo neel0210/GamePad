@@ -29,7 +29,7 @@ final class AppState: ObservableObject {
     @Published var connectedHostName: String = ""
     @Published var rttMs: Int?
     @Published var hostAlive: Bool = true
-    @Published var liveFps: Int = 60
+    @Published var liveFps: Int = DisplayRefreshRate.maxFramesPerSecond
     @Published var isConnecting = false
     @Published var errorMessage: String?
     @Published var peerVersionNotice: PeerVersionNotice?
@@ -106,7 +106,12 @@ final class AppState: ObservableObject {
     @Published var keepScreenAwake: Bool {
         didSet {
             UserDefaults.standard.set(keepScreenAwake, forKey: "keep_screen_awake")
-            UIApplication.shared.isIdleTimerDisabled = keepScreenAwake && screen == .remote
+            updateIdleTimer()
+        }
+    }
+    @Published var showLatencyBadge: Bool {
+        didSet {
+            UserDefaults.standard.set(showLatencyBadge, forKey: "show_latency_badge")
         }
     }
     @Published var showFpsBadge: Bool {
@@ -125,8 +130,16 @@ final class AppState: ObservableObject {
         didSet { UserDefaults.standard.set(clipboardSyncEnabled, forKey: "clipboard_sync") }
     }
 
-    @Published var licensePayload: LicensePayload?
-    private var licenseLease: SignedLease?
+    @Published var licensePayload: LicensePayload? {
+        didSet { invalidateLeaseCache() }
+    }
+    private var licenseLease: SignedLease? {
+        didSet { invalidateLeaseCache() }
+    }
+    private var cachedLeaseClaims: LeaseClaims?
+    private var cachedLeaseKey: String = ""
+    private var cachedLeaseVerifiedAt: CFAbsoluteTime = 0
+    private let leaseCacheTtlSeconds: CFAbsoluteTime = 30.0
     private var licenseHeartbeatTask: Task<Void, Never>?
     private var licenseHeartbeatGeneration = 0
     @Published var showActivationSheet = false
@@ -166,8 +179,27 @@ final class AppState: ObservableObject {
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     private let presetsStorageKey = "saved_layout_presets_v1"
 
-    private func verifiedLeaseClaimsNow() -> LeaseClaims? {
-        guard let payload = licensePayload, let lease = licenseLease else { return nil }
+    private func invalidateLeaseCache() {
+        cachedLeaseClaims = nil
+        cachedLeaseKey = ""
+        cachedLeaseVerifiedAt = 0
+    }
+
+    private func verifiedLeaseClaimsNow(forceReverify: Bool = false) -> LeaseClaims? {
+        guard let payload = licensePayload, let lease = licenseLease else {
+            invalidateLeaseCache()
+            return nil
+        }
+        let cacheKey = "\(payload.licenseIdHex.lowercased())|\(lease.body)|\(lease.sigHex)"
+        let nowMono = CFAbsoluteTimeGetCurrent()
+        let wallNow = Int64(Date().timeIntervalSince1970)
+        if !forceReverify,
+           let cached = cachedLeaseClaims,
+           cachedLeaseKey == cacheKey,
+           (nowMono - cachedLeaseVerifiedAt) < leaseCacheTtlSeconds,
+           wallNow < cached.leasedUntilUnix {
+            return cached
+        }
         let nowUnix = LicenseVerifier.effectiveNowUnix(highWaterUnix: KeychainStore.licenseHighWaterUnix())
         guard let claims = LicenseVerifier.verifyLeaseBearer(
             leaseBody: lease.body,
@@ -177,8 +209,12 @@ final class AppState: ObservableObject {
         claims.licenseIdHex == payload.licenseIdHex.lowercased(),
         claims.deviceId == leaseDeviceId,
         (claims.flags & LicenseVerifier.flagMobileOrIOS) != 0 else {
+            invalidateLeaseCache()
             return nil
         }
+        cachedLeaseClaims = claims
+        cachedLeaseKey = cacheKey
+        cachedLeaseVerifiedAt = nowMono
         return claims
     }
 
@@ -251,6 +287,7 @@ final class AppState: ObservableObject {
         let sSens = UserDefaults.standard.double(forKey: "stick_sensitivity")
         self.stickSensitivity = sSens > 0 ? sSens : 1.0
         self.keepScreenAwake = UserDefaults.standard.object(forKey: "keep_screen_awake") as? Bool ?? true
+        self.showLatencyBadge = UserDefaults.standard.object(forKey: "show_latency_badge") as? Bool ?? true
         self.showFpsBadge = UserDefaults.standard.bool(forKey: "show_fps_badge")
         self.leftHanded = UserDefaults.standard.bool(forKey: "left_handed")
         self.autoReconnect = UserDefaults.standard.object(forKey: "auto_reconnect") as? Bool ?? true
@@ -283,9 +320,14 @@ final class AppState: ObservableObject {
         syncGyroConfig()
         wireCallbacks()
         connectedPhysicalControllerName = physical.connectedControllerName
+        updateIdleTimer()
         discovery.start()
         updater.checkIfNeeded()
         startLicenseHeartbeatIfNeeded()
+    }
+
+    func updateIdleTimer() {
+        UIApplication.shared.isIdleTimerDisabled = keepScreenAwake
     }
 
     private func wireCallbacks() {
@@ -527,7 +569,7 @@ final class AppState: ObservableObject {
         lastSentTime = 0
         screen = .remote
         discovery.stop()
-        UIApplication.shared.isIdleTimerDisabled = keepScreenAwake
+        updateIdleTimer()
         updateGyroState()
         updateFpsTracking()
         physical.start()
@@ -545,10 +587,14 @@ final class AppState: ObservableObject {
         rttMs = nil
         hostAlive = true
         touchOverlayHidden = false
+        if layoutIsPortrait && !isPad {
+            layoutIsPortrait = false
+            loadPlacements()
+        }
         if let errorMessage {
             self.errorMessage = errorMessage
         }
-        UIApplication.shared.isIdleTimerDisabled = false
+        updateIdleTimer()
         updateGyroState()
         updateFpsTracking()
         physical.stop()
@@ -768,6 +814,7 @@ final class AppState: ObservableObject {
     }
 
     private func currentValidLease() -> SignedLease? {
+        invalidateLeaseCache()
         guard let payload = licensePayload, let lease = licenseLease else { return nil }
         let nowUnix = LicenseVerifier.effectiveNowUnix(highWaterUnix: KeychainStore.licenseHighWaterUnix())
         KeychainStore.recordLicenseHighWaterUnix(nowUnix)
@@ -986,15 +1033,14 @@ final class AppState: ObservableObject {
 
     private var layoutStorageKey: String {
         if isPad {
-            return "layout_\(consoleLayout.rawValue)_\(layoutIsPortrait ? "pad_port" : "pad")"
+            return "layout_v2_\(consoleLayout.rawValue)_\(layoutIsPortrait ? "pad_port" : "pad")"
         }
-        return "layout_\(consoleLayout.rawValue)_phone"
+        return "layout_v2_\(consoleLayout.rawValue)_\(layoutIsPortrait ? "phone_port" : "phone")"
     }
 
     func setLayoutOrientation(isPortrait: Bool) {
-        let targetPortrait = isPad && isPortrait
-        guard targetPortrait != layoutIsPortrait else { return }
-        layoutIsPortrait = targetPortrait
+        guard isPortrait != layoutIsPortrait else { return }
+        layoutIsPortrait = isPortrait
         loadPlacements()
     }
 
