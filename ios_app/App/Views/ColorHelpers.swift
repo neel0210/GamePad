@@ -64,16 +64,16 @@ extension RemoteThemeId {
     /// Asset name matching Android's `accentBackdropRes` drawables.
     var accentBackdropAsset: String? {
         switch self {
-        case .solar: return "bg_solar"
-        case .ember: return "bg_ember"
-        case .amethyst: return "bg_amethyst"
-        case .midnight: return "bg_midnight"
-        case .verdant: return "bg_verdant"
-        case .nebula: return "bg_nebula"
-        case .tidal: return "bg_tidal"
+        case .obsidian: return "bg_midnight"
+        case .jade: return "bg_verdant"
+        case .amber: return "bg_solar"
         case .cobalt: return "bg_cobalt"
-        case .blossom: return "bg_blossom"
         case .crimson: return "bg_crimson"
+        case .violet: return "bg_amethyst"
+        case .teal: return "bg_tidal"
+        case .copper: return "bg_ember"
+        case .rose: return "bg_blossom"
+        case .gold: return "bg_nebula"
         default: return nil
         }
     }

@@ -518,16 +518,16 @@ private fun findHitControl(
 }
 
 internal fun accentBackdropRes(theme: RemoteTheme): Int? = when (theme) {
-    RemoteTheme.SOLAR -> R.drawable.bg_solar
-    RemoteTheme.EMBER -> R.drawable.bg_ember
-    RemoteTheme.AMETHYST -> R.drawable.bg_amethyst
-    RemoteTheme.MIDNIGHT -> R.drawable.bg_midnight
-    RemoteTheme.VERDANT -> R.drawable.bg_verdant
-    RemoteTheme.NEBULA -> R.drawable.bg_nebula
-    RemoteTheme.TIDAL -> R.drawable.bg_tidal
+    RemoteTheme.OBSIDIAN -> R.drawable.bg_midnight
+    RemoteTheme.JADE -> R.drawable.bg_verdant
+    RemoteTheme.AMBER -> R.drawable.bg_solar
     RemoteTheme.COBALT -> R.drawable.bg_cobalt
-    RemoteTheme.BLOSSOM -> R.drawable.bg_blossom
     RemoteTheme.CRIMSON -> R.drawable.bg_crimson
+    RemoteTheme.VIOLET -> R.drawable.bg_amethyst
+    RemoteTheme.TEAL -> R.drawable.bg_tidal
+    RemoteTheme.COPPER -> R.drawable.bg_ember
+    RemoteTheme.ROSE -> R.drawable.bg_blossom
+    RemoteTheme.GOLD -> R.drawable.bg_nebula
     else -> null
 }
 

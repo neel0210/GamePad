@@ -231,7 +231,7 @@ final class AppState: ObservableObject {
 
     var effectiveTheme: RemoteThemeId {
         if selectedTheme.isAccent && !hasAccentThemes {
-            return .emerald
+            return .noir
         }
         return selectedTheme
     }
@@ -261,7 +261,7 @@ final class AppState: ObservableObject {
     init() {
         self.deviceId = KeychainStore.deviceId()
         let savedTheme = UserDefaults.standard.string(forKey: "selected_theme")
-            .flatMap { RemoteThemeId.fromStored($0) } ?? .emerald
+            .flatMap { RemoteThemeId.fromStored($0) } ?? .noir
         self.selectedTheme = savedTheme
         let savedLayout = UserDefaults.standard.string(forKey: "console_layout")
             .flatMap { ConsoleLayoutType(rawValue: $0) } ?? .switch
@@ -829,7 +829,7 @@ final class AppState: ObservableObject {
             licensePayload = nil
             KeychainStore.saveLicenseLease(nil)
             if selectedTheme.isAccent {
-                selectedTheme = .emerald
+                selectedTheme = .noir
             }
             return nil
         }
@@ -883,7 +883,7 @@ final class AppState: ObservableObject {
             licensePayload = payload
             licenseLease = lease
             if selectedTheme.isAccent && !hasAccentThemes {
-                selectedTheme = .emerald
+                selectedTheme = .noir
             }
             startLicenseHeartbeatIfNeeded()
             sendVersionAndEntitlement()
@@ -905,7 +905,7 @@ final class AppState: ObservableObject {
         licenseLease = nil
         licensePayload = nil
         if selectedTheme.isAccent {
-            selectedTheme = .emerald
+            selectedTheme = .noir
         }
         updateGyroState()
         sendVersionAndEntitlement()
@@ -958,7 +958,7 @@ final class AppState: ObservableObject {
             KeychainStore.saveLicenseLease(nil)
             licenseLease = nil
             licensePayload = nil
-            if selectedTheme.isAccent { selectedTheme = .emerald }
+            if selectedTheme.isAccent { selectedTheme = .noir }
             sendVersionAndEntitlement()
             return
         }
@@ -977,7 +977,7 @@ final class AppState: ObservableObject {
             licenseLease = nil
             licensePayload = nil
             if selectedTheme.isAccent {
-                selectedTheme = .emerald
+                selectedTheme = .noir
             }
             sendVersionAndEntitlement()
             errorMessage = resp.error ?? "License revoked or suspended by administrator"
@@ -1001,7 +1001,7 @@ final class AppState: ObservableObject {
             licensePayload = verifiedPayload
             licenseLease = lease
             if selectedTheme.isAccent && !hasAccentThemes {
-                selectedTheme = .emerald
+                selectedTheme = .noir
             }
         } else {
             _ = currentValidLease()

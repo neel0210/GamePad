@@ -29,13 +29,16 @@ class OverlayPaletteTest {
             colors.forEach { argb ->
                 assertEquals("$theme color must be opaque", 0xFFL, argb ushr 24)
             }
-            // Overlay floats over game video: shells stay dark, text stays
-            // light, in every skin.
-            assertTrue("$theme bgDeep too light", luminance(p.bgDeep) < 0.10)
-            assertTrue("$theme surface too light", luminance(p.surface) < 0.15)
-            assertTrue("$theme textPrimary too dark", luminance(p.textPrimary) > 0.75)
-            // Secondary fills are light accents, so their text must be dark.
-            assertTrue("$theme onSecondary too light", luminance(p.onSecondary) < 0.25)
+            if (theme == RemoteTheme.ALABASTER) {
+                assertTrue("$theme bgDeep too dark", luminance(p.bgDeep) > 0.85)
+                assertTrue("$theme surface too dark", luminance(p.surface) > 0.90)
+                assertTrue("$theme textPrimary too light", luminance(p.textPrimary) < 0.15)
+            } else {
+                assertTrue("$theme bgDeep too light", luminance(p.bgDeep) < 0.10)
+                assertTrue("$theme surface too light", luminance(p.surface) < 0.15)
+                assertTrue("$theme textPrimary too dark", luminance(p.textPrimary) > 0.75)
+                assertTrue("$theme onSecondary too light", luminance(p.onSecondary) < 0.25)
+            }
         }
     }
 

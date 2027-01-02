@@ -25,7 +25,7 @@ class PresetCodecTest {
             mirrored = false,
             deadZone = 0.18f,
             stickSensitivity = 1.4f,
-            remoteTheme = RemoteTheme.CLASSIC,
+            remoteTheme = RemoteTheme.NOIR,
             placements = placements,
             gameTitle = "Scarlet / Violet",
             macroSteps = listOf(
@@ -72,7 +72,7 @@ class PresetCodecTest {
                     "    {\"id\": \"FUTURE_BUTTON\", \"x\": 0.5, \"y\": 0.5, \"scale\": 1.0, \"opacity\": 0.5},"
             )
         val decoded = PresetCodec.decode(json)
-        assertEquals(RemoteTheme.EMERALD, decoded.remoteTheme) // fallback to default skin
+        assertEquals(RemoteTheme.NOIR, decoded.remoteTheme) // fallback to default skin
         assertEquals(samplePreset().placements, decoded.placements)
         assertEquals(samplePreset().name, decoded.name)
     }
@@ -86,7 +86,7 @@ class PresetCodecTest {
         val legacyName = charArrayOf('R', 'A', 'Y', 'Q', 'U', 'A', 'Z', 'A').concatToString()
         val json = PresetCodec.encode(samplePreset())
             .replace("\"remoteTheme\": \"CLASSIC\"", "\"remoteTheme\": \"$legacyName\"")
-        assertEquals(RemoteTheme.EMERALD, PresetCodec.decode(json).remoteTheme)
+        assertEquals(RemoteTheme.NOIR, PresetCodec.decode(json).remoteTheme)
         // Re-export writes the new name.
         assertTrue(PresetCodec.encode(PresetCodec.decode(json)).contains("\"remoteTheme\": \"EMERALD\""))
     }

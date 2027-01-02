@@ -208,7 +208,7 @@ final class GamePadCoreTests: XCTestCase {
     }
 
     func testAllAccentThemesPresentAndContrast() {
-        XCTAssertEqual(RemoteThemeId.coreThemes.count, 4)
+        XCTAssertEqual(RemoteThemeId.coreThemes.count, 2)
         XCTAssertEqual(RemoteThemeId.accentThemes.count, 10)
         XCTAssertEqual(ThemePaletteHex.contrastForeground(for: 0xFFD43B), 0x14141C)
         XCTAssertEqual(ThemePaletteHex.contrastForeground(for: 0x0E0F12), 0xFFFFFF)

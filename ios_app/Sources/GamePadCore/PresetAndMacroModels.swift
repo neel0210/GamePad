@@ -300,7 +300,7 @@ public enum PresetCodec {
         let mirrored = obj["mirrored"] as? Bool ?? false
         let deadZone = max(0.05, min(0.35, (obj["deadZone"] as? NSNumber)?.doubleValue ?? 0.14))
         let stickSens = max(0.5, min(2.0, (obj["stickSensitivity"] as? NSNumber)?.doubleValue ?? 1.0))
-        let theme = RemoteThemeId.fromStored(obj["remoteTheme"] as? String) ?? .emerald
+        let theme = RemoteThemeId.fromStored(obj["remoteTheme"] as? String) ?? .noir
         let rawGame = (obj["gameTitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let gameTitle = rawGame.flatMap { $0.isEmpty ? nil : String($0.prefix(64)) }
 
