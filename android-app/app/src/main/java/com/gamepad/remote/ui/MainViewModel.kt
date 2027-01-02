@@ -1022,7 +1022,7 @@ class MainViewModel @Inject constructor(
      * SENSOR_DELAY_FASTEST can be several hundred Hz.
      */
     private fun adaptiveGyroFlushIntervalMs(): Long {
-        val rtt = stats.value.wifiRttMs
+        val rtt = connectionStats.value.wifiRttMs
         return if (rtt in 0.1f..12f) 8L else GYRO_FLUSH_INTERVAL_MS
     }
 
