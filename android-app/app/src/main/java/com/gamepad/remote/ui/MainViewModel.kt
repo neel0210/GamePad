@@ -1022,7 +1022,11 @@ class MainViewModel @Inject constructor(
      * SENSOR_DELAY_FASTEST can be several hundred Hz.
      */
     private fun adaptiveGyroFlushIntervalMs(): Long {
-        val rtt = connectionStats.value.wifiRttMs
+        val pm = getApplication<Application>().getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+        val thermalHot = android.os.Build.VERSION.SDK_INT >= 29 &&
+            (pm?.currentThermalStatus ?: 0) >= android.os.PowerManager.THERMAL_STATUS_MODERATE
+        if (thermalHot || pm?.isPowerSaveMode == true) return 24L
+        val rtt = sessionClient.stats.value.wifiRttMs
         return if (rtt in 0.1f..12f) 8L else GYRO_FLUSH_INTERVAL_MS
     }
 
