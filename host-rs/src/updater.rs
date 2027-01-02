@@ -133,7 +133,7 @@ fn target_asset_name() -> &'static str {
 }
 
 fn cmd_no_window(prog: &str) -> Command {
-    let mut cmd = Command::new(prog);
+    let cmd = Command::new(prog);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
