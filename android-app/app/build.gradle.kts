@@ -90,6 +90,7 @@ android {
     buildTypes {
         val relSigning = signingConfigs.getByName("release")
         debug {
+            applicationIdSuffix = ".debug"
             // Keep debug APK unsigned/debug-signed so release key stays release-only.
         }
         release {

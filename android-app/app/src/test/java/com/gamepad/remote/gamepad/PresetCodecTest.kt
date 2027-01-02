@@ -88,7 +88,7 @@ class PresetCodecTest {
             .replace("\"remoteTheme\": \"CLASSIC\"", "\"remoteTheme\": \"$legacyName\"")
         assertEquals(RemoteTheme.NOIR, PresetCodec.decode(json).remoteTheme)
         // Re-export writes the new name.
-        assertTrue(PresetCodec.encode(PresetCodec.decode(json)).contains("\"remoteTheme\": \"EMERALD\""))
+        assertTrue(PresetCodec.encode(PresetCodec.decode(json)).contains("\"remoteTheme\": \"NOIR\""))
     }
 
     @Test
